@@ -1,292 +1,259 @@
 package local.kdt.gata.ingestion;
 
-import jakarta.annotation.PostConstruct;
-import local.kdt.gata.common.util.FileUtil;
-import local.kdt.gata.event.EventService;
-import local.kdt.gata.ingestion.model.Ingestion;
-import local.kdt.gata.ingestion.model.IngestSrc;
-import local.kdt.gata.ingestion.model.IngestionRepository;
-import local.kdt.gata.ingestion.model.IngestionStatus;
-import local.kdt.gata.minio.BucketNotificationListener;
-import local.kdt.gata.minio.MinioService;
-import local.kdt.gata.minio.MinioUtil;
+import local.kdt.gata.common.ObjectNames;
+import local.kdt.gata.common.util.FileNames;
+import local.kdt.gata.ingestion.model.DocType;
+import local.kdt.gata.ingestion.model.DocumentRow;
+import local.kdt.gata.ingestion.model.ProjectRef;
+import local.kdt.gata.ingestion.model.RunRow;
+import local.kdt.gata.ingestion.model.RunStatus;
+import local.kdt.gata.ingestion.model.StepStatus;
+import local.kdt.gata.ingestion.model.UploadAction;
+import local.kdt.gata.ingestion.model.UploadResult;
+import local.kdt.gata.ingestion.model.VersionRow;
+import local.kdt.gata.objectstore.ObjectKeys;
+import local.kdt.gata.objectstore.ObjectStoreProperties;
+import local.kdt.gata.objectstore.ObjectStoreService;
+import local.kdt.gata.objectstore.StoredObject;
+import org.apache.tika.Tika;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Upload of documents (Phase 1 design, section 5) and run status. Processing after upload is done
+ * by the worker, which polls gata_ingestion_runs; nothing here starts threads or sends events.
+ */
 @Service
-@EnableConfigurationProperties(IngestionProperties.class)
-public class IngestionService implements BucketNotificationListener {
+public class IngestionService {
+
     private static final Logger LOG = LoggerFactory.getLogger(IngestionService.class);
+    // The Tika facade is safe to share between threads.
+    private static final Tika TIKA = new Tika();
+    private static final int MAX_ATTEMPTS = 2;
 
-    private final IngestionProperties properties;
     private final IngestionRepository repository;
-    private final EventService eventService;
-    private final MinioService minioService;
+    private final ObjectStoreService store;
+    private final ObjectStoreProperties storeProps;
+    private final TransactionTemplate tx;
+    private final JsonMapper json;
 
-    public IngestionService(IngestionProperties properties, IngestionRepository repository, EventService eventService,
-                            MinioService minioService) {
-        this.properties = properties;
+    public IngestionService(IngestionRepository repository, ObjectStoreService store, ObjectStoreProperties storeProps,
+                            PlatformTransactionManager transactionManager, JsonMapper json) {
         this.repository = repository;
-        this.eventService = eventService;
-        this.minioService = minioService;
-        this.properties.setS3IngestFolder(MinioUtil.conditionFolder(properties.getS3IngestFolder()));
+        this.store = store;
+        this.storeProps = storeProps;
+        this.tx = new TransactionTemplate(transactionManager);
+        this.json = json;
     }
 
-    @PostConstruct
-    public void init() {
-        if ( minioService.isEnabled() ) {
-            try {
-                minioService.ensureFolder(properties.getS3IngestFolder());
-                minioService.registerListener(properties.getS3IngestFolder(), this);
-            } catch (Exception e) {
-                throw new IllegalStateException("Failed to initialize MinIO bucket/folders", e);
-            }
-        }
-    }
+    /**
+     * Stores the file and registers a version and run according to the re-upload rules.
+     *
+     * <ol>
+     *   <li>Validate the project, the extension, and the detected content type.</li>
+     *   <li>Stream the file to a staging key, computing SHA-256 on the way.</li>
+     *   <li>In one transaction: find or create the document and lock it, apply the rules, copy the
+     *       staged file to its version key, and insert the version and run.</li>
+     *   <li>Delete the staged file.</li>
+     * </ol>
+     */
+    public UploadResult upload(UUID projectId, MultipartFile file, boolean incrementRun) {
+        ProjectRef project = repository.findActiveProject(projectId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found"));
 
-    @Override
-    public boolean minioBucketNotification(String folder, String filename, long objectSize) {
-        if ( filename.startsWith(".") )
-            return false;
-        LOG.info("minioBucketNotification Folder={}, name={}, Size={}", folder, filename, objectSize);
-        Ingestion ingest = Ingestion.builder().filename(filename).s3Folder(folder).status(IngestionStatus.INGESTED).ingestSrc(IngestSrc.MINIO).build();
-        eventService.post(ingest);
-        return true;
-    }
-
-    public String ingestFromRest(MultipartFile file) throws Exception {
-        String filename = FileUtil.getJustFilename(file.getOriginalFilename());
-        String key =  properties.getS3IngestFolder()+filename;
-        minioService.putObject(key, file);
-        LOG.info("ingestFromRest key={}", key);
-        Ingestion ingest = Ingestion.builder().filename(filename).s3Folder(properties.getS3IngestFolder()).status(IngestionStatus.INGESTED).ingestSrc(IngestSrc.REST).build();
-        eventService.post(ingest);
-        return filename;
-    }
-
-    public Ingestion getIngestByFilename(String filename) {
-        return repository.getProcessByFilename(filename);
-    }
-
-    @Transactional
-    public Ingestion addIngest(String filename, IngestSrc ingestSrc) {
-        System.out.println("ingestSrc="+ingestSrc);
-        repository.addPipeline(filename, 1);
-        return repository.getProcessByFilename(filename);
-    }
-
-    @Transactional
-    public void updateIngest(Ingestion ingeest) {
-        repository.updateIngest(ingeest.getFilename(), ingeest.getStatus().getId(),
-                ingeest.getIngestSrc().getId(), ingeest.getFailureReason(), ingeest.getS3Folder(), ingeest.getCompletedAt());
-    }
-
-    @Transactional
-    public void deleteIngest(String filename) {
-        repository.deletePipeline(filename);
-    }
-
-/*
-    @Transactional
-    public void processMinerUZip(InputStream zipStream, String originalFilename) throws Exception {
-        LOG.info("Starting ingestion workflow for package file: {}", originalFilename);
-
-        List<ParsedChunk> chunks = new ArrayList<>();
-        List<MarkdownSection> sections = new ArrayList<>();
-        Map<String, Long> assetPathToIdMap = new HashMap<>();
-
-        String markdownObjectKey = null;
-        int assetCount = 0;
-
-        // Create isolated temp directory to unpack safely
-        Path tempDir = Files.createTempDirectory("gata-ingest-");
-
+        String filename;
         try {
-            // Because ZipInputStream is forward-only, write files locally first to handle dependency ordering
-            // (E.g., upload assets first, register them in db, and link chunk elements)
-            byte[] zipBytes = zipStream.readAllBytes();
+            filename = FileNames.filenameOnly(file.getOriginalFilename());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        String ext = FileNames.extension(filename);
+        if (ext.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File name must have an extension: " + file.getOriginalFilename());
+        }
+        DocType docType = repository.findDocType(ext)
+                .filter(DocType::hasSteps)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported file type: ." + ext));
+        if (file.getSize() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File is empty: " + filename);
+        }
+        String contentType = detectContentType(file, filename);
+        if (!docType.contentTypes().contains(contentType)) {
+            throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                    "Content of " + filename + " is " + contentType + ", which is not accepted for ." + ext);
+        }
 
-            // Step 1: Scan ZIP for binary assets, upload to MinIO, and persist metadata
-            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-                ZipEntry entry;
-                while ((entry = zis.getNextEntry()) != null) {
-                    String name = entry.getName();
-                    if (entry.isDirectory()) continue;
-
-                    // Capture all extraction images generated by MinerU (diagrams, figures, math equations)
-                    if (name.startsWith("images/") || name.contains("/images/")) {
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        zis.transferTo(bos);
-                        byte[] imgBytes = bos.toByteArray();
-
-                        String cleanImageName = FilenameUtils.getName(name);
-                        String objectKey = "documents/" + originalFilename + "/images/" + cleanImageName;
-                        String mimeType = getMimeType(cleanImageName);
-
-                        // Upload asset to MinIO bucket
-                        uploadBytesToMinio(objectKey, imgBytes, mimeType);
-
-                        // Save metadata reference to the database and retrieve its generated primary key
-                        long assetId = registerDocAsset(originalFilename, "image", objectKey, mimeType);
-                        assetPathToIdMap.put(name, assetId);
-                        assetCount++;
-                    }
-                    zis.closeEntry();
-                }
-            }
-
-            // Step 2: Parse textual data structures
-            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-                ZipEntry entry;
-                while ((entry = zis.getNextEntry()) != null) {
-                    String name = entry.getName();
-                    if (entry.isDirectory()) continue;
-
-                    if (name.endsWith("_content_list_v2.json")) {
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        zis.transferTo(bos);
-                        chunks = contentListParser.parse(new ByteArrayInputStream(bos.toByteArray()));
-                    } else if (name.endsWith(".md")) {
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        zis.transferTo(bos);
-                        byte[] mdBytes = bos.toByteArray();
-
-                        sections = markdownParser.parse(new ByteArrayInputStream(mdBytes));
-
-                        // Store the completed markdown file back to MinIO as a consolidated RAG source file
-                        markdownObjectKey = "documents/" + originalFilename + "/" + FilenameUtils.getName(name);
-                        uploadBytesToMinio(markdownObjectKey, mdBytes, "text/markdown");
-                    }
-                    zis.closeEntry();
-                }
-            }
+        String stagingKey = ObjectKeys.staging(storeProps.stagingPrefix(), UUID.randomUUID());
+        StoredObject staged = store.put(stagingKey, () -> open(file), file.getSize(), contentType);
+        try {
+            UploadResult result = registerWithRetry(project, filename, ext, contentType, staged, incrementRun);
+            LOG.info("Upload {} to project {}: {} (document {}, v{}, run {})", filename, projectId, result.action(),
+                    result.documentId(), result.versionNo(), result.runNo());
+            return result;
         } finally {
-            // Clean up temporary workspace safely
+            deleteQuietly(stagingKey);
+        }
+    }
+
+    /** Status of a run with its step attempts. */
+    public RunStatus runStatus(UUID runId) {
+        return repository.findRunStatus(runId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run " + runId + " not found"));
+    }
+
+    /** Continues a FAILED run from its failed step. */
+    public RunStatus retrigger(UUID runId) {
+        RunStatus status = runStatus(runId);
+        if (!repository.retrigger(runId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Run " + runId + " is " + status.stepStatus() + ", only FAILED runs can be retriggered");
+        }
+        return runStatus(runId);
+    }
+
+    // ---------------------------------------------------------------- registration
+
+    /**
+     * Two uploads of different files that normalize to the same object name at the same moment can
+     * collide on the object-name constraint; the second attempt sees the first one's row and picks
+     * another name.
+     */
+    private UploadResult registerWithRetry(ProjectRef project, String filename, String ext, String contentType,
+                                           StoredObject staged, boolean incrementRun) {
+        for (int attempt = 1; ; attempt++) {
             try {
-                Files.walk(tempDir)
-                        .map(Path::toFile)
-                        .forEach(File::delete);
-            } catch (IOException e) {
-                LOG.warn("Failed to clean up temp directories safely: {}", e.getMessage());
+                return tx.execute(status -> register(project, filename, ext, contentType, staged, incrementRun));
+            } catch (DuplicateKeyException e) {
+                if (attempt >= MAX_ATTEMPTS) {
+                    throw e;
+                }
+                LOG.info("Name collision registering {}, retrying", filename);
             }
         }
-
-        // Link chunk objects with their respective uploaded database asset IDs
-        List<ParsedChunk> linkedChunks = associateAssetsWithChunks(chunks, assetPathToIdMap);
-
-        // Phase 2: Embeddings generation
-        List<String> chunkTexts = linkedChunks.stream().map(ParsedChunk::textContent).toList();
-        List<Embedding> chunkEmbeddings = embeddingService.embedAll(chunkTexts);
-
-        List<String> sectionTexts = sections.stream().map(MarkdownSection::content).toList();
-        List<Embedding> sectionEmbeddings = embeddingService.embedAll(sectionTexts);
-
-        // Phase 3: Persist central Document Record details
-        Documents doc = Documents.builder()
-                .filename(originalFilename)
-                .ingestStatus(IngestStatus.COMPLETED)
-                .chunkCount(linkedChunks.size() + sections.size())
-                .assetCount(assetCount)
-                .markdownObjectKey(markdownObjectKey)
-                .ingestedAt(Instant.now())
-                .completedAt(Instant.now())
-                .build();
-        repository.save(doc);
-
-        // Phase 4: Batch upsert structured vector contents
-        docChunkStore.batchUpsert(originalFilename, linkedChunks, chunkEmbeddings);
-        docChunkStore.batchUpsertMarkdown(originalFilename, sections, sectionEmbeddings, linkedChunks.size());
-
-        LOG.info("Ingestion process completed successfully for document={}. Extracted chunks={}, assets={}",
-                originalFilename, linkedChunks.size(), assetCount);
     }
 
-    private void uploadBytesToMinio(String objectKey, byte[] data, String contentType) throws Exception {
-        LOG.debug("Uploading stream artifact to MinIO. Key={}, Size={} bytes", objectKey, data.length);
-        try (InputStream bais = new ByteArrayInputStream(data)) {
-            minioClient.putObject(
-                    PutObjectArgs.builder()
-                            .bucket(minioBucket)
-                            .object(objectKey)
-                            .stream(bais, data.length, -1)
-                            .contentType(contentType)
-                            .build()
-            );
+    private UploadResult register(ProjectRef project, String filename, String ext, String contentType,
+                                  StoredObject staged, boolean incrementRun) {
+        boolean created = false;
+        DocumentRow document = repository.lockDocument(project.projectId(), filename).orElse(null);
+        if (document == null) {
+            repository.insertDocumentIfAbsent(project.projectId(), filename, ext, freeObjectName(project.projectId(), filename));
+            document = repository.lockDocument(project.projectId(), filename).orElseThrow();
+            created = true;
         }
-    }
 
-    private long registerDocAsset(String filename, String assetType, String objectKey, String mimeType) {
-        String sql = """
-            INSERT INTO doc_assets (filename, asset_type, object_key, bucket, mime_type)
-            VALUES (:filename, :assetType, :objectKey, :bucket, :mimeType)
-            """;
+        VersionRow latestVersion = repository.latestVersion(document.id()).orElse(null);
+        RunRow latestRun = latestVersion == null ? null : repository.latestRun(latestVersion.id()).orElse(null);
+        UploadAction action = UploadDecision.decide(latestVersion, latestRun, staged.sha256(), incrementRun);
 
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("filename", filename)
-                .addValue("assetType", assetType)
-                .addValue("objectKey", objectKey)
-                .addValue("bucket", minioBucket)
-                .addValue("mimeType", mimeType);
-
-        KeyHolder keyHolder = new GeneratedKeyHolder();
-        jdbc.update(sql, params, keyHolder, new String[]{"id"});
-
-        Number key = keyHolder.getKey();
-        if (key == null) {
-            throw new RuntimeException("Failed to register document asset; no primary ID was returned.");
-        }
-        return key.longValue();
-    }
-
-    private List<ParsedChunk> associateAssetsWithChunks(List<ParsedChunk> chunks, Map<String, Long> assetPathToIdMap) {
-        List<ParsedChunk> linked = new ArrayList<>();
-        for (ParsedChunk chunk : chunks) {
-            Map<String, Object> metadata = chunk.metadata() != null ? new HashMap<>(chunk.metadata()) : new HashMap<>();
-
-            // Extract the path if it exists inside MinerU's nested map structure
-            String imagePath = getImagePathFromChunk(chunk);
-            if (imagePath != null && assetPathToIdMap.containsKey(imagePath)) {
-                long dbAssetId = assetPathToIdMap.get(imagePath);
-                metadata.put("document_asset_id", dbAssetId);
+        UploadResult result = switch (action) {
+            case CREATED, NEW_VERSION -> {
+                int versionNo = latestVersion == null ? 1 : latestVersion.versionNo() + 1;
+                String sourceKey = ObjectKeys.source(project.customerObjectName(), project.projectObjectName(),
+                        document.objectName(), versionNo, ext);
+                // The object is written before the row that points to it is committed (design 4.4).
+                store.copy(staged.key(), sourceKey);
+                VersionRow version = repository.insertVersion(document.id(), versionNo, staged.sha256(), staged.size(),
+                        contentType, sourceKey);
+                yield newRun(project, document, version, 1, ext, action);
             }
-
-            linked.add(new ParsedChunk(
-                    chunk.pageIdx(),
-                    chunk.componentIdx(),
-                    chunk.chunkType(),
-                    chunk.subType(),
-                    chunk.textContent(),
-                    chunk.rawContentJson(),
-                    chunk.bbox(),
-                    metadata
-            ));
-        }
-        return linked;
-    }
-
-    private String getImagePathFromChunk(ParsedChunk chunk) {
-        // If it's an image or table chunk, find its reference location map
-        if (chunk.metadata() == null) return null;
-        Object sourceObj = chunk.metadata().get("image_source");
-        if (sourceObj instanceof Map<?, ?> sourceMap) {
-            return Objects.toString(sourceMap.get("path"), null);
-        }
-        return null;
-    }
-
-    private String getMimeType(String filename) {
-        String ext = FilenameUtils.getExtension(filename).toLowerCase();
-        return switch (ext) {
-            case "png" -> "image/png";
-            case "jpg", "jpeg" -> "image/jpeg";
-            case "gif" -> "image/gif";
-            case "svg" -> "image/svg+xml";
-            default -> "application/octet-stream";
+            case NEW_RUN -> newRun(project, document, latestVersion,
+                    latestRun == null ? 1 : latestRun.runNo() + 1, ext, action);
+            case RETRIGGERED -> {
+                repository.retrigger(latestRun.id());
+                yield result(action, document, latestVersion, latestRun.id(), latestRun.runNo(),
+                        latestRun.currentStep(), StepStatus.PENDING);
+            }
+            case EXISTING, IN_PROGRESS -> result(action, document, latestVersion, latestRun.id(), latestRun.runNo(),
+                    latestRun.currentStep(), latestRun.stepStatus());
         };
+        if (created) {
+            writeDocumentMeta(project, document);
+        }
+        return result;
     }
-*/
+
+    private UploadResult newRun(ProjectRef project, DocumentRow document, VersionRow version, int runNo, String ext,
+                                UploadAction action) {
+        String prefix = ObjectKeys.runPrefix(project.customerObjectName(), project.projectObjectName(),
+                document.objectName(), version.versionNo(), runNo);
+        RunRow run = repository.insertRun(version.id(), runNo, ext, prefix);
+        return result(action, document, version, run.id(), run.runNo(), run.currentStep(), run.stepStatus());
+    }
+
+    private static UploadResult result(UploadAction action, DocumentRow document, VersionRow version, UUID runId,
+                                       int runNo, int currentStep, StepStatus status) {
+        return new UploadResult(action, document.id(), version.id(), version.versionNo(), runId, runNo,
+                version.sha256(), currentStep, status);
+    }
+
+    /** The normalized stem, or the first free name-2, name-3, ... in the project. */
+    private String freeObjectName(UUID projectId, String filename) {
+        String base = ObjectNames.normalize(FileNames.stem(filename));
+        Set<String> taken = repository.objectNamesLike(projectId, base);
+        for (int n = 1; ; n++) {
+            String candidate = ObjectNames.withSuffix(base, n);
+            if (!taken.contains(candidate)) {
+                return candidate;
+            }
+        }
+    }
+
+    private void writeDocumentMeta(ProjectRef project, DocumentRow document) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("type", "document");
+        meta.put("id", document.id().toString());
+        meta.put("name", document.originalFilename());
+        meta.put("objectName", document.objectName());
+        meta.put("written", Instant.now().toString());
+        String key = ObjectKeys.meta(ObjectKeys.documentPrefix(project.customerObjectName(), project.projectObjectName(),
+                document.objectName()));
+        store.putBytes(key, json.writeValueAsBytes(meta), "application/json");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** Detects the type from the content (magic bytes), using the name only as a hint. */
+    private static String detectContentType(MultipartFile file, String filename) {
+        try (InputStream in = new BufferedInputStream(file.getInputStream())) {
+            return TIKA.detect(in, filename);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read upload " + filename, e);
+        }
+    }
+
+    private static InputStream open(MultipartFile file) {
+        try {
+            return file.getInputStream();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private void deleteQuietly(String key) {
+        try {
+            store.delete(key);
+        } catch (RuntimeException e) {
+            // The purge job removes leftover staging objects.
+            LOG.warn("Could not delete staging object {}: {}", key, e.getMessage());
+        }
+    }
 }

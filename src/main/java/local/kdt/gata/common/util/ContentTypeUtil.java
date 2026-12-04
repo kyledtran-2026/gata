@@ -1,25 +1,33 @@
 package local.kdt.gata.common.util;
 
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
+/**
+ * Content type from a file extension. Use it for files GATA writes (MinerU artifacts, exports),
+ * where the name is trustworthy. For uploads, detect the type from the content with Tika instead:
+ * an extension says nothing about what a user's file really is.
+ */
 public final class ContentTypeUtil {
 
-    private static final String DEFAULT = "application/octet-stream";
+    public static final String DEFAULT = "application/octet-stream";
 
     private static final Map<String, String> TYPES = Map.ofEntries(
             Map.entry("txt", "text/plain"),
+            Map.entry("md", "text/markdown"),
+            Map.entry("markdown", "text/markdown"),
             Map.entry("csv", "text/csv"),
             Map.entry("html", "text/html"),
             Map.entry("htm", "text/html"),
             Map.entry("css", "text/css"),
             Map.entry("js", "text/javascript"),
             Map.entry("json", "application/json"),
+            Map.entry("jsonl", "application/jsonl"),
             Map.entry("xml", "application/xml"),
             Map.entry("pdf", "application/pdf"),
             Map.entry("zip", "application/zip"),
             Map.entry("gz", "application/gzip"),
+            Map.entry("tgz", "application/gzip"),
             Map.entry("7z", "application/x-7z-compressed"),
             Map.entry("rar", "application/vnd.rar"),
             Map.entry("doc", "application/msword"),
@@ -44,34 +52,24 @@ public final class ContentTypeUtil {
             Map.entry("mp4", "video/mp4"),
             Map.entry("webm", "video/webm"),
             Map.entry("mov", "video/quicktime"),
-            Map.entry("avi", "video/x-msvideo")
-    );
+            Map.entry("avi", "video/x-msvideo"));
 
-    private ContentTypeUtil() {}
+    private ContentTypeUtil() {
+    }
 
+    /** Content type for the file's extension, or {@link #DEFAULT}. */
     public static String fromFilename(String filename) {
-        return fromExtension(extensionOf(filename)).orElse(DEFAULT);
+        return fromExtension(FileNames.extension(filename)).orElse(DEFAULT);
     }
 
+    /** Content type for an extension (any case, without the dot), if known. */
     public static Optional<String> fromExtension(String extension) {
-        if (extension == null || extension.isBlank()) {
-            return Optional.empty();
-        }
-        return Optional.ofNullable(TYPES.get(extension.toLowerCase(Locale.ROOT)));
+        return extension == null || extension.isBlank()
+                ? Optional.empty()
+                : Optional.ofNullable(TYPES.get(FileNames.extension("x." + extension)));
     }
 
-    public static String extensionOf(String filename) {
-        if (filename == null) {
-            return "";
-        }
-        String name = filename.replace('\\', '/');
-        int slash = name.lastIndexOf('/');
-        if (slash >= 0) {
-            name = name.substring(slash + 1);
-        }
-        int dot = name.lastIndexOf('.');
-        return (dot > 0 && dot < name.length() - 1)
-                ? name.substring(dot + 1)
-                : "";
+    public static boolean isImage(String contentType) {
+        return contentType != null && contentType.startsWith("image/");
     }
 }

@@ -1,42 +1,60 @@
 package local.kdt.gata.ingestion;
 
-import lombok.RequiredArgsConstructor;
+import local.kdt.gata.ingestion.model.RunStatus;
+import local.kdt.gata.ingestion.model.UploadResult;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.databind.ObjectMapper;
 
-@Validated
+import java.util.UUID;
+
+/**
+ * Upload and run endpoints (Phase 1 design, section 10). Errors are thrown as
+ * ResponseStatusException and rendered as RFC 9457 problem details.
+ */
 @RestController
-@RequestMapping("/api/ingestion")
-@RequiredArgsConstructor
+@RequestMapping("/api/v1")
 public class IngestionController {
-    private final IngestionService service;
-    private final ObjectMapper mapper;
 
-    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<?> upload(
-            @RequestPart("file") MultipartFile file,
-            @RequestParam(value = "overwrite", required = false) Boolean overwrite,
-            @RequestPart(value = "metadata", required = false) String jsonMetadata
-            ) {
-        try {
-            long size = file.getSize();
-//            Map<String, Object> metadata = ( jsonMetadata==null ) ? null : mapper.readValue(jsonMetadata, new TypeReference<Map<String, Object>>(){});
-//            IngestedFileDto dto = IngestedFileDto.builder()
-//                    .filename(file.getOriginalFilename())
-//                    .ingestionDate(Instant.now())
-//                    .ingestSrc(IngestSrc.REST)
-//                    .overwrite(overwrite == null ? false : overwrite)
-//                    .size(size)
-//                    .metadata(metadata).build();
-            String name = service.ingestFromRest(file);
-            return ResponseEntity.ok("Upload "+name);
-        } catch (Exception e) {
-            e.printStackTrace();
-            return ResponseEntity.badRequest().build();
-        }
+    private final IngestionService service;
+
+    public IngestionController(IngestionService service) {
+        this.service = service;
+    }
+
+    /**
+     * 201 CREATED / NEW_VERSION / NEW_RUN, 200 EXISTING, 202 RETRIGGERED, 409 IN_PROGRESS.
+     * The body is the UploadResult in every case, so a client can follow the run.
+     */
+    @PostMapping(value = "/projects/{projectId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<UploadResult> upload(@PathVariable UUID projectId,
+                                               @RequestPart("file") MultipartFile file,
+                                               @RequestParam(defaultValue = "false") boolean incrementRun) {
+        UploadResult result = service.upload(projectId, file, incrementRun);
+        HttpStatus status = switch (result.action()) {
+            case CREATED, NEW_VERSION, NEW_RUN -> HttpStatus.CREATED;
+            case EXISTING -> HttpStatus.OK;
+            case RETRIGGERED -> HttpStatus.ACCEPTED;
+            case IN_PROGRESS -> HttpStatus.CONFLICT;
+        };
+        return ResponseEntity.status(status).body(result);
+    }
+
+    @GetMapping("/runs/{runId}")
+    public RunStatus run(@PathVariable UUID runId) {
+        return service.runStatus(runId);
+    }
+
+    @PostMapping("/runs/{runId}/retrigger")
+    public ResponseEntity<RunStatus> retrigger(@PathVariable UUID runId) {
+        return ResponseEntity.accepted().body(service.retrigger(runId));
     }
 }

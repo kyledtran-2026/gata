@@ -1,49 +1,61 @@
 package local.kdt.gata.appconfig;
 
-import jakarta.persistence.*;
-import local.kdt.gata.common.util.JsonMapConverter;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import lombok.AccessLevel;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.util.HashMap;
 import java.util.Map;
 
+/** One configuration group (row of gata_app_config). */
 @Entity
-@Table(name = "app_config")
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
-@Builder
+@Table(name = "gata_app_config")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED) // for JPA only
 public class AppConfig {
 
     @Id
     @Enumerated(EnumType.STRING)
-    @Column(name = "config_type", nullable = false, length = 50)
+    @Column(name = "config_type", length = 64, nullable = false, updatable = false)
     private AppConfigType appConfigType;
 
-    @Column(name = "parameters")
-    @Convert(converter = JsonMapConverter.class)
-    @Builder.Default
+    // Mapped natively as JSONB by Hibernate; no AttributeConverter needed.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "parameters", nullable = false)
     private Map<String, Object> parameters = new HashMap<>();
 
-    // Helper methods
-    public void put(String key, Object value) {
-        this.parameters.put(key, value);
+    // A wrapper type on purpose: with an assigned id, Spring Data decides between persist and merge
+    // by whether the version is null. A primitive long would make every new row look existing.
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
+    public AppConfig(AppConfigType appConfigType) {
+        this.appConfigType = appConfigType;
     }
 
     public Object get(String key) {
-        return this.parameters.get(key);
+        return parameters.get(key);
     }
 
-    @SuppressWarnings("unchecked")
-    public <T> T get(String key, Class<T> type) {
-        Object value = parameters.get(key);
-        if (value == null) return null;
-        if (type.isInstance(value)) {
-            return (T) value;
-        }
-        throw new IllegalArgumentException("Type mismatch for key: " + key);
+    public void put(String key, Object value) {
+        parameters.put(key, value);
+    }
+
+    public void putAll(Map<String, Object> values) {
+        parameters.putAll(values);
+    }
+
+    public void remove(String key) {
+        parameters.remove(key);
     }
 }

@@ -1,0 +1,79 @@
+package local.kdt.gata.security;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderNotFoundException;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+
+import java.io.IOException;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/**
+ * API key authentication for every endpoint except the actuator health check.
+ *
+ * <p>The API is called by programs, not browsers, so there are no sessions, no login page, and no
+ * CSRF protection (CSRF only matters when a browser sends credentials automatically, as with cookies).
+ */
+@Configuration
+@EnableWebSecurity
+@EnableConfigurationProperties(ApiKeyProperties.class)
+public class SecurityConfig {
+
+    @Bean
+    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeyProperties props) throws Exception {
+        return http
+                .csrf(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        // Container and load balancer health checks have no key.
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Errors are forwarded to /error; permitting it keeps the real status (404, 400, ...)
+                        // instead of turning every error into a 401.
+                        .requestMatchers("/error").permitAll()
+                        .anyRequest().authenticated())
+                .exceptionHandling(e -> e.authenticationEntryPoint(SecurityConfig::unauthorized))
+                // Created here rather than as a @Component: a Filter bean would also be registered with the
+                // servlet container and run a second time outside the security chain.
+                .addFilterBefore(new ApiKeyAuthenticationFilter(props.apiKeys()), AnonymousAuthenticationFilter.class)
+                .build();
+    }
+
+    /** RFC 9457 problem detail, matching the format of the other API errors. */
+    private static void unauthorized(HttpServletRequest request, HttpServletResponse response,
+                                     AuthenticationException e) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setCharacterEncoding(UTF_8.name());
+        response.setContentType("application/problem+json");
+        response.setHeader("WWW-Authenticate", "ApiKey header=\"" + ApiKeyAuthenticationFilter.HEADER + "\"");
+        response.getWriter().write("""
+                {"type":"about:blank","title":"Unauthorized","status":401,"detail":"Missing or invalid X-API-Key header"}""");
+    }
+
+    /**
+     * GATA has no username/password login; API keys are checked by ApiKeyAuthenticationFilter,
+     * which never calls an AuthenticationManager. Declaring one that rejects everything makes Spring
+     * Boot's UserDetailsServiceAutoConfiguration back off, so no in-memory user with a generated
+     * password is created. A SecurityFilterChain bean alone does not turn that user off.
+     */
+    @Bean
+    AuthenticationManager noPasswordAuthentication() {
+        return authentication -> {
+            throw new ProviderNotFoundException("GATA accepts only API key authentication");
+        };
+    }
+}

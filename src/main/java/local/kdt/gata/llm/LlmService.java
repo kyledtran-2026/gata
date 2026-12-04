@@ -1,243 +1,178 @@
 package local.kdt.gata.llm;
 
-import dev.langchain4j.data.image.Image;
-import dev.langchain4j.data.message.ImageContent;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.data.message.TextContent;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.openai.OpenAiChatModel;
-import jakarta.validation.constraints.NotNull;
-import local.kdt.gata.common.util.PdfImageConverter;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
-import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
-
+/**
+ * Chat and vision calls to OpenAI-compatible servers (/chat/completions). No framework: requests
+ * and responses are plain records serialized with Jackson.
+ *
+ * <p>Every method returns usable content or throws {@link LlmException}; it never returns a
+ * placeholder, so nothing like "Empty response" can end up stored as a summary.
+ */
 @Service
-@EnableConfigurationProperties({ LlmChatProperties.class, LlmVisionProperties.class })
-public class LlmService {
+@EnableConfigurationProperties({LlmProperties.class, LlmChatProperties.class, LlmVisionProperties.class})
+public class LlmService implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(LlmService.class);
 
-    private final LlmVisionProperties visionProperties;
-    private final ChatModel chatModel;   // text-only
-    private final ChatModel visionModel; // multimodal / vision
+    // ---------------------------------------------------------------- wire format
 
-    private final String SYSTEM_PROMPT_SUMMARIZE_CONTENT =
-        """
-        You are an expert technical document analyst creating dense, factual summaries optimized for vector embeddings in a RAG system.
-        
-        Strict rules:
-        - Output ONLY the summary. Never add explanations, introductions, or meta text such as "Here is a summary".
-        - Keep it extremely concise: 1–2 sentences is ideal. Maximum 3 sentences.
-        - Preserve every critical fact: key entities, numbers, dates, technical terms, results, decisions, and actions.
-        - Be completely faithful to the source. Do not add, infer, or hallucinate information.
-        - For tables, structured data, or lists, capture the purpose and key insights rather than repeating every row.
-        - Use precise, information-dense language that works well for semantic embeddings.
-        - If the content is very short or already concise, you may return it nearly unchanged.            
-        """;
-
-    private final String USER_PROMPT_SUMMARIZE_CONTENT =
-        """
-        Document context:
-        - Content type: {{type}}          (e.g. text, title, table, formula, etc.)
-        - Page number: {{page_idx}}
-        - Section / Heading: {{section_title}}   (if known, otherwise omit this line)
-        
-        Content to summarize:
-        {{content}}
-        
-        Task: Write a concise, information-dense summary of the content above. The summary will be used to create a vector embedding for semantic retrieval.
-        """;
-
-    public LlmService(LlmChatProperties chatProperties,
-                      LlmVisionProperties visionProperties) {
-
-        // Text-only model (your original behavior)
-        this.chatModel = OpenAiChatModel.builder()
-                .baseUrl(chatProperties.getUrl())
-                .modelName(chatProperties.getModel())
-                .temperature(chatProperties.getTemperature())
-                .topP(chatProperties.getTopP())
-                .maxTokens(chatProperties.getMaxTokens())
-                .strictJsonSchema(true)
-                .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA)
-                .apiKey(chatProperties.getApiKey())
-                .logRequests(chatProperties.getLogRequests())               // useful for debugging
-                .logResponses(chatProperties.getLogResponses())
-                .build();
-
-        // Vision model from your vision properties
-        this.visionProperties = visionProperties;
-        this.visionModel = OpenAiChatModel.builder()
-                .baseUrl(visionProperties.getUrl())
-                .modelName(visionProperties.getModel())
-                .temperature(visionProperties.getTemperature())
-                .topP(visionProperties.getTopP())
-                .maxTokens(visionProperties.getMaxTokens())
-                .strictJsonSchema(true)
-                .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA)
-                .apiKey(visionProperties.getApiKey())
-                .logRequests(visionProperties.getLogRequests())               // useful for debugging
-                .logResponses(visionProperties.getLogResponses())
-                .build();
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record ChatRequest(String model, List<Message> messages, Double temperature,
+                       @JsonProperty("top_p") Double topP,
+                       @JsonProperty("max_tokens") Integer maxTokens,
+                       Integer seed,
+                       @JsonProperty("response_format") Map<String, Object> responseFormat) {
     }
 
-    // ==================== TEXT-ONLY (unchanged signature) ====================
-    public String chat(@NotNull String systemPrompt, @NotNull String userMessage) {
-        long startTime = System.currentTimeMillis();
-        try {
-            ChatResponse response = chatModel.chat(ChatRequest.builder()
-                    .messages(List.of(
-                            SystemMessage.from(systemPrompt),
-                            UserMessage.from(userMessage)
-                    ))
-                    .build());
-
-            String result = getContent(response);
-            LOG.info("chat result received successfully");
-            return result;
-        } catch (Exception e) {
-            LOG.error("Text chat failed", e);
-            throw new RuntimeException("Failed to call LLM", e);
-        } finally {
-            logDuration(startTime, "text chat");
-        }
+    /** {@code content} is a String, or a list of parts for images. */
+    record Message(String role, Object content) {
     }
 
-    // ==================== VISION / MULTIMODAL ====================
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ChatResponse(List<Choice> choices, Usage usage) {
+    }
 
-    /**
-     * Vision chat with image from public URL (http/https).
-     * Works with GPT-4o, LLaVA, Qwen-VL, Claude-3, etc.
-     */
-    public String chatWithVision(@NotNull String systemPrompt,
-                                 @NotNull String userMessage,
-                                 @NotNull String imageUrl) {
-        long startTime = System.currentTimeMillis();
-        try {
-            UserMessage userMsg = UserMessage.from(TextContent.from(userMessage),ImageContent.from(imageUrl));
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Choice(int index, ResponseMessage message, @JsonProperty("finish_reason") String finishReason) {
+    }
 
-            ChatResponse response = visionModel.chat(ChatRequest.builder()
-                    .messages(List.of(SystemMessage.from(systemPrompt),userMsg)).build());
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ResponseMessage(String role, String content) {
+    }
 
-            String result = getContent(response);
-            LOG.info("vision chat (URL) result received");
-            return result;
-        } catch (Exception e) {
-            LOG.error("Vision chat failed for image URL: {}", imageUrl, e);
-            throw new RuntimeException("Failed to call vision LLM", e);
-        } finally {
-            logDuration(startTime, "vision chat (URL)");
-        }
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Usage(@JsonProperty("prompt_tokens") int promptTokens,
+                 @JsonProperty("completion_tokens") int completionTokens) {
+    }
+
+    // ---------------------------------------------------------------- service
+
+    private final LlmProperties.ModelSettings chatSettings;
+    private final LlmProperties.ModelSettings visionSettings;
+    private final OpenAiCompatibleClient chatClient;
+    private final OpenAiCompatibleClient visionClient;
+    private final JsonMapper json;
+
+    public LlmService(LlmProperties props, JsonMapper json) {
+        this.chatSettings = props.chat();
+        this.visionSettings = props.vision();
+        this.json = json;
+        this.chatClient = new OpenAiCompatibleClient(chatSettings.clientSettings(), json);
+        this.visionClient = new OpenAiCompatibleClient(visionSettings.clientSettings(), json);
+    }
+
+    /** Text in, text out, with the chat model. */
+    public String chat(String systemPrompt, String userMessage) {
+        return complete(chatClient, chatSettings, messages(systemPrompt, userMessage), null);
     }
 
     /**
-     * Vision chat with image already in memory (byte[]).
-     * Ideal for MultipartFile uploads, screenshots, etc.
+     * Text in, JSON out, with the chat model. The server constrains generation to the schema, and
+     * the result is parsed into {@code type} (typically a record).
      */
-    public String chatWithVision(@NotNull String systemPrompt,
-                                 @NotNull String userMessage,
-                                 byte[] imageBytes,
-                                 String mimeType) {   // e.g. "image/jpeg", "image/png"
-        long startTime = System.currentTimeMillis();
+    public <T> T chatJson(String systemPrompt, String userMessage, JsonSchema schema, Class<T> type) {
+        String content = complete(chatClient, chatSettings, messages(systemPrompt, userMessage), schema.toResponseFormat());
+        return parseJson(content, type);
+    }
+
+    /**
+     * Image and prompt in, text out, with the vision model. The image is sent inline as a base64
+     * data URL, so the model server never needs network access to fetch it.
+     */
+    public String describeImage(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
+        if (mimeType == null || !mimeType.startsWith("image/")) {
+            throw new IllegalArgumentException("Not an image content type: " + mimeType);
+        }
+        if (image.length == 0 || image.length > visionSettings.maxImageSize().toBytes()) {
+            throw new IllegalArgumentException("Image size " + image.length + " bytes is outside 1.."
+                    + visionSettings.maxImageSize().toBytes());
+        }
+        String dataUrl = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(image);
+        // Image first, then the instruction: the usual order for vision models.
+        List<Map<String, Object>> parts = List.of(
+                Map.of("type", "image_url", "image_url", Map.of("url", dataUrl)),
+                Map.of("type", "text", "text", userPrompt));
+        List<Message> messages = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.add(new Message("system", systemPrompt));
+        }
+        messages.add(new Message("user", parts));
+        return complete(visionClient, visionSettings, messages, null);
+    }
+
+    @Override
+    @PreDestroy
+    public void close() {
+        chatClient.close();
+        visionClient.close();
+    }
+
+    // ---------------------------------------------------------------- internals
+
+    private static List<Message> messages(String systemPrompt, String userMessage) {
+        if (userMessage == null || userMessage.isBlank()) {
+            throw new IllegalArgumentException("userMessage is blank");
+        }
+        return systemPrompt == null || systemPrompt.isBlank()
+                ? List.of(new Message("user", userMessage))
+                : List.of(new Message("system", systemPrompt), new Message("user", userMessage));
+    }
+
+    private String complete(OpenAiCompatibleClient client, LlmProperties.ModelSettings s,
+                            List<Message> messages, Map<String, Object> responseFormat) {
+        long start = System.nanoTime();
+        ChatRequest request = new ChatRequest(s.model(), messages, s.temperature(), s.topP(), s.maxTokens(), s.seed(), responseFormat);
+        ChatResponse response = client.post("/chat/completions", request, ChatResponse.class);
+
+        if (response.choices() == null || response.choices().isEmpty() || response.choices().getFirst().message() == null) {
+            throw new LlmException.Rejected("Model " + s.model() + " returned no choices");
+        }
+        Choice choice = response.choices().getFirst();
+        // "length" means the output hit max_tokens: the text is incomplete and must not be stored.
+        if ("length".equals(choice.finishReason())) {
+            throw new LlmException.Rejected("Model " + s.model() + " output was cut off at max-tokens ("
+                    + s.maxTokens() + "); shorten the input or raise max-tokens");
+        }
+        String content = choice.message().content();
+        if (content == null || content.isBlank()) {
+            throw new LlmException.Rejected("Model " + s.model() + " returned empty content (finish_reason="
+                    + choice.finishReason() + ")");
+        }
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("{} answered in {} ms ({} prompt, {} completion tokens)", s.model(),
+                    (System.nanoTime() - start) / 1_000_000,
+                    response.usage() == null ? "?" : response.usage().promptTokens(),
+                    response.usage() == null ? "?" : response.usage().completionTokens());
+        }
+        return content.strip();
+    }
+
+    private <T> T parseJson(String content, Class<T> type) {
+        // Servers enforce the schema, but some models still wrap JSON in a markdown fence.
+        String body = content;
+        if (body.startsWith("```")) {
+            body = body.replaceFirst("^```[a-zA-Z]*\\s*", "").replaceFirst("\\s*```$", "");
+        }
         try {
-            Image image = Image.builder()
-                    .base64Data(Base64.getEncoder().encodeToString(imageBytes))
-                    .mimeType(mimeType)
-                    .build();
-
-            UserMessage userMsg = UserMessage.from(
-                    TextContent.from(userMessage),
-                    ImageContent.from(image)
-            );
-
-            ChatResponse response = visionModel.chat(ChatRequest.builder()
-                    .messages(List.of(SystemMessage.from(systemPrompt),userMsg)).build());
-
-            String result = getContent(response);
-            LOG.info("vision chat (bytes) result received");
-            return result;
-        } catch (Exception e) {
-            LOG.error("Vision chat failed for byte[] image", e);
-            throw new RuntimeException("Failed to call vision LLM", e);
-        } finally {
-            logDuration(startTime, "vision chat (bytes)");
+            return json.readValue(body, type);
+        } catch (JacksonException e) {
+            throw new LlmException.Rejected("Model output is not valid " + type.getSimpleName() + " JSON: "
+                    + OpenAiCompatibleClient.abbreviate(content), e);
         }
-    }
-
-    public String analyzeImage(@NotNull Path imagePath, @NotNull String systemPrompt, @NotNull String userPrompt) throws IOException {
-        LOG.info("Sending image: {}", imagePath.getFileName());
-        String mimeType = PdfImageConverter.getMimeType(imagePath);
-        return analyzeImage(Files.newInputStream(imagePath), mimeType, systemPrompt, userPrompt);
-    }
-
-    public String analyzeImage(@NotNull InputStream is, String mimeType,
-                               @NotNull String systemPrompt, @NotNull String userPrompt) throws IOException {
-        long startTime = System.currentTimeMillis();
-
-        try {
-            String base64 = PdfImageConverter.encodeImageToBase64(is);
-            Image image = Image.builder().base64Data(base64).mimeType(mimeType).build();
-            UserMessage userMsg = UserMessage.from(TextContent.from(userPrompt),ImageContent.from(image));
-            ChatResponse response = visionModel.chat(ChatRequest.builder()
-                    .messages(List.of(SystemMessage.from(systemPrompt),userMsg)).build());
-
-            return getContent(response);
-        } finally {
-            logDuration(startTime, "analyzeImage");
-        }
-    }
-
-    public List<String> analyzePdf(@NotNull Path pdfPath, @NotNull String systemPrompt, @NotNull String userPrompt) throws Exception {
-        return analyzePdf(Files.newInputStream(pdfPath), systemPrompt, userPrompt);
-    }
-
-    public List<String> analyzePdf(@NotNull InputStream is, @NotNull String systemPrompt, @NotNull String userPrompt) throws Exception {
-        List<String> responses = new ArrayList<>();
-
-        List<PdfImageConverter.PageImage> pageImages =
-                PdfImageConverter.convertPdfToGrayscaleImages(is, visionProperties.getDpi());
-
-        for (PdfImageConverter.PageImage page : pageImages) {
-            LOG.info("Sending Page {}/{}...", page.pageNumber(), pageImages.size());
-
-            Image image = Image.builder().base64Data(page.base64()).mimeType(page.mimeType()).build();
-            UserMessage userMsg = UserMessage.from(TextContent.from(userPrompt),ImageContent.from(image));
-            ChatResponse response = visionModel.chat(ChatRequest.builder()
-                    .messages(List.of(SystemMessage.from(systemPrompt), userMsg)).build());
-            String result = getContent(response);
-            responses.add("--- Page " + page.pageNumber() + " ---\n" + result);
-        }
-        return responses;
-    }
-
-    // ==================== HELPERS ====================
-    private String getContent(ChatResponse response) {
-        return response.aiMessage() != null && response.aiMessage().text() != null
-                ? response.aiMessage().text()
-                : "Empty response from LLM";
-    }
-
-    private void logDuration(long startTime, String operation) {
-        long durationMs = System.currentTimeMillis() - startTime;
-        Duration duration = Duration.ofMillis(durationMs);
-        long minutes = duration.toMinutes();
-        long seconds = duration.minusMinutes(minutes).getSeconds();
-        LOG.info("{} completed in {}:{}", operation, minutes, seconds);
     }
 }

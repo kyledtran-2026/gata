@@ -1,97 +1,117 @@
+# GATA development environment
+#
+# Infrastructure only (run the app from IntelliJ):
+#   docker compose up -d
+# With MinerU (needs an NVIDIA GPU and the mineru image built locally):
+#   docker compose --profile mineru up -d
+# With the app in a container (needs the Dockerfile from Phase 0):
+#   docker compose --profile app up -d --build
+#
+# Values come from .env (copy .env.example to .env). Credentials have no defaults and must be set there.
+# The bucket is created by the application at startup (gata.objectstore.create-bucket).
+
+name: gata
+
 volumes:
   pgvector-storage:
   minio-storage:
   kdt-gata-data:
 
 services:
+
   pgvector-gata:
     image: pgvector/pgvector:pg18
     container_name: pgvector-gata
     restart: unless-stopped
     ports:
-      - "5432:5432"
-    volumes:
-      - pgvector-storage:/var/lib/postgresql/18/data
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "gata"]
-      interval: 30s
-      timeout: 20s
-      retries: 3
+      - "${POSTGRES_PORT:-5432}:5432"
     environment:
-      POSTGRES_DB: gata
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-gata}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      # Postgres 18 images keep data in /var/lib/postgresql/18/docker; mount the parent.
+      - pgvector-storage:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-gata}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   minio-gata:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z-cpuv1
+    # Official MinIO images are no longer published. Keep this pinned image in a local or
+    # internal registry and override MINIO_IMAGE in .env if it is mirrored elsewhere.
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z-cpuv1}
     container_name: minio-gata
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${OBJECTSTORE_API_PORT:-9000}:9000"
+      - "${OBJECTSTORE_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${OBJECTSTORE_ACCESS_KEY:?Set OBJECTSTORE_ACCESS_KEY in .env}
+      MINIO_ROOT_PASSWORD: ${OBJECTSTORE_SECRET_KEY:?Set OBJECTSTORE_SECRET_KEY in .env}
     volumes:
       - minio-storage:/data
-    environment:
-      - MINIO_ROOT_USER=minio
-      - MINIO_ROOT_PASSWORD=minio123
-    command: server /data --console-address ":9001"
-    restart: unless-stopped   # Recommended
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   mineru-api-gata:
-    image: mineru:latest
+    image: ${MINERU_IMAGE:-mineru:latest}
     container_name: mineru-api-gata
+    profiles: ["mineru"]
     restart: unless-stopped
     runtime: nvidia
     stop_grace_period: 30s
-    profiles: [ "api" ]
     ports:
-      - "8000:8000"
+      - "${MINERU_PORT:-8000}:8000"
     environment:
       MINERU_MODEL_SOURCE: local
+      # Keep finished tasks long enough for GATA to download results after a restart.
+      MINERU_API_TASK_RETENTION_SECONDS: ${MINERU_TASK_RETENTION_SECONDS:-86400}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     entrypoint: mineru-api
-    command:
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
+    command: ["--host", "0.0.0.0", "--port", "8000"]
     ulimits:
       memlock: -1
       stack: 67108864
     ipc: host
     healthcheck:
-      test: [ "CMD-SHELL", "curl -f http://localhost:8000/health || exit 1" ]
-
-  llama-swap:
-    image: ghcr.io/mostlygeek/llama-swap:cuda
-    container_name: llama-swap
-    restart: unless-stopped
-    runtime: nvidia
-    ports:
-      - "8789:8080"
-    volumes:
-      - ${LLM_MODELS_PATH}:/models:ro
-      - ./config.yaml:/app/config.yaml:ro
-    environment:
-      - NVIDIA_VISIBLE_DEVICES=all
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
 
   kdt-gata:
+    profiles: ["app"]
     image: kdt/gata:latest
-    ports:
-      - "8908:8908"
-      - "8909:8909"
-    volumes:
-      - kdt-gata-data:/var/gata
+    container_name: gata-app
+    restart: unless-stopped
     depends_on:
       pgvector-gata:
-        condition: service_healthy   # recommended (see note below)
-    restart: unless-stopped
+        condition: service_healthy
+      minio-gata:
+        condition: service_healthy
+    ports:
+      - "${GATA_PORT:-8908}:8908"
+      - "8909:8909"
     environment:
-      - DATABASE_URL=jdbc:postgresql://pgvector-gata:5432/gata
-      - DATABASE_USER=postgres
-      - DATABASE_PASSWORD=postgres
-      - MINIO_ACCESS_KEY=minio
-      - MINIO_SECRET_KEY=minio123
-      - MINIO_URL=http://minio-gata:9000/
-      - MINIO_BUCKET=gata  # if this is blank, minio service will be disabled
-      - JAVA_OPTS=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8909
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_DATASOURCE_URL: jdbc:postgresql://pgvector-gata:5432/${POSTGRES_DB:-gata}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      GATA_OBJECTSTORE_ENDPOINT: http://minio-gata:9000
+      GATA_OBJECTSTORE_BUCKET: ${OBJECTSTORE_BUCKET:-gata}
+      GATA_OBJECTSTORE_CREATE_BUCKET: ${OBJECTSTORE_CREATE_BUCKET:-true}
+      GATA_OBJECTSTORE_ACCESS_KEY: ${OBJECTSTORE_ACCESS_KEY}
+      GATA_OBJECTSTORE_SECRET_KEY: ${OBJECTSTORE_SECRET_KEY}
+      GATA_MINERU_INSTANCES: http://mineru-api-gata:8000
+      GATA_API_KEYS: ${GATA_API_KEYS}
+      JAVA_OPTS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8909

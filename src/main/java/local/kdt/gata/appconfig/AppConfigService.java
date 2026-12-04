@@ -1,109 +1,87 @@
 package local.kdt.gata.appconfig;
 
-import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+/**
+ * Runtime-editable settings. Concurrent updates of the same type are detected by the version column:
+ * the later one fails with ObjectOptimisticLockingFailureException (map it to HTTP 409).
+ */
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AppConfigService {
-    private static final Logger LOG = LoggerFactory.getLogger(AppConfigService.class);
 
     private final AppConfigRepository repository;
+    private final JsonMapper jsonMapper;
 
-    /**
-     * Get configuration by type. Creates it with empty parameters if it doesn't exist.
-     */
+    public AppConfigService(AppConfigRepository repository, JsonMapper jsonMapper) {
+        this.repository = repository;
+        this.jsonMapper = jsonMapper;
+    }
+
     @Transactional
-    public AppConfig getOrCreate(AppConfigType configType) {
-        return repository.findByAppConfigType(configType)
-                .orElseGet(() -> {
-                    AppConfig newConfig = AppConfig.builder()
-                            .appConfigType(configType)
-                            .build();
-                    return repository.save(newConfig);
-                });
+    public AppConfig getOrCreate(AppConfigType type) {
+        repository.insertIfAbsent(type.name());
+        return repository.findById(type).orElseThrow();
     }
 
-    /**
-     * Get configuration (returns empty Optional if not found)
-     */
-    public Optional<AppConfig> findByType(AppConfigType configType) {
-        return repository.findByAppConfigType(configType);
+    public Optional<AppConfig> findByType(AppConfigType type) {
+        return repository.findById(type);
     }
 
-    /**
-     * Update a single parameter
-     */
-    @Transactional
-    public AppConfig updateParameter(AppConfigType configType, String key, Object value) {
-        AppConfig config = getOrCreate(configType);
-        config.put(key, value);
-        return repository.save(config);
-    }
-
-    /**
-     * Update multiple parameters at once
-     */
-    @Transactional
-    public AppConfig updateParameters(AppConfigType configType, Map<String, Object> newParams) {
-        AppConfig config = getOrCreate(configType);
-        config.getParameters().putAll(newParams);
-        return repository.save(config);
-    }
-
-    /**
-     * Get a typed value from config (with default fallback)
-     */
-    public <T> T getValue(AppConfigType configType, String key, Class<T> type, T defaultValue) {
-        return findByType(configType)
-                .map(config -> config.get(key, type))
-                .orElse(defaultValue);
-    }
-
-    /**
-     * Get a typed value (returns null if not found or not present)
-     */
-    public <T> T getValue(AppConfigType configType, String key, Class<T> type) {
-        return getValue(configType, key, type, null);
-    }
-
-    /**
-     * Remove a specific parameter
-     */
-    @Transactional
-    public AppConfig removeParameter(AppConfigType configType, String key) {
-        AppConfig config = getOrCreate(configType);
-        config.getParameters().remove(key);
-        return repository.save(config);
-    }
-
-    /**
-     * Delete entire configuration
-     */
-    @Transactional
-    public void delete(AppConfigType configType) {
-        repository.deleteByAppConfigType(configType);
-    }
-
-    /**
-     * Get all configurations
-     */
     public List<AppConfig> getAll() {
         return repository.findAll();
     }
 
+    public boolean exists(AppConfigType type) {
+        return repository.existsById(type);
+    }
+
+    @Transactional
+    public AppConfig updateParameter(AppConfigType type, String key, Object value) {
+        AppConfig config = getOrCreate(type);
+        config.put(key, value);
+        return repository.save(config);
+    }
+
+    @Transactional
+    public AppConfig updateParameters(AppConfigType type, Map<String, Object> values) {
+        AppConfig config = getOrCreate(type);
+        config.putAll(values);
+        return repository.save(config);
+    }
+
+    @Transactional
+    public AppConfig removeParameter(AppConfigType type, String key) {
+        AppConfig config = getOrCreate(type);
+        config.remove(key);
+        return repository.save(config);
+    }
+
+    @Transactional
+    public void delete(AppConfigType type) {
+        repository.deleteById(type);
+    }
+
     /**
-     * Check if config exists
+     * Typed value, converted with Jackson. JSON numbers come back as Integer, Long or Double depending
+     * on their size, so a plain cast or isInstance check fails for, say, Long.class on a small number.
+     *
+     * @throws IllegalArgumentException if the stored value cannot be converted to the type
      */
-    public boolean exists(AppConfigType configType) {
-        return repository.existsByAppConfigType(configType);
+    public <T> T getValue(AppConfigType type, String key, Class<T> valueType, T defaultValue) {
+        return findByType(type)
+                .map(config -> config.get(key))
+                .map(value -> jsonMapper.convertValue(value, valueType))
+                .orElse(defaultValue);
+    }
+
+    public <T> T getValue(AppConfigType type, String key, Class<T> valueType) {
+        return getValue(type, key, valueType, null);
     }
 }

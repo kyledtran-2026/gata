@@ -1,0 +1,259 @@
+package local.kdt.gata.ingestion.worker;
+
+import local.kdt.gata.ingestion.step.RunContext;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+
+/**
+ * Run state changes for the worker (Phase 1 design, section 6). Every update after the claim is
+ * guarded by {@code locked_by = :workerId AND step_status = 'RUNNING'}, so a worker that has lost
+ * its lease cannot overwrite the new owner's state; those methods return false in that case.
+ */
+@Repository
+public class RunRepository {
+
+    private final JdbcClient jdbc;
+
+    public RunRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /**
+     * Claims up to {@code limit} runs and moves DONE runs to their next step, in one statement.
+     * SKIP LOCKED keeps instances from claiming the same run. Runs whose next step is in
+     * {@code fullSteps} are left for later, because this instance has no free slot for them.
+     */
+    public List<ClaimedRun> claim(int limit, String workerId, Duration lease, Collection<Integer> fullSteps) {
+        String full = fullSteps.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
+        return jdbc.sql("""
+                        WITH candidates AS (
+                            SELECT id
+                            FROM gata_ingestion_runs
+                            WHERE ((step_status = 'DONE'    AND current_step <> 100)
+                                OR (step_status = 'PENDING' AND next_attempt_at <= now())
+                                OR (step_status = 'RUNNING' AND lease_expires_at < now()))
+                              AND (CASE WHEN step_status = 'DONE'
+                                        THEN steps[array_position(steps, current_step) + 1]
+                                        ELSE current_step END) <> ALL (CAST(:fullSteps AS integer[]))
+                            ORDER BY next_attempt_at
+                            LIMIT :limit
+                            FOR UPDATE SKIP LOCKED
+                        )
+                        UPDATE gata_ingestion_runs r
+                        SET current_step     = CASE WHEN r.step_status = 'DONE'
+                                                    THEN r.steps[array_position(r.steps, r.current_step) + 1]
+                                                    ELSE r.current_step END,
+                            attempts         = CASE WHEN r.step_status = 'DONE' THEN 1 ELSE r.attempts + 1 END,
+                            step_status      = 'RUNNING',
+                            locked_by        = :workerId,
+                            lease_expires_at = now() + make_interval(secs => :leaseSeconds),
+                            error            = NULL
+                        FROM candidates c
+                        WHERE r.id = c.id
+                        RETURNING r.id, r.current_step, r.attempts
+                        """)
+                .param("fullSteps", full)
+                .param("limit", limit)
+                .param("workerId", workerId)
+                .param("leaseSeconds", lease.toSeconds())
+                .query((rs, n) -> new ClaimedRun(rs.getObject("id", UUID.class), rs.getInt("current_step"), rs.getInt("attempts")))
+                .list();
+    }
+
+    /** Gives a claimed run back without counting the attempt (no free slot for its step). */
+    public boolean release(UUID runId, String workerId) {
+        return guarded("""
+                UPDATE gata_ingestion_runs
+                SET step_status = 'PENDING', attempts = greatest(attempts - 1, 0), locked_by = NULL,
+                    lease_expires_at = NULL, next_attempt_at = now()
+                WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                """, runId, workerId);
+    }
+
+    /** Extends the lease. False means another worker owns the run now. */
+    public boolean heartbeat(UUID runId, String workerId, Duration lease) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET lease_expires_at = now() + make_interval(secs => :leaseSeconds)
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("leaseSeconds", lease.toSeconds())
+                .update() == 1;
+    }
+
+    /**
+     * Marks the current step DONE. At step 100 this also sets completed_at and makes the run the
+     * document's active run, unless the document already points to a run of a newer version.
+     */
+    @Transactional
+    public boolean markDone(UUID runId, String workerId) {
+        Optional<Integer> step = jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET step_status = 'DONE', attempts = 0, locked_by = NULL, lease_expires_at = NULL,
+                            completed_at = CASE WHEN current_step = 100 THEN now() END
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        RETURNING current_step
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .query(Integer.class)
+                .optional();
+        if (step.isEmpty()) {
+            return false;
+        }
+        if (step.get() == 100) {
+            jdbc.sql("""
+                            UPDATE gata_documents d
+                            SET active_run_id = r.id
+                            FROM gata_ingestion_runs r
+                            JOIN gata_document_versions v ON v.id = r.version_id
+                            WHERE r.id = :runId
+                              AND d.id = v.document_id
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM gata_ingestion_runs ar
+                                  JOIN gata_document_versions av ON av.id = ar.version_id
+                                  WHERE ar.id = d.active_run_id AND av.version_no > v.version_no)
+                            """)
+                    .param("runId", runId)
+                    .update();
+        }
+        return true;
+    }
+
+    /** Puts the step back to PENDING; it is claimed again after {@code delay}. */
+    public boolean markRetry(UUID runId, String workerId, String error, Duration delay) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET step_status = 'PENDING', locked_by = NULL, lease_expires_at = NULL, error = :error,
+                            next_attempt_at = now() + make_interval(secs => :delaySeconds)
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("error", error)
+                .param("delaySeconds", delay.toSeconds())
+                .update() == 1;
+    }
+
+    public boolean markFailed(UUID runId, String workerId, String error) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET step_status = 'FAILED', locked_by = NULL, lease_expires_at = NULL, error = :error
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("error", error)
+                .update() == 1;
+    }
+
+    public boolean setMineruTask(UUID runId, String workerId, String taskId, URI baseUrl) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET mineru_task_id = :taskId, mineru_instance = :baseUrl
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("taskId", taskId)
+                .param("baseUrl", baseUrl.toString())
+                .update() == 1;
+    }
+
+    public boolean clearMineruTask(UUID runId, String workerId) {
+        return guarded("""
+                UPDATE gata_ingestion_runs
+                SET mineru_task_id = NULL, mineru_instance = NULL
+                WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                """, runId, workerId);
+    }
+
+    /** Everything a step needs, read after the claim. */
+    public Optional<RunContext> loadContext(UUID runId, String workerId, BooleanSupplier leaseHeld) {
+        return jdbc.sql("""
+                        SELECT r.id, r.current_step, r.attempts, r.object_prefix, r.mineru_task_id, r.mineru_instance,
+                               v.version_no, v.source_key, v.size_bytes, v.content_type,
+                               d.id AS document_id, d.object_name, d.original_filename, d.file_ext
+                        FROM gata_ingestion_runs r
+                        JOIN gata_document_versions v ON v.id = r.version_id
+                        JOIN gata_documents d ON d.id = v.document_id
+                        WHERE r.id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> new RunContext(
+                        rs.getObject("id", UUID.class), workerId, rs.getInt("current_step"), rs.getInt("attempts"),
+                        rs.getString("object_prefix"), rs.getObject("document_id", UUID.class), rs.getString("object_name"),
+                        rs.getString("original_filename"), rs.getString("file_ext"), rs.getInt("version_no"),
+                        rs.getString("source_key"), rs.getLong("size_bytes"), rs.getString("content_type"),
+                        rs.getString("mineru_task_id"),
+                        rs.getString("mineru_instance") == null ? null : URI.create(rs.getString("mineru_instance")),
+                        leaseHeld))
+                .optional();
+    }
+
+    // ---------------------------------------------------------------- step log
+
+    /** Closes attempts left RUNNING by a worker that stopped; called before a run is resumed. */
+    public void failStaleAttempts(UUID runId) {
+        jdbc.sql("""
+                        UPDATE gata_ingestion_step_log
+                        SET status = 'FAILED', finished_at = now(), error = 'lease expired'
+                        WHERE run_id = :runId AND status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .update();
+    }
+
+    public UUID startAttempt(UUID runId, int step, int attempt, String workerId) {
+        return jdbc.sql("""
+                        INSERT INTO gata_ingestion_step_log (run_id, step, attempt, status, worker_id)
+                        VALUES (:runId, :step, :attempt, 'RUNNING', :workerId)
+                        RETURNING id
+                        """)
+                .param("runId", runId)
+                .param("step", step)
+                .param("attempt", attempt)
+                .param("workerId", workerId)
+                .query(UUID.class)
+                .single();
+    }
+
+    /** @param detailsJson JSON object text */
+    public void finishAttempt(UUID logId, String status, String error, String detailsJson) {
+        jdbc.sql("""
+                        UPDATE gata_ingestion_step_log
+                        SET status = :status, finished_at = now(), error = :error, details = CAST(:details AS jsonb)
+                        WHERE id = :logId
+                        """)
+                .param("logId", logId)
+                .param("status", status)
+                .param("error", error)
+                .param("details", detailsJson)
+                .update();
+    }
+
+    /** Step ids used in any step list, for the startup check that each has a handler. */
+    public Set<Integer> mappedStepIds() {
+        return Set.copyOf(jdbc.sql("SELECT DISTINCT unnest(steps) FROM gata_map_ingestion_steps")
+                .query(Integer.class)
+                .list());
+    }
+
+    private boolean guarded(String sql, UUID runId, String workerId) {
+        return jdbc.sql(sql).param("runId", runId).param("workerId", workerId).update() == 1;
+    }
+}

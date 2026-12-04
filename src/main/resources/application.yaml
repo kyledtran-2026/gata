@@ -1,30 +1,73 @@
+# GATA application configuration (one file for all environments).
+#
+# Machine-specific and secret values come from environment variables. When the app runs from
+# IntelliJ they are read from deploy/.env, the same file Docker Compose uses, so no IDE setup
+# is needed. Real environment variables override values from .env.
+#
+# Spring placeholder syntax is ${NAME:default} (not ${NAME:-default}, which is shell/Compose syntax).
+
 spring:
   application:
     name: gata
-  profiles:
-    active: postgres # Sets SQLite as the default if you don't specify one
+  config:
+    import: optional:file:deploy/.env[.properties]
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:gata}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      # Virtual threads make the pool the real limit on concurrent database work.
+      maximum-pool-size: 30
+      minimum-idle: 10
+      idle-timeout: 60000   # milliseconds; Hikari binds these as long
+      max-lifetime: 120000  # milliseconds
+
+  # Starts deploy/compose.yaml (Postgres and MinIO) when the app starts from IntelliJ.
+  # Requires spring-boot-docker-compose as an optional Maven dependency, so it is not in the packaged jar.
+  docker:
+    compose:
+      file: deploy/compose.yaml
+      lifecycle-management: start-only
+
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: none
-    show-sql: true
+      ddl-auto: none          # Flyway owns the schema
+    # show-sql writes to stdout and ignores logging levels; use logging.level.org.hibernate.SQL=DEBUG instead.
+    show-sql: false
     properties:
       hibernate:
         format_sql: true
+        jdbc:
+          time_zone: UTC
+
   flyway:
     enabled: true
-    baseline-on-migrate: true
-    baseline-version: 0
     locations: classpath:db/migration
+    # Fail on a non-empty database without Flyway history instead of baselining it silently.
+    baseline-on-migrate: false
+
   servlet:
     multipart:
-      max-file-size: 500MB
-      max-request-size: 500MB
+      max-file-size: ${gata.upload.max-file-size}
+      max-request-size: ${gata.upload.max-file-size}
+      # Larger parts are written to this directory instead of memory. The startup initializer creates it.
       file-size-threshold: 2MB
-      location: /tmp/gata/ingest/download
+      # On Windows set GATA_UPLOAD_TMP with forward slashes, e.g. C:/temp/gata/upload
+      location: ${GATA_UPLOAD_TMP:/tmp/gata/upload}
+
+  threads:
+    virtual:
+      enabled: true
+
+  mvc:
+    problemdetails:
+      # Errors are returned as RFC 9457 problem details (application/problem+json).
+      enabled: true
 
 server:
-  port: 8908
+  port: ${GATA_PORT:8908}
 
 management:
   endpoints:
@@ -38,53 +81,101 @@ management:
 logging:
   pattern:
     console: "%d{ISO8601} %highlight(%-5level) [%thread] %cyan(%logger{36}):%L - %msg%n"
-  #    file: "%d{ISO8601} %-5level [%thread] %logger{36}:%L - %msg%n"
   level:
     root: INFO
-    # Quiet Hibernate SQL noise
     org.hibernate: WARN
-    org.hibernate.SQL: WARN
-    org.hibernate.orm.jdbc.bind: WARN          # parameters
-    org.hibernate.type.descriptor.sql.BasicBinder: WARN
+    org.hibernate.SQL: WARN                 # DEBUG to log SQL
+    org.hibernate.orm.jdbc.bind: WARN       # TRACE to log bind parameters
     org.springframework.orm.jpa: WARN
 
-app-thread-service:
-  core-pool-size: 10
-  max-pool-size: 20
-  await-termination-in-sec: 60
+gata:
+  upload:
+    max-file-size: 500MB
 
-ingestion-service:
-  s3-ingest-folder: ingest
+  objectstore:
+    endpoint: ${OBJECTSTORE_URL:http://localhost:9000}
+    region: ${OBJECTSTORE_REGION:us-east-1}
+    bucket: ${OBJECTSTORE_BUCKET:gata}
+    # Create the bucket at startup if missing. Off unless set; .env turns it on for development.
+    create-bucket: ${OBJECTSTORE_CREATE_BUCKET:false}
+    access-key: ${OBJECTSTORE_ACCESS_KEY}
+    secret-key: ${OBJECTSTORE_SECRET_KEY}
+    path-style-access: true
+    staging-prefix: _staging/
+    export-prefix: _exports/
+    staging-max-age: 24h
 
-pipeline-service:
-  s3-rag-folder: rag
-  thread-pool-settings:
-    core-pool-size: 1
-    max-pool-size: 1
-    await-termination-in-sec: 120
+  mineru:
+    # router: one URL that routes tasks; instances: GATA picks an instance and pins each task to it
+    mode: ${MINERU_MODE:instances}
+    router-url: ${MINERU_ROUTER_URL:}
+    instances: ${MINERU_URLS:http://localhost:8000}   # comma-separated
+    connect-timeout: 10s
+    read-timeout: 180s
+    poll-interval: 5s
+    task-timeout: 45m
+    # Names must match the deployed MinerU version's /tasks form fields.
+    parse-options:
+      lang: ${MINERU_LANG:en}
+      backend: ${MINERU_BACKEND:pipeline}
+      parse-method: auto
+      formula-enable: true
+      table-enable: true
 
-minio-service:
-  access-key: ${MINIO_ACCESS_KEY}
-  secret-key: ${MINIO_SECRET_KEY}
-  minio-url: ${MINIO_URL}
-  bucket: ${MINIO_BUCKET:}
-  notify-on-base-folder: true
+  worker:
+    enabled: true
+    worker-id: ${HOSTNAME:${COMPUTERNAME:local}}   # HOSTNAME on Linux, COMPUTERNAME on Windows
+    poll-interval: 2s
+    batch-size: 10
+    lease-duration: 2m
+    heartbeat-interval: 30s
+    max-attempts: 3
+    retry-backoff: 30s
+    # On shutdown, running steps are interrupted; their leases expire and another instance resumes them.
+    shutdown-timeout: 30s
+    # Max concurrent executions per step id; steps not listed use default.
+    concurrency:
+      default: 4
+      "20": ${MINERU_CONCURRENCY:1}   # MinerU parsing; one GPU in development
 
-llm:
-  chat:
-    url: ${LLM_CHAT_URL:-http://10.0.5.111:8789/v1}
-    model: ${LLM_CHAT_MODEL:-gemma-4-31B-it-Q3_K_M}
-    temperature: 0.0
-    top-p: 1
-    max-tokens: 8192
-  vision:
-    url: ${LLM_VISION_URL:-http://10.0.5.111:8789/v1}
-    model: ${LLM_VISION_MODEL:-gemma-4-31B-it-Q3_K_M}
-    temperature: 0.0
-    top-p: 1
-    max-tokens: 8192
-  embedding:
-    url: ${LLM_EMBEDDING_URL:-http://10.0.5.111:8789/v1}
-    model: ${LLM_EMBEDDING_MODEL:-qwen-3-embedding-4b}
-    dimension: 1024
-    max-retries: 3
+  purge:
+    soft-delete-retention: 30d
+    schedule: "0 0 3 * * *"
+
+  security:
+    api-keys: ${GATA_API_KEYS}          # comma-separated
+
+  llm:
+    # Development endpoints under /api/v1/llm-test; never enable in production.
+    test-endpoints: ${GATA_LLM_TEST_ENDPOINTS:false}
+    chat:
+      url: ${LLM_CHAT_URL:http://localhost:8789/v1}
+      model: ${LLM_CHAT_MODEL:gemma-4-31B-it-Q3_K_M}
+      api-key: ${LLM_API_KEY:}
+      temperature: 0.0
+      top-p: 1
+      max-tokens: 8192
+      max-retries: 2
+      request-timeout: 10m
+    vision:
+      url: ${LLM_VISION_URL:http://localhost:8789/v1}
+      model: ${LLM_VISION_MODEL:gemma-4-31B-it-Q3_K_M}
+      api-key: ${LLM_API_KEY:}
+      temperature: 0.0
+      top-p: 1
+      max-tokens: 8192
+      max-retries: 2
+      request-timeout: 10m
+      max-image-size: 20MB
+    embedding:
+      url: ${LLM_EMBEDDING_URL:http://localhost:8789/v1}
+      model: ${LLM_EMBEDDING_MODEL:bge-large-en-v1.5}
+      api-key: ${LLM_API_KEY:}
+      dimension: ${LLM_EMBEDDING_DIMENSION:1024}   # must match the vector(N) columns
+      # bge-*-v1.5 models expect this prefix on search queries, not on stored text
+      query-prefix: "${LLM_EMBEDDING_QUERY_PREFIX:Represent this sentence for searching relevant passages: }"
+      document-prefix: ""
+      batch-size: 32
+      max-retries: 3
+      retry-backoff: 2s
+      request-timeout: 60s

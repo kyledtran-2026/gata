@@ -1,0 +1,196 @@
+Can you help me with a project of mine?  I need your thoughts.  I want to create a retrieval augmented generation system
+for technical documents.  I don't want to just create a single application, but a system to build a RAG application.
+
+Building an application will provide me with ideas of what I need to create that system.
+
+Here are some of my thoughts.  At this time they are not organized, just my random thoughts.
+
+////////////////
+My 3 core support services
+docker-compose.yml:
+```
+services:
+  pgvector-gata:
+    image: pgvector/pgvector:pg18
+    container_name: pgvector-gata
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgvector-storage:/var/lib/postgresql/18/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "gata"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    environment:
+      POSTGRES_DB: gata
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+
+  minio-gata:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z-cpuv1
+    container_name: minio-gata
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-storage:/data
+    environment:
+      - MINIO_ROOT_USER=minio
+      - MINIO_ROOT_PASSWORD=minio123
+    command: server /data --console-address ":9001"
+    restart: unless-stopped   # Recommended
+
+  mineru-api-gata:
+    image: mineru:latest
+    container_name: mineru-api-gata
+    restart: unless-stopped
+    runtime: nvidia
+    stop_grace_period: 30s
+    profiles: [ "api" ]
+    ports:
+      - "8000:8000"
+    environment:
+      MINERU_MODEL_SOURCE: local
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    entrypoint: mineru-api
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    ipc: host
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8000/health || exit 1" ]
+```
+
+On a deployed system, we would need vLLM service for air-gap on premise deployment.
+Maybe a python sandbox for the LLM as well.
+
+
+Model for embeddings: BAAI/bge-large-en-v1.5
+* Good for Technical documents
+* Default Dimensions: 1024
+* Fits standard vector HNSW index (<=2000)
+////
+BGE-M3 (BAAI) — Top Recommendation for Technical RAGContext Window: 8,192 tokens  Dimensions: 1024  Why it wins: BGE-M3 natively generates dense + sparse (lexical) embeddings in a single model. Technical manuals heavily depend on exact alphanumeric identifiers (e.g., part numbers like O-RING-99B or torque settings like 45 Nm), which pure dense models can fail to capture. BGE-M3's sparse component acts like built-in BM25 keyword matching alongside its semantic dense search.
+
+Alternatives:
+* Qwen3-Embedding (0.6B or 4B)
+* mxbai-embed-large-v1
+
+## Database Schema:
+```
+-- Enable the vector extension
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- Define table for MinerU outputs
+CREATE TABLE document_chunks (
+    id BIGSERIAL PRIMARY KEY,
+    document_name TEXT NOT NULL,
+    chunk_index INT NOT NULL,
+    content TEXT NOT NULL,                      -- Clean Markdown extracted by MinerU
+    embedding vector(1536),                     -- Dense vector (e.g., OpenAI, bge, etc.)
+
+    -- Native PostgreSQL Tokenizer (Generates token vectors automatically from content)
+    -- Using 'simple' prevents stemming, preserving exact part numbers & code tokens
+    fts tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED
+);
+
+-- Index for Fast Semantic Vector Search (HNSW)
+CREATE INDEX idx_chunks_embedding ON document_chunks
+USING hnsw (embedding vector_cosine_ops);
+
+-- Index for Fast Token/Lexical Search (GIN Inverted Index)
+CREATE INDEX idx_chunks_fts ON document_chunks
+USING gin (fts);
+```
+Note: For technical docs containing part numbers, SKUs, or model codes, using to_tsvector('simple', ...) ensures exact character/token matching without aggressive stemming altering your part numbers.
+
+
+## Executing Hybrid Queries (Reciprocal Rank Fusion)
+The challenge with hybrid search is that vector distance (e.g., cosine similarity from 0 to 1) and full-text relevance (ts_rank, an unbounded float) use completely different scoring scales.
+
+To combine them, the standard industry approach is Reciprocal Rank Fusion (RRF). You retrieve top results from both engines, rank them separately, and merge their ordinal ranks using standard SQL:
+
+```
+WITH
+-- 1. Semantic Search (pgvector)
+semantic_search AS (
+    SELECT
+        id,
+        ROW_NUMBER() OVER (ORDER BY embedding <=> $1) AS rank
+    FROM document_chunks
+    ORDER BY embedding <=> $1
+    LIMIT 20
+),
+
+-- 2. Token Search (PostgreSQL Full-Text Search using websearch syntax)
+lexical_search AS (
+    SELECT
+        id,
+        ROW_NUMBER() OVER (ORDER BY ts_rank_cd(fts, websearch_to_tsquery('simple', $2)) DESC) AS rank
+    FROM document_chunks
+    WHERE fts @@ websearch_to_tsquery('simple', $2)
+    LIMIT 20
+)
+
+-- 3. Fuse scores via Reciprocal Rank Fusion (RRF)
+SELECT
+    c.id,
+    c.document_name,
+    c.content,
+    COALESCE(1.0 / (60 + s.rank), 0.0) + COALESCE(1.0 / (60 + l.rank), 0.0) AS rrf_score
+FROM document_chunks c
+LEFT JOIN semantic_search s ON s.id = c.id
+LEFT JOIN lexical_search l ON l.id = c.id
+WHERE s.id IS NOT NULL OR l.id IS NOT NULL
+ORDER BY rrf_score DESC
+LIMIT 5;
+```
+* $1 is the embedding array vector of the user prompt.
+* $2 is the raw text string of the user prompt.
+* websearch_to_tsquery safely converts raw user inputs (including quotes, dashes, and unescaped characters) without throwing SQL syntax errors.
+
+## Option of using halfvec
+* halfvec cuts storage in half and extends the indexing limit to 4,000 dimensions.
+* It preserves virtually all search accuracy (recall) for text embeddings while keeping the index fast.
+```
+CREATE TABLE document_chunks (
+    id BIGSERIAL PRIMARY KEY,
+    content TEXT,
+    embedding halfvec(3072) -- Works with HNSW index!
+);
+
+CREATE INDEX idx_chunks_embedding ON document_chunks
+USING hnsw (embedding halfvec_cosine_ops);
+```
+
+## Suggested Setup for a MinerU + PostgreSQL Pipeline
+* If running entirely local/on-premise:
+* Embedding Model: bge-large-en-v1.5 (via sentence-transformers or Ollama).
+* Chunking Strategy: 400-token chunks with 50-token overlap from clean MinerU Markdown.
+* PostgreSQL Schema: vector(1024) indexed with HNSW, paired with tsvector for full-text search.
+
+
+LLMs have a good amount of context window, so retrieving just a small portion of text from an embedding may not provide
+the LLM with the full context to answer its question.  We probably want to identify what embeddings and then retrieve
+all related paragraphs and maybe even larger chapters.  I don't know if we want to use some sort of context window size
+to determine how much text to retrieve.  Retrieving too much may have its own issues.
+
+We may want to summarize chapters, full documents, and use them as mechanism for the LLM to search from as part of the
+data ingestion process.
+
+Part 1 - Use MinerU to extract text from PDFs into json with images
+- from the json
+  - create embeddings and store into postgres vector
+  - create tsvector for full-text search
+  - combine header and paragraphs together and create summaries
+    - then embedding of the summaries
+- images are stored in minio
+

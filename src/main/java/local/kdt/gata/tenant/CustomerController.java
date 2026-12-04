@@ -1,0 +1,83 @@
+package local.kdt.gata.tenant;
+
+import jakarta.validation.Valid;
+import local.kdt.gata.tenant.TenantResponses.CustomerResponse;
+import local.kdt.gata.tenant.TenantResponses.ProjectResponse;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+
+import java.net.URI;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Customer endpoints, and project endpoints that are addressed through their customer
+ * (Phase 1 design, section 10). Errors are rendered as RFC 9457 problem details.
+ */
+@RestController
+@RequestMapping("/api/v1/customers")
+public class CustomerController {
+
+    private final CustomerService customers;
+    private final ProjectService projects;
+
+    public CustomerController(CustomerService customers, ProjectService projects) {
+        this.customers = customers;
+        this.projects = projects;
+    }
+
+    /** 201 with a Location header; 409 if an active customer already has the name. */
+    @PostMapping
+    public ResponseEntity<CustomerResponse> create(@Valid @RequestBody TenantRequests.Create request) {
+        CustomerResponse created = customers.create(request);
+        return ResponseEntity.created(location("/api/v1/customers/{id}", created.id())).body(created);
+    }
+
+    @GetMapping
+    public List<CustomerResponse> list(@RequestParam(required = false) String name) {
+        return customers.list(name);
+    }
+
+    @GetMapping("/{customerId}")
+    public CustomerResponse get(@PathVariable UUID customerId) {
+        return customers.get(customerId);
+    }
+
+    @PutMapping("/{customerId}")
+    public CustomerResponse update(@PathVariable UUID customerId, @Valid @RequestBody TenantRequests.Update request) {
+        return customers.update(customerId, request);
+    }
+
+    /** Soft deletes the customer and its projects; 204. */
+    @DeleteMapping("/{customerId}")
+    public ResponseEntity<Void> delete(@PathVariable UUID customerId) {
+        customers.delete(customerId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{customerId}/projects")
+    public ResponseEntity<ProjectResponse> createProject(@PathVariable UUID customerId,
+                                                         @Valid @RequestBody TenantRequests.Create request) {
+        ProjectResponse created = projects.create(customerId, request);
+        return ResponseEntity.created(location("/api/v1/projects/{id}", created.id())).body(created);
+    }
+
+    @GetMapping("/{customerId}/projects")
+    public List<ProjectResponse> listProjects(@PathVariable UUID customerId,
+                                              @RequestParam(required = false) String name) {
+        return projects.list(customerId, name);
+    }
+
+    private static URI location(String path, UUID id) {
+        return ServletUriComponentsBuilder.fromCurrentContextPath().path(path).buildAndExpand(id).toUri();
+    }
+}
