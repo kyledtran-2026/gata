@@ -33,6 +33,9 @@ public class RunRepository {
      * Claims up to {@code limit} runs and moves DONE runs to their next step, in one statement.
      * SKIP LOCKED keeps instances from claiming the same run. Runs whose next step is in
      * {@code fullSteps} are left for later, because this instance has no free slot for them.
+     *
+     * <p>A DONE run whose next step comes after its {@code hold_after_step} is not claimed: it waits,
+     * finished up to its hold point, until it is released (hold_after_step set to NULL).
      */
     public List<ClaimedRun> claim(int limit, String workerId, Duration lease, Collection<Integer> fullSteps) {
         String full = fullSteps.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
@@ -40,7 +43,9 @@ public class RunRepository {
                         WITH candidates AS (
                             SELECT id
                             FROM gata_ingestion_runs
-                            WHERE ((step_status = 'DONE'    AND current_step <> 100)
+                            WHERE ((step_status = 'DONE' AND current_step <> 100
+                                    AND (hold_after_step IS NULL
+                                         OR steps[array_position(steps, current_step) + 1] <= hold_after_step))
                                 OR (step_status = 'PENDING' AND next_attempt_at <= now())
                                 OR (step_status = 'RUNNING' AND lease_expires_at < now()))
                               AND (CASE WHEN step_status = 'DONE'
@@ -180,6 +185,19 @@ public class RunRepository {
                 SET mineru_task_id = NULL, mineru_instance = NULL
                 WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
                 """, runId, workerId);
+    }
+
+    /** Records the extraction profile version step 30 uses, so the run can be explained and repeated later. */
+    public boolean setExtractionProfile(UUID runId, String workerId, UUID profileId) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET extraction_profile_id = :profileId
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("profileId", profileId)
+                .update() == 1;
     }
 
     /** Everything a step needs, read after the claim. */

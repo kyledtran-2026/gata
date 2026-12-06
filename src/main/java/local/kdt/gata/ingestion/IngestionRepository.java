@@ -154,12 +154,19 @@ public class IngestionRepository {
 
     /**
      * Creates a run at step 10 (upload) with status DONE, so the worker picks it up next. The step
-     * list is copied from gata_map_ingestion_steps inside the INSERT, so it is the list at this moment.
+     * list and the project's hold point are copied inside the INSERT, so they are the values at
+     * this moment; changing either later does not affect the run.
      */
     public RunRow insertRun(UUID versionId, int runNo, String ext, String objectPrefix) {
         return jdbc.sql("""
-                        INSERT INTO gata_ingestion_runs (version_id, run_no, steps, current_step, step_status, object_prefix)
-                        SELECT :versionId, :runNo, m.steps, 10, 'DONE', :objectPrefix
+                        INSERT INTO gata_ingestion_runs (version_id, run_no, steps, current_step, step_status, object_prefix,
+                                                         hold_after_step)
+                        SELECT :versionId, :runNo, m.steps, 10, 'DONE', :objectPrefix,
+                               (SELECT s.hold_after_step
+                                FROM gata_document_versions v
+                                JOIN gata_documents d ON d.id = v.document_id
+                                JOIN gata_project_ingestion_settings s ON s.project_id = d.project_id
+                                WHERE v.id = :versionId)
                         FROM gata_map_ingestion_steps m
                         WHERE m.ext = :ext
                         RETURNING id, version_id, run_no, current_step, step_status, object_prefix
@@ -181,6 +188,35 @@ public class IngestionRepository {
                         """)
                 .param("runId", runId)
                 .update() == 1;
+    }
+
+    /** Removes the run's hold point, so the worker continues it. Returns false if the run had none. */
+    public boolean releaseRun(UUID runId) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET hold_after_step = NULL
+                        WHERE id = :runId AND hold_after_step IS NOT NULL
+                        """)
+                .param("runId", runId)
+                .update() == 1;
+    }
+
+    /**
+     * Removes the hold point of every run in the project, held or still on its way to the hold
+     * point. Returns the number of runs released.
+     */
+    public int releaseProject(UUID projectId) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs r
+                        SET hold_after_step = NULL
+                        FROM gata_document_versions v
+                        JOIN gata_documents d ON d.id = v.document_id
+                        WHERE r.version_id = v.id
+                          AND d.project_id = :projectId
+                          AND r.hold_after_step IS NOT NULL
+                        """)
+                .param("projectId", projectId)
+                .update();
     }
 
     public Optional<RunStatus> findRunStatus(UUID runId) {

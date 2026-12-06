@@ -179,3 +179,10 @@ gata:
       max-retries: 3
       retry-backoff: 2s
       request-timeout: 60s
+
+  enrichment:
+    image:
+      min-width: 48
+      min-height: 48
+      max-context-chars: 2000
+      max-concurrent-calls: ${VISION_CONCURRENCY:1}

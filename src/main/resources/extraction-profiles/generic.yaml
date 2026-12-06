@@ -1,0 +1,40 @@
+# Commercial manuals, datasheets, and reports: headings are MinerU title blocks, numbered
+# decimally when numbered at all ("2", "2.3", "2.3.1"). Chapters and appendices in any case.
+# Paragraphs never start a section.
+
+name: generic
+description: >-
+  Documents whose headings are title blocks, optionally numbered 1, 1.2, 1.2.3. The fallback
+  when no other profile fits.
+
+structure:
+  headings:
+    - name: chapter
+      kind: CHAPTER
+      in: [TITLE]
+      pattern: '^(?i:chapter)\s+(?<number>[A-Z0-9]{1,3})\b[\s.:\-–]*(?<title>.*)$'
+      depth: 1
+      heading: 'Chapter {number} {title}'
+
+    - name: appendix
+      kind: APPENDIX
+      in: [TITLE]
+      pattern: '^(?i:appendix)\s+(?<number>[A-Z0-9]{1,3})\b[\s.:\-–]*(?<title>.*)$'
+      depth: 1
+      heading: 'Appendix {number} {title}'
+
+    - name: decimal
+      kind: NUMBERED
+      in: [TITLE]
+      # "1 Installation" is depth 1, "1.2 Wiring" depth 2.
+      pattern: '^(?<number>(?<parts>\d{1,2}(?:\.\d{1,3}){0,5}))\.?\s+(?=\p{Lu})(?<title>.+)$'
+      depthOffset: 0
+
+  unnumberedTitles: HEADING
+
+chunking:
+  targetTokens: 400
+  maxTokens: 800
+  overlapTokens: 0
+  exclude: [NAVIGATION, DECORATIVE_IMAGES]
+  tableInlineMaxRows: 30

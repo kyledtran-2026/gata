@@ -1,0 +1,71 @@
+package local.kdt.gata.extraction.table;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/** The reads table classification needs besides the content list: step 25's results and the source file. */
+@Repository
+public class TableClassificationRepository {
+
+    /** The uploaded file a run processes. */
+    public record SourceFile(String key, @Nullable String contentType) {
+
+        public boolean isPdf() {
+            return "application/pdf".equalsIgnoreCase(contentType) || key.toLowerCase().endsWith(".pdf");
+        }
+    }
+
+    private final JdbcClient jdbc;
+
+    public TableClassificationRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** Step 25's result per image element of the run. SKIPPED and FAILED rows have no kind. */
+    public Map<Integer, ImageHint> imageHints(UUID runId) {
+        Map<Integer, ImageHint> hints = new HashMap<>();
+        jdbc.sql("""
+                        SELECT element_index, kind, coalesce(decorative, false) AS decorative
+                        FROM gata_images
+                        WHERE ingestion_run_id = :runId
+                        """)
+                .param("runId", runId)
+                .query(rs -> {
+                    int index = rs.getInt("element_index");
+                    hints.put(index, new ImageHint(index, rs.getString("kind"), rs.getBoolean("decorative")));
+                });
+        return hints;
+    }
+
+    /**
+     * Whether step 25 finished for the run. Without it an empty set of image results could mean
+     * either "no images" or "not described yet".
+     */
+    public boolean imagesDescribed(UUID runId) {
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM gata_ingestion_step_log
+                                       WHERE run_id = :runId AND step = 25 AND status = 'DONE')
+                        """)
+                .param("runId", runId)
+                .query(Boolean.class)
+                .single();
+    }
+
+    public Optional<SourceFile> source(UUID runId) {
+        return jdbc.sql("""
+                        SELECT v.source_key, v.content_type
+                        FROM gata_ingestion_runs r
+                        JOIN gata_document_versions v ON v.id = r.version_id
+                        WHERE r.id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> new SourceFile(rs.getString("source_key"), rs.getString("content_type")))
+                .optional();
+    }
+}

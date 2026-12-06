@@ -1,0 +1,225 @@
+package local.kdt.gata.ingestion.settings;
+
+import local.kdt.gata.extraction.profile.ExtractionProfileService;
+import local.kdt.gata.extraction.profile.ExtractionProfileService.ProfileSummary;
+import local.kdt.gata.ingestion.IngestionRepository;
+import local.kdt.gata.ingestion.IngestionService;
+import local.kdt.gata.ingestion.model.ProjectRef;
+import local.kdt.gata.ingestion.model.RunStatus;
+import local.kdt.gata.ingestion.settings.IngestionSettingsRepository.DocumentRef;
+import local.kdt.gata.ingestion.settings.IngestionSettingsRepository.RunCounts;
+import local.kdt.gata.ingestion.settings.IngestionSettingsRepository.Settings;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * A project's ingestion settings, the hold workflow, and a document's own profile.
+ *
+ * <p>The hold workflow:
+ *
+ * <ol>
+ * <li>Set {@code holdAfterStep} to 20. Runs created from then on stop after parsing.</li>
+ * <li>Upload sample documents and wait until they are held.</li>
+ * <li>Ask for a profile recommendation, compare previews, and set {@code candidateProfileIds}
+ *     (saving a new profile first if none fits).</li>
+ * <li>Release the project. Held runs continue at their next step, and new uploads no longer stop.</li>
+ * </ol>
+ *
+ * <p>A run copies the hold point when it is created, so changing the setting affects new uploads
+ * only; releasing is what lets existing runs continue. Profiles are not copied: a run takes its
+ * profile when step 30 starts, from the document's profile or the project's candidates at that time.
+ */
+@Service
+public class IngestionSettingsService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(IngestionSettingsService.class);
+
+    /**
+     * Enough choice for a project mixing a few document families; a longer list is a sign the
+     * project should be split, and every candidate costs a structure build per document.
+     */
+    static final int MAX_CANDIDATES = 10;
+
+    /** How extraction chooses a profile for the project's documents that have no profile of their own. */
+    public enum ProfileSelection {
+        /** No candidates: the best-scoring profile visible to the customer. */
+        ANY_VISIBLE,
+        /** One candidate: that profile, for every document. */
+        PINNED,
+        /** Several candidates: the best-scoring of them. */
+        BEST_OF_CANDIDATES;
+
+        static ProfileSelection of(List<?> candidates) {
+            return switch (candidates.size()) {
+                case 0 -> ANY_VISIBLE;
+                case 1 -> PINNED;
+                default -> BEST_OF_CANDIDATES;
+            };
+        }
+    }
+
+    public record SettingsResponse(UUID projectId, @Nullable Integer holdAfterStep, ProfileSelection profileSelection,
+                                   List<ProfileSummary> candidateProfiles) {
+    }
+
+    /** Settings plus the state of each document's latest run. */
+    public record IngestionOverview(SettingsResponse settings, RunCounts runs) {
+    }
+
+    /** @param holdCleared the project setting was removed too, so new uploads no longer stop */
+    public record ReleaseResult(UUID projectId, int runsReleased, boolean holdCleared) {
+    }
+
+    /**
+     * Replaces the settings. Both fields are written as given: a null hold removes the hold, and a
+     * null or empty list removes the candidates, so any visible profile may be chosen.
+     *
+     * @param holdAfterStep       a step id between 10 and 100, such as 20
+     * @param candidateProfileIds profile versions visible to the project's customer; duplicates are ignored
+     */
+    public record UpdateRequest(@Nullable Integer holdAfterStep, @Nullable List<UUID> candidateProfileIds) {
+    }
+
+    /** @param profile the document's own profile; null when the project's candidates decide */
+    public record DocumentProfileResponse(UUID documentId, UUID projectId, @Nullable ProfileSummary profile) {
+    }
+
+    public record DocumentProfileRequest(UUID profileId) {
+    }
+
+    private final IngestionSettingsRepository settings;
+    private final IngestionRepository ingestion;
+    private final IngestionService ingestionService;
+    private final ExtractionProfileService profiles;
+
+    public IngestionSettingsService(IngestionSettingsRepository settings, IngestionRepository ingestion,
+                                    IngestionService ingestionService, ExtractionProfileService profiles) {
+        this.settings = settings;
+        this.ingestion = ingestion;
+        this.ingestionService = ingestionService;
+        this.profiles = profiles;
+    }
+
+    @Transactional(readOnly = true)
+    public SettingsResponse get(UUID projectId) {
+        project(projectId);
+        return response(projectId, settings.find(projectId));
+    }
+
+    @Transactional
+    public SettingsResponse update(UUID projectId, UpdateRequest request) {
+        ProjectRef project = project(projectId);
+        Integer hold = request.holdAfterStep();
+        if (hold != null && (hold <= 10 || hold >= 100 || !settings.stepExists(hold))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "holdAfterStep must be a pipeline step after 10 (upload) and before 100 (completed), for example 20");
+        }
+        List<UUID> requested = request.candidateProfileIds() == null ? List.of() : request.candidateProfileIds();
+        if (requested.contains(null)) { // List.copyOf below would throw a NullPointerException, a 500
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "candidateProfileIds must not contain null");
+        }
+        List<UUID> candidates = List.copyOf(new LinkedHashSet<>(requested));
+        if (candidates.size() > MAX_CANDIDATES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At most " + MAX_CANDIDATES
+                    + " candidate profiles; a project mixing more document families is better split into several projects");
+        }
+        candidates.forEach(id -> profiles.requireVisible(id, project.customerId()));
+        Settings saved = new Settings(hold, candidates);
+        settings.save(projectId, saved);
+        LOG.info("Project {} ingestion settings: hold after {}, candidate profiles {}", projectId, hold, candidates);
+        return response(projectId, saved);
+    }
+
+    @Transactional(readOnly = true)
+    public IngestionOverview overview(UUID projectId) {
+        project(projectId);
+        return new IngestionOverview(response(projectId, settings.find(projectId)), settings.counts(projectId));
+    }
+
+    /**
+     * Lets every run of the project continue past its hold point. With {@code clearHold} the
+     * project setting is removed too; without it, documents uploaded later still stop, which suits
+     * releasing calibrated samples while more samples come in.
+     */
+    @Transactional
+    public ReleaseResult releaseProject(UUID projectId, boolean clearHold) {
+        project(projectId);
+        if (clearHold) {
+            settings.saveHold(projectId, null);
+        }
+        int released = ingestion.releaseProject(projectId);
+        LOG.info("Project {}: released {} runs{}", projectId, released, clearHold ? ", hold removed" : "");
+        return new ReleaseResult(projectId, released, clearHold);
+    }
+
+    /** Lets one run continue past its hold point; 409 if it has none. */
+    @Transactional
+    public RunStatus releaseRun(UUID runId) {
+        RunStatus status = ingestionService.runStatus(runId); // 404 for an unknown run
+        if (!ingestion.releaseRun(runId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Run " + runId + " has no hold point");
+        }
+        LOG.info("Run {} released at step {}", runId, status.currentStep());
+        return ingestionService.runStatus(runId);
+    }
+
+    @Transactional(readOnly = true)
+    public DocumentProfileResponse documentProfile(UUID documentId) {
+        return response(document(documentId));
+    }
+
+    /**
+     * Gives the document its own profile. Any profile visible to the customer is accepted, inside the
+     * project's candidates or not: this is how a person overrules the candidates for one file. It
+     * applies to runs that have not yet recorded a profile; to change a run that has, ingest the
+     * document again.
+     */
+    @Transactional
+    public DocumentProfileResponse setDocumentProfile(UUID documentId, DocumentProfileRequest request) {
+        if (request.profileId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "profileId is required; DELETE removes the document's profile");
+        }
+        DocumentRef doc = document(documentId);
+        profiles.requireVisible(request.profileId(), doc.customerId());
+        settings.setDocumentProfile(documentId, request.profileId());
+        LOG.info("Document {}: extraction profile {}", documentId, request.profileId());
+        return response(new DocumentRef(doc.documentId(), doc.projectId(), doc.customerId(), request.profileId()));
+    }
+
+    /** Removes the document's own profile, so the project's candidates decide again. */
+    @Transactional
+    public void clearDocumentProfile(UUID documentId) {
+        document(documentId);
+        settings.setDocumentProfile(documentId, null);
+        LOG.info("Document {}: extraction profile removed", documentId);
+    }
+
+    private ProjectRef project(UUID projectId) {
+        return ingestion.findActiveProject(projectId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found"));
+    }
+
+    private DocumentRef document(UUID documentId) {
+        return settings.findDocument(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
+    }
+
+    private SettingsResponse response(UUID projectId, Settings s) {
+        List<ProfileSummary> candidates = s.candidateProfileIds().stream().map(id -> profiles.get(id).profile()).toList();
+        return new SettingsResponse(projectId, s.holdAfterStep(), ProfileSelection.of(candidates), candidates);
+    }
+
+    private DocumentProfileResponse response(DocumentRef doc) {
+        ProfileSummary profile = doc.profileId() == null ? null : profiles.get(doc.profileId()).profile();
+        return new DocumentProfileResponse(doc.documentId(), doc.projectId(), profile);
+    }
+}

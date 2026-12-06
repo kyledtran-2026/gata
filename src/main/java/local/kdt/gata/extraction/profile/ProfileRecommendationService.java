@@ -1,0 +1,220 @@
+package local.kdt.gata.extraction.profile;
+
+import local.kdt.gata.extraction.profile.ExtractionProfileRepository.ParsedDocument;
+import local.kdt.gata.extraction.profile.ExtractionProfileRepository.ProfileRow;
+import local.kdt.gata.extraction.profile.ExtractionProfileService.ProfileSummary;
+import local.kdt.gata.extraction.structure.Diagnostic;
+import local.kdt.gata.extraction.structure.Section;
+import local.kdt.gata.extraction.structure.SectionKind;
+import local.kdt.gata.extraction.structure.StructuredDocument;
+import local.kdt.gata.mineru.content.ContentList;
+import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.ToDoubleFunction;
+
+/**
+ * Recommends a profile for a project from its parsed sample documents, and previews what a
+ * profile makes of one document.
+ *
+ * <p>Every profile the customer may use (built-in and the customer's own, newest versions) is run
+ * on every sample and scored with {@link ProfileScore}, whether or not it is among the project's
+ * candidates, because the ranking is how a person decides which profiles to make candidates. Samples count equally, because the question
+ * is which family the documents belong to, not which document is longest. The score ranks
+ * candidates; the outlines in the preview are what a person checks before choosing, because a
+ * score cannot see every structural mistake.
+ *
+ * <p>Work is CPU-bound and runs in the request: about half a second per document and profile, so
+ * a sample of 10 documents and 3 profiles takes some 15 seconds.
+ */
+@Service
+public class ProfileRecommendationService {
+
+    static final int DEFAULT_SAMPLE = 10;
+    static final int MAX_SAMPLE = 50;
+    /** Scores closer than this are reported as a close call. */
+    static final double CLOSE_MARGIN = 0.05;
+    /** Below this best score no profile fits well and a new one is worth writing. */
+    static final double WEAK_SCORE = 0.5;
+    static final int MAX_OUTLINE_LINES = 2_000;
+
+    /**
+     * @param projectCandidates the project's candidate profiles now; empty when any visible profile may be used
+     * @param ranked            every visible profile, best first
+     */
+    public record Recommendation(UUID projectId, List<ProfileSummary> projectCandidates, List<SampleDocument> sample,
+                                 List<RankedProfile> ranked, List<String> notes) {
+    }
+
+    public record SampleDocument(UUID documentId, String filename) {
+    }
+
+    /**
+     * A profile's mean measures over the sample, and its score per document.
+     *
+     * @param projectCandidate the profile is one of the project's candidates
+     */
+    public record RankedProfile(ProfileSummary profile, boolean projectCandidate, double score, double numberedShare,
+                                double sequenceShare, double largestShare, double emptyShare,
+                                List<DocumentScore> documents) {
+    }
+
+    public record DocumentScore(UUID documentId, String filename, double score, int sections, int numberedSections) {
+    }
+
+    /**
+     * What a profile makes of one document: its score, its section outline, and diagnostics.
+     *
+     * @param source which rule chose the profile, as for the document's next run; null when the request named it
+     */
+    public record Preview(UUID documentId, String filename, ProfileSummary profile,
+                          ExtractionProfileResolver.@Nullable Source source, ProfileScore score, List<String> outline,
+                          List<String> diagnostics) {
+    }
+
+    private final ExtractionProfileRepository repository;
+    private final ExtractionProfileService profiles;
+    private final MineruContentLists contentLists;
+    private final ExtractionProfileResolver resolver;
+
+    public ProfileRecommendationService(ExtractionProfileRepository repository, ExtractionProfileService profiles,
+                                        MineruContentLists contentLists, ExtractionProfileResolver resolver) {
+        this.repository = repository;
+        this.profiles = profiles;
+        this.contentLists = contentLists;
+        this.resolver = resolver;
+    }
+
+    public Recommendation recommend(UUID projectId, @Nullable Integer sampleSize) {
+        UUID customerId = repository.projectCustomer(projectId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found"));
+        int n = Math.clamp(sampleSize == null ? DEFAULT_SAMPLE : sampleSize, 1, MAX_SAMPLE);
+        List<ParsedDocument> docs = repository.parsedDocuments(projectId, n);
+        if (docs.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "No document of project " + projectId
+                    + " has been parsed yet. Upload samples (with the project held after step 20) and wait for parsing.");
+        }
+        List<ProfileRow> candidates = ExtractionProfileResolver.ordered(profiles.candidates(customerId));
+        Map<UUID, List<DocumentScore>> perProfile = new LinkedHashMap<>();
+        Map<UUID, List<ProfileScore>> scores = new LinkedHashMap<>();
+        candidates.forEach(c -> {
+            perProfile.put(c.id(), new ArrayList<>());
+            scores.put(c.id(), new ArrayList<>());
+        });
+        List<SampleDocument> sample = new ArrayList<>();
+        for (ParsedDocument doc : docs) {
+            // One document's content list in memory at a time; they can be tens of megabytes.
+            ContentList list = contentLists.load(doc.runPrefix()).orElse(null);
+            if (list == null) {
+                continue; // output removed since parsing; the sample just gets smaller
+            }
+            sample.add(new SampleDocument(doc.documentId(), doc.filename()));
+            for (ProfileRow c : candidates) {
+                ProfileScore s = ProfileEvaluation.of(list, profiles.conventions(c)).score();
+                scores.get(c.id()).add(s);
+                perProfile.get(c.id()).add(new DocumentScore(doc.documentId(), doc.filename(), s.score(), s.sections(),
+                        s.numberedSections()));
+            }
+        }
+        if (sample.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "MinerU output of the parsed documents is no longer stored");
+        }
+        List<UUID> projectCandidates = repository.projectCandidates(projectId);
+        List<RankedProfile> ranked = candidates.stream()
+                .map(c -> ranked(ProfileSummary.of(c), projectCandidates.contains(c.id()), scores.get(c.id()),
+                        perProfile.get(c.id())))
+                .sorted(Comparator.comparingDouble(RankedProfile::score).reversed()) // stable: ties keep generic first
+                .toList();
+        List<ProfileSummary> current = projectCandidates.stream().map(profiles::row).map(ProfileSummary::of).toList();
+        return new Recommendation(projectId, current, sample, ranked, notes(ranked, !projectCandidates.isEmpty()));
+    }
+
+    public Preview preview(UUID documentId, @Nullable UUID profileId) {
+        UUID projectId = repository.documentProject(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
+        UUID customerId = repository.projectCustomer(projectId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
+        ParsedDocument doc = repository.parsedDocument(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Document " + documentId + " has not been parsed yet"));
+        ContentList list = contentLists.load(doc.runPrefix())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "MinerU output of document " + documentId + " is no longer stored"));
+
+        ProfileRow row;
+        ExtractionProfileResolver.Source source;
+        if (profileId != null) {
+            row = profiles.requireVisible(profileId, customerId);
+            source = null;
+        } else {
+            ExtractionProfileResolver.Resolved resolved = resolver.forDocument(documentId, list);
+            row = resolved.profile();
+            source = resolved.source();
+        }
+        ProfileEvaluation eval = ProfileEvaluation.of(list, profiles.conventions(row));
+        return new Preview(documentId, doc.filename(), ProfileSummary.of(row), source, eval.score(),
+                outline(eval.document()),
+                eval.document().diagnostics().stream().map(d -> describe(eval.document(), d)).toList());
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static RankedProfile ranked(ProfileSummary profile, boolean projectCandidate, List<ProfileScore> scores,
+                                        List<DocumentScore> docs) {
+        return new RankedProfile(profile, projectCandidate,
+                mean(scores, ProfileScore::score), mean(scores, ProfileScore::numberedShare),
+                mean(scores, ProfileScore::sequenceShare), mean(scores, ProfileScore::largestShare),
+                mean(scores, ProfileScore::emptyShare), List.copyOf(docs));
+    }
+
+    private static double mean(List<ProfileScore> scores, ToDoubleFunction<ProfileScore> f) {
+        return scores.stream().mapToDouble(f).average().orElse(0);
+    }
+
+    private static List<String> notes(List<RankedProfile> ranked, boolean projectHasCandidates) {
+        List<String> notes = new ArrayList<>();
+        RankedProfile best = ranked.getFirst();
+        if (best.score() < WEAK_SCORE) {
+            notes.add("No profile fits these documents well (best score %.2f). Compare the previews; a new profile may be needed."
+                    .formatted(best.score()));
+        }
+        if (ranked.size() > 1 && best.score() - ranked.get(1).score() < CLOSE_MARGIN) {
+            notes.add("%s and %s score within %.2f of each other; compare their previews before choosing."
+                    .formatted(best.profile().name(), ranked.get(1).profile().name(), CLOSE_MARGIN));
+        }
+        if (projectHasCandidates && !best.projectCandidate()) {
+            notes.add("%s scores best but is not one of the project's candidates, so extraction will not use it."
+                    .formatted(best.profile().name()));
+        }
+        return notes;
+    }
+
+    /** One line per section: indentation, kind, heading, unit count, first page label. */
+    private static List<String> outline(StructuredDocument doc) {
+        List<String> lines = new ArrayList<>();
+        for (StructuredDocument.SectionPath path : doc.sections()) {
+            Section s = path.section();
+            if (s.kind() == SectionKind.ROOT) {
+                continue;
+            }
+            if (lines.size() == MAX_OUTLINE_LINES) {
+                lines.add("... (outline truncated)");
+                break;
+            }
+            String page = s.units().isEmpty() ? "" : ", p. " + doc.pageLabel(s.units().getFirst().firstPage());
+            lines.add("  ".repeat(path.ancestors().size()) + s.heading() + "  [" + s.kind().name().toLowerCase()
+                    + (s.synthetic() ? ", from page labels" : "") + ", " + s.units().size() + " units" + page + "]");
+        }
+        return lines;
+    }
+
+    private static String describe(StructuredDocument doc, Diagnostic d) {
+        return d.code() + (d.ref() == null ? "" : " (p. " + doc.pageLabel(d.ref().pageIdx()) + ")") + ": " + d.message();
+    }
+}

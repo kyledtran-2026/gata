@@ -95,24 +95,23 @@ public class LlmService implements AutoCloseable {
      * data URL, so the model server never needs network access to fetch it.
      */
     public String describeImage(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
-        if (mimeType == null || !mimeType.startsWith("image/")) {
-            throw new IllegalArgumentException("Not an image content type: " + mimeType);
-        }
-        if (image.length == 0 || image.length > visionSettings.maxImageSize().toBytes()) {
-            throw new IllegalArgumentException("Image size " + image.length + " bytes is outside 1.."
-                    + visionSettings.maxImageSize().toBytes());
-        }
-        String dataUrl = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(image);
-        // Image first, then the instruction: the usual order for vision models.
-        List<Map<String, Object>> parts = List.of(
-                Map.of("type", "image_url", "image_url", Map.of("url", dataUrl)),
-                Map.of("type", "text", "text", userPrompt));
-        List<Message> messages = new ArrayList<>();
-        if (systemPrompt != null && !systemPrompt.isBlank()) {
-            messages.add(new Message("system", systemPrompt));
-        }
-        messages.add(new Message("user", parts));
-        return complete(visionClient, visionSettings, messages, null);
+        return complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType), null);
+    }
+
+    /**
+     * Image and prompt in, JSON out, with the vision model. Same request as
+     * {@link #describeImage}, plus a response schema the server enforces while generating.
+     */
+    public <T> T describeImageJson(String systemPrompt, String userPrompt, byte[] image, String mimeType,
+                                   JsonSchema schema, Class<T> type) {
+        String content = complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType),
+                schema.toResponseFormat());
+        return parseJson(content, type);
+    }
+
+    /** Vision model name, recorded with each description so a model change can be detected. */
+    public String visionModel() {
+        return visionSettings.model();
     }
 
     @Override
@@ -131,6 +130,30 @@ public class LlmService implements AutoCloseable {
         return systemPrompt == null || systemPrompt.isBlank()
                 ? List.of(new Message("user", userMessage))
                 : List.of(new Message("system", systemPrompt), new Message("user", userMessage));
+    }
+
+    private List<Message> imageMessages(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
+        if (mimeType == null || !mimeType.startsWith("image/")) {
+            throw new IllegalArgumentException("Not an image content type: " + mimeType);
+        }
+        if (image.length == 0 || image.length > visionSettings.maxImageSize().toBytes()) {
+            throw new IllegalArgumentException("Image size " + image.length + " bytes is outside 1.."
+                    + visionSettings.maxImageSize().toBytes());
+        }
+        if (userPrompt == null || userPrompt.isBlank()) {
+            throw new IllegalArgumentException("userPrompt is blank");
+        }
+        String dataUrl = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(image);
+        // Image first, then the instruction: the usual order for vision models.
+        List<Map<String, Object>> parts = List.of(
+                Map.of("type", "image_url", "image_url", Map.of("url", dataUrl)),
+                Map.of("type", "text", "text", userPrompt));
+        List<Message> messages = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.add(new Message("system", systemPrompt));
+        }
+        messages.add(new Message("user", parts));
+        return messages;
     }
 
     private String complete(OpenAiCompatibleClient client, LlmProperties.ModelSettings s,

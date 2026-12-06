@@ -1,0 +1,63 @@
+package local.kdt.gata.extraction.structure;
+
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * A document as a tree of sections holding units, built from MinerU's content list. This is the
+ * input of chunking (step 30), table extraction (step 40), and the context for image descriptions
+ * (step 25's section path).
+ *
+ * @param title       the document's title, from the first title block
+ * @param documentId  the identifier printed in the page header on most pages ("SG818-SZ-MMM-030"), if any
+ * @param conventions name of the {@link DocumentConventions} that were applied
+ * @param pageLabels  printed page label per 0-based page index
+ */
+public record StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
+                                 Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics) {
+
+    public StructuredDocument {
+        pageLabels = Map.copyOf(pageLabels);
+        diagnostics = List.copyOf(diagnostics);
+    }
+
+    /** A section together with the sections above it, root excluded. */
+    public record SectionPath(List<Section> ancestors, Section section) {
+
+        /** "CHAPTER 6 CORRECTIVE MAINTENANCE > 6-4 GENERAL PROCEDURES > 6-4.3 Platform ...". */
+        public String breadcrumb() {
+            List<Section> all = new ArrayList<>(ancestors);
+            all.add(section);
+            return all.stream().map(Section::heading).collect(Collectors.joining(" > "));
+        }
+    }
+
+    /** Every section, root included, depth first in document order. */
+    public List<SectionPath> sections() {
+        List<SectionPath> out = new ArrayList<>();
+        walk(root, new ArrayList<>(), out);
+        return out;
+    }
+
+    private static void walk(Section s, List<Section> ancestors, List<SectionPath> out) {
+        out.add(new SectionPath(List.copyOf(ancestors), s));
+        if (s.kind() != SectionKind.ROOT) {
+            ancestors.add(s);
+        }
+        for (Section child : s.children()) {
+            walk(child, ancestors, out);
+        }
+        if (s.kind() != SectionKind.ROOT) {
+            ancestors.removeLast();
+        }
+    }
+
+    /** The printed label of a page, or its 1-based number when the page has no label. */
+    public String pageLabel(int pageIdx) {
+        return pageLabels.getOrDefault(pageIdx, String.valueOf(pageIdx + 1));
+    }
+}
