@@ -74,6 +74,8 @@ services:
       MINERU_MODEL_SOURCE: local
       # Keep finished tasks long enough for GATA to download results after a restart.
       MINERU_API_TASK_RETENTION_SECONDS: ${MINERU_TASK_RETENTION_SECONDS:-86400}
+      # 0 keeps each page of a multi-page table as its own block with its own HTML; GATA joins them.
+      MINERU_TABLE_MERGE_ENABLE: ${MINERU_TABLE_MERGE_ENABLE:-true}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     entrypoint: mineru-api
@@ -113,5 +115,14 @@ services:
       GATA_OBJECTSTORE_ACCESS_KEY: ${OBJECTSTORE_ACCESS_KEY}
       GATA_OBJECTSTORE_SECRET_KEY: ${OBJECTSTORE_SECRET_KEY}
       GATA_MINERU_INSTANCES: http://mineru-api-gata:8000
+      LLM_CHAT_URL: ${LLM_CHAT_URL}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL}
+      LLM_VISION_URL: ${LLM_VISION_URL}
+      LLM_VISION_MODEL: ${LLM_VISION_MODEL}
+      LLM_EMBEDDING_URL: ${LLM_EMBEDDING_URL}
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL}
+      LLM_STARTUP_CHECK: ${LLM_STARTUP_CHECK}
+      GATA_DEV_RESET: ${GATA_DEV_RESET}
+      GATA_DEV_API_ENABLED: ${GATA_DEV_API_ENABLED}
       GATA_API_KEYS: ${GATA_API_KEYS}
       JAVA_OPTS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8909

@@ -89,6 +89,12 @@ logging:
     org.springframework.orm.jpa: WARN
 
 gata:
+  dev:
+    # true for one start: empty the bucket and rebuild the database from the migrations
+    # (dev profile and gata.objectstore.create-bucket=true only)
+    reset: ${GATA_DEV_RESET:false}
+    # Development only: maps /api/v1/dev/** (hard deletes). Never set in a deployment.
+    api-enabled: ${GATA_DEV_API_ENABLED:false}
   upload:
     max-file-size: 500MB
 
@@ -148,22 +154,40 @@ gata:
   llm:
     # Development endpoints under /api/v1/llm-test; never enable in production.
     test-endpoints: ${GATA_LLM_TEST_ENDPOINTS:false}
+    startup-check:
+      # OFF, WARN (log and start anyway), or FAIL (stop startup when a model server is down
+      # or does not list the configured model)
+      mode: ${LLM_STARTUP_CHECK:WARN}
+      timeout: 10s
     chat:
       url: ${LLM_CHAT_URL:http://localhost:8789/v1}
       model: ${LLM_CHAT_MODEL:gemma-4-31B-it-Q3_K_M}
       api-key: ${LLM_API_KEY:}
-      temperature: 0.0
-      top-p: 1
-      max-tokens: 8192
+      temperature: ${LLM_TEMPERATURE:0.4}
+      top-p: 0.95
+      top-k: 64
+      min-p: 0.05
+      max-tokens: 8192            # unchanged: other calls; the describers set their own
+      # llama.cpp only (vLLM may reject unknown fields): DRY stops verbatim loops while leaving
+      # repeated JSON structure alone. Remove this block for a vLLM server.
+      extra-params:
+        dry_multiplier: 0.8
+        dry_base: 1.75
+        dry_allowed_length: 2
       max-retries: 2
       request-timeout: 10m
     vision:
       url: ${LLM_VISION_URL:http://localhost:8789/v1}
       model: ${LLM_VISION_MODEL:gemma-4-31B-it-Q3_K_M}
       api-key: ${LLM_API_KEY:}
-      temperature: 0.0
-      top-p: 1
+      top-p: 0.95
+      top-k: 64
+      min-p: 0.05
       max-tokens: 8192
+      extra-params:
+        dry_multiplier: 0.8
+        dry_base: 1.75
+        dry_allowed_length: 2
       max-retries: 2
       request-timeout: 10m
       max-image-size: 20MB
@@ -186,3 +210,15 @@ gata:
       min-height: 48
       max-context-chars: 2000
       max-concurrent-calls: ${VISION_CONCURRENCY:1}
+      max-tokens: ${LLM_ENRICHMENT_MAX_TOKENS:6144}
+
+  extraction:
+    table:
+      # Rows of a table shown to the description model; the total row count is always given.
+      max-prompt-rows: 25
+      max-cell-chars: 200
+      # Chat calls at once for table descriptions, across all runs of this instance.
+      max-concurrent-calls: ${CHAT_CONCURRENCY:1}
+      # Longest row chunk the serializer writes (step 30), header lines included.
+      chunk-max-chars: ${LLM_EXTRACTION_TABLE_CHUNK_MAX_CHARS:1500}
+      max-tokens: ${LLM_EXTRACTION_TABLE_MAX_TOKENS:6144}

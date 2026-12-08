@@ -1,6 +1,9 @@
 package local.kdt.gata.enrichment.image;
 
+import local.kdt.gata.ingestion.RunRefreshRepository;
+import local.kdt.gata.ingestion.step.Refresh;
 import local.kdt.gata.ingestion.step.RunContext;
+import local.kdt.gata.ingestion.step.StepProgress;
 import local.kdt.gata.ingestion.step.StepResult;
 import local.kdt.gata.llm.LlmException;
 import local.kdt.gata.objectstore.ObjectNotFoundException;
@@ -11,9 +14,12 @@ import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayInputStream;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,7 +34,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The step with the object store, describer, and repository mocked. */
+/** The step with the object store, describer, and repositories mocked. */
 class ImageDescriptionStepHandlerTest {
 
     private static final String PREFIX = "acme-1/manuals-2/router/v1/r1/";
@@ -51,21 +57,54 @@ class ImageDescriptionStepHandlerTest {
     private ObjectStoreService store;
     private ImageDescriber describer;
     private ImageRepository repo;
+    private RunRefreshRepository refreshes;
     private ImageDescriptionStepHandler handler;
+    private RecordingProgress progress;
+
+    /** Records what the handler reports, so progress can be checked without a database. */
+    private static final class RecordingProgress implements StepProgress {
+        final AtomicInteger total = new AtomicInteger(-1);
+        final AtomicInteger done = new AtomicInteger();
+        final AtomicInteger failed = new AtomicInteger();
+        final ConcurrentLinkedQueue<String> items = new ConcurrentLinkedQueue<>();
+
+        @Override
+        public Tracker start(UUID runId, int step, int count) {
+            total.set(count);
+            return new Tracker() {
+                @Override
+                public void done(String item) {
+                    done.incrementAndGet();
+                    items.add(item);
+                }
+
+                @Override
+                public void failed(String item) {
+                    done.incrementAndGet();
+                    failed.incrementAndGet();
+                    items.add(item);
+                }
+            };
+        }
+    }
 
     @BeforeEach
     void setUp() {
         store = mock(ObjectStoreService.class);
         describer = mock(ImageDescriber.class);
         repo = mock(ImageRepository.class);
+        refreshes = mock(RunRefreshRepository.class);
+        progress = new RecordingProgress();
         handler = new ImageDescriptionStepHandler(store, describer, repo,
-                new ImageDescriptionProperties(48, 48, 2000, 2), JsonMapper.builder().build());
+                new ImageDescriptionProperties(48, 48, 2000, 2, 3072), progress, refreshes, JsonMapper.builder().build());
         when(store.open(anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             return new ByteArrayInputStream((key.equals(LIST_KEY) ? CONTENT_LIST : "img").getBytes(UTF_8));
         });
         when(repo.existing(RUN)).thenReturn(Map.of());
         when(repo.summary(RUN)).thenReturn(Map.of("described", 3L));
+        when(refreshes.forRun(RUN)).thenReturn(Refresh.NONE);
+        when(describer.model()).thenReturn("m");
     }
 
     @Test
@@ -81,6 +120,11 @@ class ImageDescriptionStepHandlerTest {
         verify(repo).copy(eq(RUN), eq(1), argThat(e -> e.elementIndex() == 3 && e.pageIdx() == 2));
         verify(repo).deleteOthers(RUN, List.of(1, 2, 3));
         assertThat(((StepResult.Done) result).details()).containsEntry("files", 2).containsEntry("elements", 3);
+        // Two files to describe; the repeat is copied, not counted.
+        assertThat(progress.total.get()).isEqualTo(2);
+        assertThat(progress.done.get()).isEqualTo(2);
+        assertThat(progress.failed.get()).isZero();
+        assertThat(progress.items).containsExactlyInAnyOrder("element 1, page 1", "element 2, page 2");
     }
 
     @Test
@@ -101,16 +145,34 @@ class ImageDescriptionStepHandlerTest {
     @Test
     void keepsResultsFromAnEarlierAttempt() {
         when(repo.existing(RUN)).thenReturn(Map.of(
-                1, new ImageRepository.Saved(PREFIX + "mineru/images/a.jpg", ImageRepository.Status.DESCRIBED),
-                2, new ImageRepository.Saved(PREFIX + "mineru/images/b.jpg", ImageRepository.Status.FAILED)));
+                1, described("a.jpg", "old-model"),
+                2, new ImageRepository.Saved(PREFIX + "mineru/images/b.jpg", ImageRepository.Status.FAILED, null, null, null)));
         when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
 
         handler.execute(context("application/pdf"));
 
-        // Only the FAILED image is tried again; the repeat is still copied from the stored row.
+        // Only the FAILED image is tried again; without a refresh, a description from another
+        // model is kept. The repeat is still copied from the stored row.
         verify(describer, times(1)).describe(any(), anyString(), any());
+        assertThat(progress.total.get()).isEqualTo(1);
         verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 2), any());
         verify(repo).copy(eq(RUN), eq(1), argThat(e -> e.elementIndex() == 3));
+    }
+
+    @Test
+    void staleRefreshRedoesDescriptionsOfAnotherModel() {
+        when(repo.existing(RUN)).thenReturn(Map.of(
+                1, described("a.jpg", "old-model"),
+                2, described("b.jpg", "m")));
+        when(refreshes.forRun(RUN)).thenReturn(new Refresh(Refresh.Mode.STALE, Instant.now()));
+        when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
+
+        handler.execute(context("application/pdf"));
+
+        // a.jpg was written by another model; b.jpg by the current model and prompt.
+        verify(describer, times(1)).describe(any(), anyString(), any());
+        verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 1), any());
+        assertThat(progress.total.get()).isEqualTo(1);
     }
 
     @Test
@@ -122,6 +184,7 @@ class ImageDescriptionStepHandlerTest {
         assertThat(result).isInstanceOf(StepResult.Retry.class);
         assertThat(((StepResult.Retry) result).reason()).contains("down");
         verify(repo, never()).copy(any(), anyInt(), any());
+        assertThat(progress.done.get()).as("an image that stops the step is not counted").isZero();
     }
 
     @Test
@@ -135,6 +198,8 @@ class ImageDescriptionStepHandlerTest {
         assertThat(result).isInstanceOf(StepResult.Done.class);
         verify(repo).saveFailure(eq(RUN), any(), eq("not JSON"));
         verify(repo).saveOutcome(eq(RUN), any(), eq(DESCRIBED));
+        assertThat(progress.done.get()).isEqualTo(2);
+        assertThat(progress.failed.get()).isEqualTo(1);
     }
 
     @Test
@@ -146,6 +211,7 @@ class ImageDescriptionStepHandlerTest {
 
         assertThat(result).isInstanceOf(StepResult.Done.class);
         verify(repo).saveFailure(eq(RUN), argThat(e -> e.elementIndex() == 2), contains("not found"));
+        assertThat(progress.failed.get()).isEqualTo(1);
     }
 
     @Test
@@ -165,6 +231,11 @@ class ImageDescriptionStepHandlerTest {
         verify(store, never()).open(LIST_KEY);
         verify(describer).describe(any(), eq("image/png"), argThat(c -> "Router Setup".equals(c.documentTitle())));
         verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 0 && e.imageKey().endsWith("source/router.png")), any());
+    }
+
+    private static ImageRepository.Saved described(String file, String model) {
+        return new ImageRepository.Saved(PREFIX + "mineru/images/" + file, ImageRepository.Status.DESCRIBED, model,
+                ImageDescriber.PROMPT_VERSION, Instant.parse("2026-12-01T00:00:00Z"));
     }
 
     private static String contains(String part) {

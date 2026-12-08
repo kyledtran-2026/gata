@@ -1,0 +1,112 @@
+package local.kdt.gata.extraction.table;
+
+import local.kdt.gata.extraction.structure.Caption;
+import local.kdt.gata.extraction.structure.Unit;
+import local.kdt.gata.mineru.content.ElementRef;
+import local.kdt.gata.mineru.content.HtmlTable;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Puts the pages step 26 read into a table and normalizes it, for step 27. Pure.
+ *
+ * <p>A re-read page goes to {@link TableNormalizer} as an EXTRACTED part, as if MinerU had read it:
+ * its grid has the same shape as MinerU's HTML, so the normalizer's repairs apply to it unchanged.
+ * Which pages were re-read is kept in gata_table_extractions, so the table row needs no column
+ * for it.
+ *
+ * <ol>
+ * <li><b>Filled.</b> Every page without MinerU rows takes its re-read grid when there is one. An
+ *     image table is built from its one image this way. A page without a re-read grid stays
+ *     without rows, and the table is not complete.</li>
+ * <li><b>Replaced.</b> When the filled table is unreliable and every page was re-read, the table is
+ *     built from the re-read grids alone, and used if that comes out reliable. Otherwise the filled
+ *     table stands, MinerU's rows and their issues included: a reliable table from one source beats
+ *     a mix, and an unreliable re-read is no better than MinerU's.</li>
+ * </ol>
+ */
+public final class ExtractedParts {
+
+    /**
+     * @param grid             the normalized table
+     * @param reextractedPages pages whose rows came from step 26, in page order
+     * @param complete         every page has rows: no part is left without them
+     */
+    public record Result(NormalizedTable grid, List<Integer> reextractedPages, boolean complete) {
+        public Result {
+            reextractedPages = List.copyOf(reextractedPages);
+        }
+    }
+
+    private ExtractedParts() {
+    }
+
+    /**
+     * @param unit        the MinerU table; null for an image table
+     * @param grids       re-read grids by element index of the page's block
+     * @param columnNames the extraction profile's column names, as for {@link TableNormalizer}
+     */
+    public static Result build(TableCandidate c, Unit.@Nullable Table unit, Map<Integer, List<List<String>>> grids,
+                               Map<String, String> columnNames) {
+        Caption caption = unit != null ? unit.caption() : Caption.parse(c.caption());
+        String footnote = unit != null ? unit.footnote() : "";
+        HtmlTable joined = unit != null ? unit.table() : HtmlTable.empty();
+
+        List<Unit.TablePart> filled = new ArrayList<>();
+        List<Integer> filledPages = new ArrayList<>();
+        boolean complete = true;
+        for (TableCandidate.Part p : c.parts()) {
+            Unit.TablePart own = own(unit, p);
+            List<List<String>> grid = grids.get(p.elementIndex());
+            if (ReextractionTargets.missing(p) || own == null) {
+                if (grid != null && !grid.isEmpty()) {
+                    filled.add(reread(p, grid));
+                    filledPages.add(p.pageIdx());
+                } else {
+                    filled.add(new Unit.TablePart(ref(p), p.imagePath(), Unit.TablePart.Status.NOT_EXTRACTED,
+                            HtmlTable.empty()));
+                    complete = false;
+                }
+            } else {
+                filled.add(own);
+            }
+        }
+        NormalizedTable filledGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, filled), -1,
+                columnNames);
+
+        boolean everyPageReread = c.parts().stream()
+                .allMatch(p -> grids.get(p.elementIndex()) != null && !grids.get(p.elementIndex()).isEmpty());
+        if (!filledGrid.reliable() && c.category() != TableCategory.LAYOUT && everyPageReread
+                && filledPages.size() < c.parts().size()) {
+            List<Unit.TablePart> reread = c.parts().stream().map(p -> reread(p, grids.get(p.elementIndex()))).toList();
+            NormalizedTable rereadGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, reread), -1,
+                    columnNames);
+            if (rereadGrid.reliable()) {
+                return new Result(rereadGrid, c.parts().stream().map(TableCandidate.Part::pageIdx).toList(), true);
+            }
+        }
+        return new Result(filledGrid, filledPages, complete);
+    }
+
+    /** MinerU's own part for a page of the candidate; null for a page MinerU gave only as an image. */
+    private static Unit.@Nullable TablePart own(Unit.@Nullable Table unit, TableCandidate.Part p) {
+        if (unit == null) {
+            return null;
+        }
+        return unit.parts().stream()
+                .filter(u -> u.ref().elementIndex() == p.elementIndex())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static Unit.TablePart reread(TableCandidate.Part p, List<List<String>> grid) {
+        return new Unit.TablePart(ref(p), p.imagePath(), Unit.TablePart.Status.EXTRACTED, HtmlTable.of(grid));
+    }
+
+    private static ElementRef ref(TableCandidate.Part p) {
+        return new ElementRef(p.pageIdx(), p.elementIndex(), p.bbox());
+    }
+}

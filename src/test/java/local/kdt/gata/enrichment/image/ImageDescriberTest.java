@@ -42,7 +42,8 @@ class ImageDescriberTest {
     void setUp() {
         llm = mock(LlmService.class);
         when(llm.visionModel()).thenReturn("test-vision-model");
-        describer = new ImageDescriber(llm, new ImageDescriptionProperties(48, 48, 100, 2));
+
+        describer = new ImageDescriber(llm, new ImageDescriptionProperties(48, 48, 100, 2, 3072));
     }
 
     @Test
@@ -68,6 +69,7 @@ class ImageDescriberTest {
                 assertThat(d.description().labels()).containsExactly("A: WAN port", "B: power jack");
             }
             case ImageOutcome.Skipped s -> throw new AssertionError("Unexpected skip: " + s);
+            case ImageOutcome.Failed e -> throw new AssertionError("Unexpected failed: " + e);
         }
     }
 

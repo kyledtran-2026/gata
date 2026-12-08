@@ -17,7 +17,7 @@ import java.util.concurrent.CancellationException;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
- * JSON POSTs to an OpenAI-compatible server (vLLM, llama-swap, llama.cpp server, OpenAI) with
+ * JSON requests to an OpenAI-compatible server (vLLM, llama-swap, llama.cpp server, OpenAI) with
  * retries and error classification. Shared by LlmService and EmbeddingService.
  */
 public final class OpenAiCompatibleClient implements AutoCloseable {
@@ -57,7 +57,9 @@ public final class OpenAiCompatibleClient implements AutoCloseable {
         String payload = json.writeValueAsString(body);
         for (int attempt = 1; ; attempt++) {
             try {
-                return postOnce(path, payload, responseType);
+                return sendOnce(request(path, settings.requestTimeout())
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(payload, UTF_8)), responseType);
             } catch (LlmException.Unavailable e) {
                 if (attempt > settings.maxRetries()) {
                     throw e;
@@ -66,6 +68,18 @@ public final class OpenAiCompatibleClient implements AutoCloseable {
                 sleep(settings.retryBackoff().multipliedBy(attempt));
             }
         }
+    }
+
+    /**
+     * GETs {@code baseUrl + path} once, without retries, and parses the response. For quick probes
+     * such as {@code /models}, where a retry loop would only delay the answer.
+     */
+    public <T> T get(String path, Duration timeout, Class<T> responseType) {
+        return sendOnce(request(path, timeout).GET(), responseType);
+    }
+
+    public URI baseUrl() {
+        return settings.baseUrl();
     }
 
     public JsonMapper json() {
@@ -77,20 +91,22 @@ public final class OpenAiCompatibleClient implements AutoCloseable {
         http.close();
     }
 
-    private <T> T postOnce(String path, String payload, Class<T> responseType) {
-        URI uri = URI.create(settings.baseUrl() + path);
-        HttpRequest.Builder request = HttpRequest.newBuilder(uri)
-                .timeout(settings.requestTimeout())
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(payload, UTF_8));
+    private HttpRequest.Builder request(String path, Duration timeout) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(settings.baseUrl() + path))
+                .timeout(timeout)
+                .header("Accept", "application/json");
         if (settings.apiKey() != null) {
             request.header("Authorization", "Bearer " + settings.apiKey());
         }
+        return request;
+    }
 
+    private <T> T sendOnce(HttpRequest.Builder builder, Class<T> responseType) {
+        HttpRequest request = builder.build();
+        URI uri = request.uri();
         HttpResponse<String> response;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofString(UTF_8));
+            response = http.send(request, HttpResponse.BodyHandlers.ofString(UTF_8));
         } catch (IOException e) {
             throw new LlmException.Unavailable("Model server " + uri + " failed: " + e, e);
         } catch (InterruptedException e) {

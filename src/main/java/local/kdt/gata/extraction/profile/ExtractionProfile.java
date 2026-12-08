@@ -10,9 +10,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * The rules for one family of documents: how headings are written and how the content is chunked.
- * Profiles are written in YAML (see {@code extraction-profiles/*.yaml}), checked by
- * {@link ProfileParser}, and stored in {@code gata_extraction_profiles}.
+ * The rules for one family of documents: how headings are written, how table columns are named,
+ * and how the content is chunked. Profiles are written in YAML (see {@code extraction-profiles/*.yaml}),
+ * checked by {@link ProfileParser}, and stored in {@code gata_extraction_profiles}.
  *
  * <p>A profile holds only what differs between document families. How MinerU renders any document
  * (headers, admonition labels, continuation titles, split paragraphs and tables) is handled by the
@@ -21,7 +21,13 @@ import java.util.regex.Pattern;
  * @param name        identifier, unique per scope: lowercase letters, digits, ".", "_", "-"
  * @param description what kind of documents the profile is for, shown when choosing one
  */
-public record ExtractionProfile(String name, String description, Structure structure, Chunking chunking) {
+public record ExtractionProfile(String name, String description, Structure structure, Tables tables,
+                                Chunking chunking) {
+
+    /** A profile without table rules. */
+    public ExtractionProfile(String name, String description, Structure structure, Chunking chunking) {
+        this(name, description, structure, Tables.NONE, chunking);
+    }
 
     /**
      * @param headings         heading rules, tried in order; the first match decides
@@ -89,9 +95,28 @@ public record ExtractionProfile(String name, String description, Structure struc
     }
 
     /**
+     * Rules for the tables of the document family.
+     *
+     * @param columnNames column headings as the family prints them mapped to the names to store.
+     *                    Parts lists of one standard repeat the same headings in hundreds of tables,
+     *                    and MinerU joins their lines without spaces ("QTYPERASSY"), which neither a
+     *                    reader nor full-text search recognizes. Matched ignoring case, spacing, and
+     *                    punctuation, so one entry covers "FIGURE&INDEXNUMBER" and "FIGURE & INDEX
+     *                    NUMBER".
+     */
+    public record Tables(Map<String, String> columnNames) {
+
+        public static final Tables NONE = new Tables(Map.of());
+
+        public Tables {
+            columnNames = Map.copyOf(columnNames);
+        }
+    }
+
+    /**
      * Read by the chunker (step 30). The embedding model's context limit caps {@code maxTokens}.
      *
-     * @param tableInlineMaxRows larger tables are left to table extraction (step 40)
+     * @param tableInlineMaxRows larger tables are left to table extraction (step 27)
      */
     public record Chunking(int targetTokens, int maxTokens, int overlapTokens, Set<Exclusion> exclude,
                            int tableInlineMaxRows) {

@@ -5,16 +5,19 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Result of {@link ImageDescriber#describe}. Sealed so callers handle both cases with an exhaustive
- * switch: a skipped image still gets a row in step 50 (marked as skipped), it just has no description.
+ * Result of {@link ImageDescriber#describe}. Sealed so callers handle every case with an exhaustive
+ * switch: a skipped image still gets a row in step 25 (marked as skipped), it just has no description.
  *
- * <p>Model failures are not an outcome; they are thrown as {@code LlmException}, so the pipeline's
+ * <p>A model answer that cannot be used (cut off at max-tokens, invalid JSON) is an outcome,
+ * {@link Failed}, so its cost is stored with the image like a description's. A model server that
+ * cannot be reached is not: it is thrown as {@code LlmException.Unavailable}, so the pipeline's
  * retry handling decides what happens, the same as for every other model call.
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "outcome")
 @JsonSubTypes({
         @JsonSubTypes.Type(value = ImageOutcome.Described.class, name = "described"),
-        @JsonSubTypes.Type(value = ImageOutcome.Skipped.class, name = "skipped")})
+        @JsonSubTypes.Type(value = ImageOutcome.Skipped.class, name = "skipped"),
+        @JsonSubTypes.Type(value = ImageOutcome.Failed.class, name = "failed")})
 public sealed interface ImageOutcome {
 
     /** Null when the image format's header could not be read. */
@@ -29,6 +32,16 @@ public sealed interface ImageOutcome {
     }
 
     record Skipped(SkipReason reason, ImageSize size) implements ImageOutcome {
+    }
+
+    /**
+     * @param error        why the answer could not be used
+     * @param durationMs   time spent in the model calls, the retry after a cut-off included
+     * @param outputTokens tokens the model generated in its last call, when the server reported them;
+     *                     max-tokens itself for a cut-off
+     */
+    record Failed(String error, @Nullable ImageSize size, String model, long durationMs,
+                  @Nullable Integer outputTokens) implements ImageOutcome {
     }
 
     enum SkipReason {

@@ -19,7 +19,6 @@ public class PlaceholderSteps {
     }
 
     @Bean StepHandler dataExtractionStep() { return new NoOpStep(30); }
-    @Bean StepHandler tableExtractionStep() { return new NoOpStep(40); }
     @Bean StepHandler dataEnrichmentStep() { return new NoOpStep(50); }
     @Bean StepHandler hypotheticalQuestionsStep() { return new NoOpStep(60); }
     @Bean StepHandler embeddingStep() { return new NoOpStep(70); }

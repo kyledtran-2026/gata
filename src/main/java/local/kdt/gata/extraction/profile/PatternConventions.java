@@ -6,6 +6,7 @@ import local.kdt.gata.extraction.structure.SectionKind;
 import local.kdt.gata.extraction.structure.TextRules;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 
@@ -16,7 +17,8 @@ import java.util.regex.Matcher;
  * <p>Title blocks go through the shared rules ({@link TextRules}: noise, admonition labels,
  * continuation titles, captions), then the profile's heading rules in order, then its body-title
  * patterns, and are finally headings or body text as {@code unnumberedTitles} says. Paragraphs go
- * through the heading rules that apply to paragraphs (run-in headings), then admonitions.
+ * through the heading rules that apply to paragraphs (run-in headings), then admonitions. Table
+ * column names come from the profile's {@code tables.columnNames}.
  */
 public final class PatternConventions implements DocumentConventions {
 
@@ -99,6 +101,11 @@ public final class PatternConventions implements DocumentConventions {
             return Integer.parseInt(candidatePrefix) == Integer.parseInt(currentPrefix) + 1;
         }
         return !candidateDigits;
+    }
+
+    @Override
+    public Map<String, String> columnNames() {
+        return profile.tables().columnNames();
     }
 
     // ---------------------------------------------------------------- rules

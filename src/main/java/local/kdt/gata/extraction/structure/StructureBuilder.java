@@ -1,6 +1,7 @@
 package local.kdt.gata.extraction.structure;
 
 import local.kdt.gata.common.util.StringCleaner;
+import local.kdt.gata.mineru.content.BBox;
 import local.kdt.gata.mineru.content.Block;
 import local.kdt.gata.mineru.content.ContentList;
 import local.kdt.gata.mineru.content.ElementRef;
@@ -37,8 +38,17 @@ import java.util.stream.Collectors;
  * <li>A table without HTML right after a table is a continuation page. MinerU leaves it empty both
  *     when it moved the rows into the first page's HTML and when it failed; the two are told apart
  *     by whether the first part holds more rows than its box can show.</li>
- * <li>A table with HTML continues the previous one when its caption says so or repeats the label,
- *     or when it has no caption, starts at the top of the next page, and has the same columns.</li>
+ * <li>A table with HTML continues the previous one when its caption says so or repeats the label
+ *     (for a figure, the label and sheet), or when it has no caption, starts at the top of the next
+ *     page, and has the same columns. An uncaptioned first part takes the name its continuation
+ *     page gives it.</li>
+ * <li>Captions MinerU put in the wrong place are moved to their block: a figure caption inside a
+ *     table's caption goes to the uncaptioned figure or table above it; a caption line (title or
+ *     paragraph) goes to the table or figure after it on the page, joined with that block's own
+ *     caption when the block's has no label, or to the uncaptioned one printed right below it
+ *     when MinerU read the line before other blocks; a figure caption line after an uncaptioned
+ *     table names that table; a second table label inside a table's caption belongs to the next
+ *     table on the page, which passes its own label on to the one after it.</li>
  * <li>A title right after a bare "CHAPTER 6" or "SECTION II" label completes that heading.</li>
  * <li>A chapter or appendix whose heading MinerU missed is opened where the page labels change
  *     prefix ("J-40" to "K-1"), if the new prefix recurs on the next pages and comes later in order.</li>
@@ -52,6 +62,8 @@ public final class StructureBuilder {
     static final int MAX_TABLE_PAGE_GAP = 2;
     /** A captionless table starting above this y on its page can be the previous table's next page. */
     static final int TABLE_TOP_OF_PAGE = 200;
+    /** A caption line ends at most this far above the block it names (0..1000 page scale). */
+    static final int MAX_CAPTION_GAP = 30;
     /** Admonition paragraphs line up within this many units. */
     static final int INDENT_TOLERANCE = 8;
     /** An admonition's text counts as indented when it starts this much right of the body text. */
@@ -130,6 +142,13 @@ public final class StructureBuilder {
         private final Map<Integer, Integer> leftMargins = new HashMap<>();
         private @Nullable String currentPrefix;
         private @Nullable Caption pendingCaption;
+        /** Caption lines taken for a block further on, by that block's index in {@link #body}. */
+        private final Map<Integer, Caption> captionsBelow = new HashMap<>();
+        /** Table labels found in an earlier table's caption, for the next tables on {@link #forwardedPage}. */
+        private final List<Caption> forwarded = new ArrayList<>();
+        private int forwardedPage = -1;
+        /** Index in {@link #body} of the block being processed. */
+        private int current;
         private int lastProseX0 = -1;
         private int lastPage = -1;
 
@@ -168,12 +187,19 @@ public final class StructureBuilder {
         /** Handles body block {@code i}; returns the index of the last block consumed. */
         private int process(int i) {
             Block block = body.get(i);
+            current = i;
             enterPage(block.ref());
             switch (block) {
                 case Block.Title t -> {
+                    if (captionLine(clean(t.text().plain()), t.ref(), i)) {
+                        return i;
+                    }
                     return handleRole(conventions.classifyTitle(clean(t.text().plain())), t.text(), t.ref(), i);
                 }
                 case Block.Paragraph p -> {
+                    if (captionLine(clean(p.text().plain()), p.ref(), i)) {
+                        return i;
+                    }
                     return handleRole(conventions.classifyParagraph(clean(p.text().plain())), p.text(), p.ref(), i);
                 }
                 case Block.PageFurniture f -> { // only footnotes reach here
@@ -235,7 +261,7 @@ public final class StructureBuilder {
                     }
                 }
                 case LineRole.CaptionLine c -> {
-                    if (i + 1 < body.size() && captionless(body.get(i + 1))) {
+                    if (i + 1 < body.size() && unlabelledCaption(body.get(i + 1))) {
                         pendingCaption = c.caption();
                     } else {
                         prose(c.caption().text(), ref);
@@ -504,7 +530,19 @@ public final class StructureBuilder {
 
         private void figure(Unit.FigureKind kind, @Nullable String imagePath, RichText captionText, RichText footnote,
                             String text, ElementRef ref) {
-            Caption caption = takeCaption(Caption.parse(clean(captionText.plain())));
+            // Labels per caption line, as for tables: MinerU often puts the label second
+            // ("LS1, FR 59 - 64" then "Figure 1-26 ..."), and the joined text has no label at its start.
+            SplitCaption split = captionOf(captionText);
+            Caption own = split.caption();
+            for (Caption stray : split.strays()) {
+                if (!giveToPrevious(stray, ref.pageIdx())) {
+                    own = Caption.parse(own.text() + " " + stray.text());
+                }
+            }
+            for (Caption extra : split.forward()) {
+                own = Caption.parse(own.text() + " " + extra.text());
+            }
+            Caption caption = takeCaption(own);
             if (caption.isEmpty() && kind != Unit.FigureKind.SEAL && footerCaptions.containsKey(ref.pageIdx())
                     && footerCaptionUsed.add(ref.pageIdx())) {
                 caption = footerCaptions.get(ref.pageIdx()); // foldouts print the figure title in the footer
@@ -515,53 +553,273 @@ public final class StructureBuilder {
             add(new Unit.Figure(kind, caption, foot, imagePath, text, decorative, ref));
         }
 
+        /**
+         * The caption of the block being processed: its own, or the caption line just before it. When
+         * the block's own caption has no label, the line before is its first line that MinerU split
+         * off ("Table 1-67 List of ... Other" as a title, "Drawings - Lower Stage 3 - Continued" as the
+         * table caption), so the two are joined.
+         */
         private Caption takeCaption(Caption own) {
-            Caption pending = pendingCaption;
+            Caption pending = pendingCaption != null ? pendingCaption : captionsBelow.remove(current);
             pendingCaption = null;
-            return own.isEmpty() && pending != null ? pending : own;
+            if (pending == null || own.kind() != null) {
+                return own;
+            }
+            return own.isEmpty() ? pending : Caption.parse(pending.text() + " " + own.text());
         }
 
-        private static boolean captionless(Block b) {
-            return switch (b) {
-                case Block.Table t -> t.caption().isBlank();
-                case Block.Image img -> img.caption().isBlank();
-                case Block.Chart c -> c.caption().isBlank();
-                default -> false;
+        // ------------------------------------------------------------ caption lines
+
+        /**
+         * Takes a title or paragraph that is a labelled caption as the caption of the block it belongs
+         * to, instead of text. MinerU leaves such lines outside the block in three ways:
+         *
+         * <ul>
+         * <li>Before a table or figure on the same page that has no labelled caption of its own: the line is that
+         *     block's caption, or the first half of it. This is also how a continuation page names
+         *     its table ("Table 1-69 ... - Continued" as a paragraph above an uncaptioned table), so
+         *     it is checked before the conventions, which treat "... Continued" titles as running
+         *     heads.</li>
+         * <li>Above an uncaptioned table or figure further on the same page, ending at most
+         *     {@value #MAX_CAPTION_GAP} units above it: MinerU read the line before the blocks
+         *     between them ("Table 7-138 ..." read before the end of Table 7-137 above it).</li>
+         * <li>A figure caption after an uncaptioned table on the same page, when no captionless
+         *     figure follows to claim it: the table is the drawing, read as a grid (figure captions
+         *     sit below the figure).</li>
+         * </ul>
+         *
+         * Lines longer than a title, or a figure line that ends a sentence ("Figure 2-86 shows the
+         * door."), are text that cites a label, not a caption.
+         *
+         * @return whether the line was taken as a caption
+         */
+        private boolean captionLine(String text, ElementRef ref, int i) {
+            if (text.length() > TextRules.MAX_TITLE_LENGTH) {
+                return false;
+            }
+            Caption caption = Caption.parse(text);
+            if (caption.kind() == null) {
+                return false;
+            }
+            Block next = i + 1 < body.size() ? body.get(i + 1) : null;
+            if (next != null && next.ref().pageIdx() == ref.pageIdx() && unlabelledCaption(next)) {
+                pendingCaption = caption;
+                return true;
+            }
+            int below = blockBelow(ref, i);
+            if (below >= 0) {
+                captionsBelow.put(below, caption);
+                return true;
+            }
+            if (caption.kind() == Caption.Kind.FIGURE && !text.endsWith(".")
+                    && lastUnit() instanceof Unit.Table t && t.caption().isEmpty() && t.lastPage() == ref.pageIdx()) {
+                replaceLast(new Unit.Table(caption, t.footnote(), t.table(), t.parts()));
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * The uncaptioned table, image, or chart that starts right below a caption line later on the
+         * same page: overlapping it across, and starting at most {@value #MAX_CAPTION_GAP} below
+         * its bottom. -1 when there is none.
+         */
+        private int blockBelow(ElementRef line, int i) {
+            for (int j = i + 1; j < body.size() && body.get(j).ref().pageIdx() == line.pageIdx(); j++) {
+                Block b = body.get(j);
+                BBox box = b.ref().bbox();
+                int gap = box.y0() - line.bbox().y1();
+                boolean across = box.x0() < line.bbox().x1() && line.bbox().x0() < box.x1();
+                if (gap >= 0 && gap <= MAX_CAPTION_GAP && across && !captionsBelow.containsKey(j)) {
+                    return unlabelledCaption(b) ? j : -1;
+                }
+            }
+            return -1;
+        }
+
+        /** Whether a table follows block {@code i} on its page. */
+        private boolean tableFollowsOnPage(int i) {
+            int page = body.get(i).ref().pageIdx();
+            for (int j = i + 1; j < body.size() && body.get(j).ref().pageIdx() == page; j++) {
+                if (body.get(j) instanceof Block.Table) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** A table, image, or chart whose own caption is missing or has no Table/Figure label. */
+        private static boolean unlabelledCaption(Block b) {
+            RichText caption = switch (b) {
+                case Block.Table t -> t.caption();
+                case Block.Image img -> img.caption();
+                case Block.Chart c -> c.caption();
+                default -> null;
             };
+            return caption != null && captionOf(caption).caption().kind() == null;
+        }
+
+        /**
+         * A table's caption, and the figure captions MinerU put in front of it. Each caption line is
+         * one span, so labels are found per span, not in the joined text (where "...ActuatorTable 1-47"
+         * has no space before the label). The first Table segment is the caption, else the first
+         * Figure segment, else all of it; unlabelled spans stay with it, after it. Figure segments
+         * before a Table segment belong to the figure above, which MinerU left uncaptioned.
+         */
+        static SplitCaption captionOf(RichText text) {
+            // A caption holding two Table labels names two tables; the extra ones are returned apart
+            // (forward), and the caller keeps them in the caption when no table follows to take them.
+            List<List<String>> segments = new ArrayList<>();
+            List<String> unlabelled = new ArrayList<>();
+            for (var span : text.spans()) {
+                String line = clean(span.content());
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (Caption.parse(line).kind() != null) {
+                    segments.add(new ArrayList<>(List.of(line)));
+                } else if (segments.isEmpty()) {
+                    unlabelled.add(line);
+                } else {
+                    segments.getLast().add(line);
+                }
+            }
+            if (segments.isEmpty()) {
+                return new SplitCaption(Caption.parse(clean(text.plain())), List.of(), List.of());
+            }
+            int primary = 0;
+            for (int s = 0; s < segments.size(); s++) {
+                if (Caption.parse(segments.get(s).getFirst()).kind() == Caption.Kind.TABLE) {
+                    primary = s;
+                    break;
+                }
+            }
+            boolean table = Caption.parse(segments.get(primary).getFirst()).kind() == Caption.Kind.TABLE;
+            List<String> main = new ArrayList<>(segments.get(primary));
+            List<Caption> strays = new ArrayList<>();
+            List<Caption> forward = new ArrayList<>();
+            for (int s = 0; s < segments.size(); s++) {
+                if (s == primary) {
+                    continue;
+                }
+                Caption c = Caption.parse(String.join(" ", segments.get(s)));
+                if (table && s < primary && c.kind() == Caption.Kind.FIGURE) {
+                    strays.add(c);
+                } else if (table && s > primary && c.kind() == Caption.Kind.TABLE) {
+                    forward.add(c);
+                } else {
+                    main.addAll(segments.get(s));
+                }
+            }
+            main.addAll(unlabelled);
+            return new SplitCaption(Caption.parse(String.join(" ", main)), strays, forward);
+        }
+
+        /**
+         * @param strays  figure captions that belong to the block before the table
+         * @param forward further table captions, which belong to the tables after it on the page
+         */
+        record SplitCaption(Caption caption, List<Caption> strays, List<Caption> forward) {
+        }
+
+        /**
+         * Gives a figure caption found in a table's caption to the block above it on the same page,
+         * when that block is an uncaptioned figure or table.
+         *
+         * @return false when there is no such block, so the caller keeps the text
+         */
+        private boolean giveToPrevious(Caption figureCaption, int page) {
+            Unit last = lastUnit();
+            if (last instanceof Unit.Figure f && f.caption().isEmpty() && f.ref().pageIdx() == page) {
+                replaceLast(new Unit.Figure(f.kind(), figureCaption, f.footnote(), f.imagePath(), f.text(), false, f.ref()));
+                return true;
+            }
+            if (last instanceof Unit.Table t && t.caption().isEmpty() && t.lastPage() == page) {
+                replaceLast(new Unit.Table(figureCaption, t.footnote(), t.table(), t.parts()));
+                return true;
+            }
+            return false;
         }
 
         // ------------------------------------------------------------ tables
 
         private void table(Block.Table t) {
-            Caption caption = takeCaption(Caption.parse(clean(t.caption().plain())));
+            SplitCaption split = captionOf(t.caption());
+            Caption caption = split.caption();
+            for (Caption stray : split.strays()) {
+                if (!giveToPrevious(stray, t.ref().pageIdx())) {
+                    caption = Caption.parse(caption.text() + " " + stray.text());
+                }
+            }
+            caption = forwardedCaption(caption, t.ref().pageIdx());
+            if (!split.forward().isEmpty()) {
+                if (tableFollowsOnPage(current)) {
+                    forwarded.addAll(split.forward());
+                    forwardedPage = t.ref().pageIdx();
+                } else {
+                    for (Caption c : split.forward()) {
+                        caption = Caption.parse(caption.text() + " " + c.text());
+                    }
+                }
+            }
+            caption = takeCaption(caption);
             HtmlTable grid = HtmlTable.parse(t.html());
             ElementRef ref = t.ref();
             Unit.Table previous = lastUnit() instanceof Unit.Table p ? p : null;
             boolean nextPage = previous != null
                     && ref.pageIdx() > previous.lastPage()
                     && ref.pageIdx() - previous.lastPage() <= MAX_TABLE_PAGE_GAP;
-            boolean labelSaysContinued = caption.continued() || (previous != null && caption.sameLabel(previous.caption()));
+            // Sheets of a figure are separate drawings that share a label, so a label match needs the same sheet.
+            boolean labelSaysContinued = caption.continued() || (previous != null && caption.sameLabel(previous.caption())
+                    && Objects.equals(caption.sheet(), previous.caption().sheet()));
 
             if (grid.isEmpty()) {
                 if (nextPage && (caption.isEmpty() || labelSaysContinued)) {
                     Unit.TablePart.Status status = absorbedContinuations(previous)
                             ? Unit.TablePart.Status.MERGED_INTO_FIRST : Unit.TablePart.Status.NOT_EXTRACTED;
-                    replaceLast(withPart(previous, previous.table(), new Unit.TablePart(ref, t.imagePath(), status)));
+                    replaceLast(withPart(previous, previous.table(), new Unit.TablePart(ref, t.imagePath(), status, grid)));
                 } else {
                     add(new Unit.Table(caption, clean(t.footnote().plain()), grid,
-                            List.of(new Unit.TablePart(ref, t.imagePath(), Unit.TablePart.Status.NOT_EXTRACTED))));
+                            List.of(new Unit.TablePart(ref, t.imagePath(), Unit.TablePart.Status.NOT_EXTRACTED, grid))));
                 }
                 return;
             }
             boolean sameShapeAtTop = caption.isEmpty() && previous != null && !previous.table().isEmpty()
                     && previous.table().columnCount() == grid.columnCount() && ref.bbox().y0() < TABLE_TOP_OF_PAGE;
             if (nextPage && (labelSaysContinued || sameShapeAtTop)) {
-                replaceLast(withPart(previous, previous.table().append(grid),
-                        new Unit.TablePart(ref, t.imagePath(), Unit.TablePart.Status.EXTRACTED)));
+                replaceLast(withPart(named(previous, caption), previous.table().append(grid),
+                        new Unit.TablePart(ref, t.imagePath(), Unit.TablePart.Status.EXTRACTED, grid)));
             } else {
                 add(new Unit.Table(caption, clean(t.footnote().plain()), grid,
-                        List.of(new Unit.TablePart(ref, t.imagePath(), Unit.TablePart.Status.EXTRACTED))));
+                        List.of(new Unit.TablePart(ref, t.imagePath(), Unit.TablePart.Status.EXTRACTED, grid))));
             }
+        }
+
+        /**
+         * The caption of a table when an earlier table on the page passed table labels on: the first
+         * of them, followed by the table's own unlabelled text ("NOTE: ..."). A table with a label of
+         * its own passes it on to the next table when another follows on the page, because MinerU
+         * shifted each caption by one table; otherwise it keeps its own and the rest are dropped,
+         * as the shift did not hold.
+         */
+        private Caption forwardedCaption(Caption own, int page) {
+            if (forwarded.isEmpty()) {
+                return own;
+            }
+            if (forwardedPage != page) {
+                forwarded.clear();
+                return own;
+            }
+            if (own.kind() == Caption.Kind.TABLE) {
+                if (!tableFollowsOnPage(current)) {
+                    forwarded.clear();
+                    return own;
+                }
+                forwarded.add(own);
+                return forwarded.removeFirst();
+            }
+            Caption next = forwarded.removeFirst();
+            return own.isEmpty() ? next : Caption.parse(next.text() + " " + own.text());
         }
 
         /**
@@ -575,6 +833,22 @@ public final class StructureBuilder {
                     .mapToInt(p -> p.ref().bbox().height())
                     .sum();
             return table.table().rowCount() * MIN_ROW_HEIGHT > height;
+        }
+
+        /**
+         * An uncaptioned table continued on a page whose caption names it ("Table 2-41 ... -
+         * Continued") takes that name without the continuation words. MinerU sometimes reads a first
+         * page's caption out of order, before a figure between it and the table, so the continuation
+         * page is the only place the table is named.
+         */
+        private static Unit.Table named(Unit.Table previous, Caption continuation) {
+            if (!previous.caption().isEmpty() || continuation.kind() == null) {
+                return previous;
+            }
+            String base = TextRules.continuation(continuation.text())
+                    .map(r -> ((LineRole.Continuation) r).baseTitle())
+                    .orElse(continuation.text());
+            return new Unit.Table(Caption.parse(base), previous.footnote(), previous.table(), previous.parts());
         }
 
         private static Unit.Table withPart(Unit.Table t, HtmlTable grid, Unit.TablePart part) {

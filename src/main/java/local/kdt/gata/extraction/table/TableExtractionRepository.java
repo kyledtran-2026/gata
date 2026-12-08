@@ -1,0 +1,197 @@
+package local.kdt.gata.extraction.table;
+
+import local.kdt.gata.extraction.table.ReextractionTargets.Target;
+import local.kdt.gata.version.AppVersion;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Reads and writes gata_table_extractions with JdbcClient.
+ *
+ * <p>Each page is written as soon as it is read, so a step that stops part way keeps what it paid
+ * for. A page is keyed by run and element index; writing it again replaces the row.
+ */
+@Repository
+public class TableExtractionRepository {
+
+    public enum Status { READ, FAILED }
+
+    public enum Method { VISION, TEXT_LAYER }
+
+    private static final TypeReference<List<List<String>>> GRID = new TypeReference<>() {
+    };
+
+    /**
+     * What an earlier attempt stored for a page.
+     *
+     * @param rows the grid when READ, else empty
+     */
+    public record Saved(String imageKey, Status status, List<List<String>> rows, @Nullable String model,
+                        @Nullable String promptVersion, @Nullable Instant extractedAt) {
+    }
+
+    private static final String UPSERT = """
+            INSERT INTO gata_table_extractions (ingestion_run_id, element_index, table_element_index, page_idx,
+                reason, method, image_key, rotation, status, cells, row_count, column_count, illegible_cells,
+                padded_rows, model, prompt_version, app_version, duration_ms, output_tokens, error, extracted_at)
+            VALUES (:runId, :elementIndex, :tableElement, :pageIdx, :reason, :method, :imageKey, :rotation, :status,
+                CAST(:cells AS jsonb), :rowCount, :columnCount, :illegible, :padded, :model, :promptVersion,
+                :appVersion, :durationMs, :outputTokens, :error, now())
+            ON CONFLICT (ingestion_run_id, element_index) DO UPDATE SET
+                table_element_index = EXCLUDED.table_element_index, page_idx = EXCLUDED.page_idx,
+                reason = EXCLUDED.reason, method = EXCLUDED.method, image_key = EXCLUDED.image_key,
+                rotation = EXCLUDED.rotation, status = EXCLUDED.status, cells = EXCLUDED.cells,
+                row_count = EXCLUDED.row_count, column_count = EXCLUDED.column_count,
+                illegible_cells = EXCLUDED.illegible_cells, padded_rows = EXCLUDED.padded_rows,
+                model = EXCLUDED.model, prompt_version = EXCLUDED.prompt_version,
+                app_version = EXCLUDED.app_version, duration_ms = EXCLUDED.duration_ms,
+                output_tokens = EXCLUDED.output_tokens, error = EXCLUDED.error, extracted_at = EXCLUDED.extracted_at
+            """;
+
+    private final JdbcClient jdbc;
+    private final JsonMapper json;
+    private final AppVersion appVersion;
+
+    public TableExtractionRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion) {
+        this.jdbc = jdbc;
+        this.json = json;
+        this.appVersion = appVersion;
+    }
+
+    /** Every stored page of the run by element index. */
+    public Map<Integer, Saved> existing(UUID runId) {
+        Map<Integer, Saved> out = new HashMap<>();
+        jdbc.sql("""
+                        SELECT element_index, image_key, status, cells, model, prompt_version, extracted_at
+                        FROM gata_table_extractions
+                        WHERE ingestion_run_id = :runId
+                        """)
+                .param("runId", runId)
+                .query(rs -> {
+                    Status status = Status.valueOf(rs.getString("status"));
+                    Timestamp at = rs.getTimestamp("extracted_at");
+                    out.put(rs.getInt("element_index"), new Saved(rs.getString("image_key"), status,
+                            status == Status.READ ? json.readValue(rs.getString("cells"), GRID) : List.of(),
+                            rs.getString("model"), rs.getString("prompt_version"), at == null ? null : at.toInstant()));
+                });
+        return out;
+    }
+
+    /**
+     * The grid of every READ page of the run by element index, for step 27. FAILED pages are left
+     * out: their table stays without rows on that page.
+     */
+    public Map<Integer, List<List<String>>> grids(UUID runId) {
+        Map<Integer, List<List<String>>> out = new HashMap<>();
+        jdbc.sql("""
+                        SELECT element_index, cells
+                        FROM gata_table_extractions
+                        WHERE ingestion_run_id = :runId AND status = 'READ'
+                        """)
+                .param("runId", runId)
+                .query(rs -> {
+                    out.put(rs.getInt("element_index"), json.readValue(rs.getString("cells"), GRID));
+                });
+        return out;
+    }
+
+    /** Deletes pages no longer selected, which happens when the classification or MinerU's output changed. */
+    public int deleteOthers(UUID runId, Collection<Integer> keep) {
+        String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
+        return jdbc.sql("""
+                        DELETE FROM gata_table_extractions
+                        WHERE ingestion_run_id = :runId
+                          AND NOT (element_index = ANY (CAST(:keep AS integer[])))
+                        """)
+                .param("runId", runId)
+                .param("keep", indexes)
+                .update();
+    }
+
+    public void saveRead(UUID runId, Target t, Method method, String imageKey, int rotation,
+                         TableImageReader.Outcome.Read r) {
+        jdbc.sql(UPSERT).paramSource(base(runId, t, method, imageKey, rotation)
+                        .addValue("status", Status.READ.name())
+                        .addValue("cells", json.writeValueAsString(r.rows()))
+                        .addValue("rowCount", r.rows().size())
+                        .addValue("columnCount", r.columns())
+                        .addValue("illegible", r.illegibleCells())
+                        .addValue("padded", r.paddedRows())
+                        .addValue("model", r.model())
+                        .addValue("promptVersion", TableImageReader.PROMPT_VERSION)
+                        .addValue("durationMs", r.durationMs(), Types.BIGINT)
+                        .addValue("outputTokens", null, Types.INTEGER)
+                        .addValue("error", null, Types.VARCHAR))
+                .update();
+    }
+
+    /**
+     * A page that could not be read.
+     *
+     * @param model      model that was asked; null when no call was made (image missing or unreadable)
+     * @param durationMs time the calls took; null when no call was made
+     */
+    public void saveFailure(UUID runId, Target t, Method method, String imageKey, int rotation, String error,
+                            @Nullable String model, @Nullable Long durationMs, @Nullable Integer outputTokens) {
+        jdbc.sql(UPSERT).paramSource(base(runId, t, method, imageKey, rotation)
+                        .addValue("status", Status.FAILED.name())
+                        .addValue("cells", "[]")
+                        .addValue("rowCount", 0)
+                        .addValue("columnCount", 0)
+                        .addValue("illegible", 0)
+                        .addValue("padded", 0)
+                        .addValue("model", model, Types.VARCHAR)
+                        .addValue("promptVersion", model == null ? null : TableImageReader.PROMPT_VERSION, Types.VARCHAR)
+                        .addValue("durationMs", durationMs, Types.BIGINT)
+                        .addValue("outputTokens", outputTokens, Types.INTEGER)
+                        .addValue("error", error == null || error.isBlank() ? "unknown error" : error))
+                .update();
+    }
+
+    /** Totals for the step log. */
+    public Map<String, Object> summary(UUID runId) {
+        return jdbc.sql("""
+                        SELECT count(*)                                            AS pages,
+                               count(*) FILTER (WHERE status = 'READ')             AS read,
+                               count(*) FILTER (WHERE status = 'FAILED')           AS failed,
+                               count(*) FILTER (WHERE reason = 'MISSING_ROWS')     AS missing_rows,
+                               count(*) FILTER (WHERE reason = 'IMAGE_TABLE')      AS image_table,
+                               count(*) FILTER (WHERE reason = 'UNRELIABLE')       AS unreliable,
+                               count(DISTINCT table_element_index)                 AS tables,
+                               coalesce(sum(row_count), 0)                         AS rows,
+                               coalesce(sum(illegible_cells), 0)                   AS illegible_cells
+                        FROM gata_table_extractions
+                        WHERE ingestion_run_id = :runId
+                        """)
+                .param("runId", runId)
+                .query()
+                .singleRow();
+    }
+
+    private MapSqlParameterSource base(UUID runId, Target t, Method method, String imageKey, int rotation) {
+        return new MapSqlParameterSource()
+                .addValue("runId", runId)
+                .addValue("elementIndex", t.part().elementIndex())
+                .addValue("tableElement", t.tableElement())
+                .addValue("pageIdx", t.part().pageIdx())
+                .addValue("reason", t.reason().name())
+                .addValue("method", method.name())
+                .addValue("imageKey", imageKey)
+                .addValue("rotation", rotation)
+                .addValue("appVersion", appVersion.version());
+    }
+}

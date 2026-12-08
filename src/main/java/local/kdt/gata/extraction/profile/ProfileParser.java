@@ -34,6 +34,8 @@ public final class ProfileParser {
             EnumSet.of(SectionKind.CHAPTER, SectionKind.APPENDIX, SectionKind.SECTION, SectionKind.NUMBERED, SectionKind.TITLED);
     /** Longest pattern accepted; longer ones are a sign of generated or pasted text, not a rule. */
     private static final int MAX_PATTERN_LENGTH = 500;
+    /** Longest column name accepted, printed or replacement; headings are short. */
+    private static final int MAX_COLUMN_NAME_LENGTH = 120;
 
     private ProfileParser() {
     }
@@ -63,15 +65,16 @@ public final class ProfileParser {
         final List<String> problems = new ArrayList<>();
 
         ExtractionProfile profile(@Nullable Object tree) {
-            Map<String, Object> root = object(tree, "", Set.of("name", "description", "structure", "chunking"));
+            Map<String, Object> root = object(tree, "", Set.of("name", "description", "structure", "tables", "chunking"));
             String name = string(root, "name", "", true);
             if (!name.isEmpty() && !NAME.matcher(name).matches()) {
                 problem("name", "must be lowercase letters, digits, '.', '_' or '-', starting with a letter or digit");
             }
             String description = string(root, "description", "", false);
             ExtractionProfile.Structure structure = structure(root.get("structure"));
+            ExtractionProfile.Tables tables = tables(root.get("tables"));
             ExtractionProfile.Chunking chunking = chunking(root.get("chunking"));
-            return new ExtractionProfile(name, description, structure, chunking);
+            return new ExtractionProfile(name, description, structure, tables, chunking);
         }
 
         ExtractionProfile.Structure structure(@Nullable Object node) {
@@ -166,6 +169,21 @@ public final class ProfileParser {
             String appendix = string(m, "appendixHeading", p, false);
             return key == null ? null : new ExtractionProfile.PageLabelRules(key,
                     chapter.isEmpty() ? "CHAPTER {key}" : chapter, appendix.isEmpty() ? "APPENDIX {key}" : appendix);
+        }
+
+        ExtractionProfile.Tables tables(@Nullable Object node) {
+            String p = "tables";
+            Map<String, Object> m = object(node, p, Set.of("columnNames"));
+            Map<String, String> names = stringMap(m.get("columnNames"), p + ".columnNames");
+            names.forEach((printed, name) -> {
+                String at = p + ".columnNames." + printed;
+                if (printed.isBlank() || name.isBlank()) {
+                    problem(at, "needs a printed name and a replacement, both non-empty");
+                } else if (printed.length() > MAX_COLUMN_NAME_LENGTH || name.length() > MAX_COLUMN_NAME_LENGTH) {
+                    problem(at, "is longer than " + MAX_COLUMN_NAME_LENGTH + " characters");
+                }
+            });
+            return names.isEmpty() ? ExtractionProfile.Tables.NONE : new ExtractionProfile.Tables(names);
         }
 
         ExtractionProfile.Chunking chunking(@Nullable Object node) {

@@ -54,9 +54,10 @@ public sealed interface Unit {
     }
 
     /**
-     * A table, with the pages it continues onto. {@code table} holds every row that was extracted;
-     * {@link #parts()} says per page whether its rows were extracted, already included in the first
-     * part by MinerU, or not extracted at all (only the page image exists).
+     * A table, with the pages it continues onto. {@code table} holds every row that was extracted,
+     * joined for rendering; {@link #parts()} says per page whether its rows were extracted, already
+     * included in the first part by MinerU, or not extracted at all (only the page image exists),
+     * and keeps each page's own rows so they can be traced to their page.
      */
     record Table(Caption caption, String footnote, HtmlTable table, List<TablePart> parts) implements Unit {
         public Table {
@@ -77,8 +78,11 @@ public sealed interface Unit {
      * One page of a table.
      *
      * @param imagePath the page's table image under {@code mineru/images/}, for re-extraction with a vision model
+     * @param grid      this page's rows exactly as MinerU delivered them, repeated header included; empty unless
+     *                  the status is EXTRACTED. The joined {@link Table#table()} cannot say which page a row came
+     *                  from, and table normalization needs the page boundaries to repair rows split by them.
      */
-    record TablePart(ElementRef ref, @Nullable String imagePath, Status status) {
+    record TablePart(ElementRef ref, @Nullable String imagePath, Status status, HtmlTable grid) {
         public enum Status {
             /** MinerU produced HTML for this page. */
             EXTRACTED,

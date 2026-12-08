@@ -1,12 +1,15 @@
 package local.kdt.gata.enrichment.image;
 
+import local.kdt.gata.version.AppVersion;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -21,20 +24,37 @@ import java.util.stream.Collectors;
  * is done, not at the end of the step. If the step stops part way (model server down, worker
  * restart), the next attempt keeps what was already described instead of paying for those model
  * calls again.
+ *
+ * <p>A description is stored with what wrote it: the model, the prompt version
+ * ({@link ImageDescriber#PROMPT_VERSION}), the GATA build, and the time, so a refresh can tell an
+ * outdated description from a current one. A failed model answer is stored with the model, the
+ * time the calls took, and the tokens the last one generated, so the cost of failures shows.
+ *
+ * <p>A copy ({@link #copy}) takes another element's result: the same image file used again, or a
+ * different file of the same small icon (see {@link ImageFingerprint}). It keeps its own image file,
+ * so a later attempt recognizes it.
  */
 @Repository
 public class ImageRepository {
 
     public enum Status { DESCRIBED, SKIPPED, FAILED }
 
-    /** What an earlier attempt stored for an element. */
-    public record Saved(String imageKey, Status status) {
+    /**
+     * What an earlier attempt stored for an element.
+     *
+     * @param model         model that wrote the description; null when not described
+     * @param promptVersion prompt version it was written with; null when not described
+     * @param describedAt   when it was written; null when not described
+     */
+    public record Saved(String imageKey, Status status, @Nullable String model, @Nullable String promptVersion,
+                        @Nullable Instant describedAt) {
     }
 
     private static final String COLUMNS = """
             ingestion_run_id, element_index, image_key, page_idx, bbox, caption, footnote, section_path,
             status, skip_reason, width, height, kind, decorative, title, description, visible_text, labels,
-            model, duration_ms, copied_from_index, error""";
+            model, duration_ms, copied_from_index, error, prompt_version, app_version, described_at,
+            output_tokens""";
 
     /** The update half of every upsert: the new row replaces the old one entirely. */
     private static final String ON_CONFLICT = """
@@ -45,23 +65,33 @@ public class ImageRepository {
                 height = EXCLUDED.height, kind = EXCLUDED.kind, decorative = EXCLUDED.decorative,
                 title = EXCLUDED.title, description = EXCLUDED.description, visible_text = EXCLUDED.visible_text,
                 labels = EXCLUDED.labels, model = EXCLUDED.model, duration_ms = EXCLUDED.duration_ms,
-                copied_from_index = EXCLUDED.copied_from_index, error = EXCLUDED.error""";
+                copied_from_index = EXCLUDED.copied_from_index, error = EXCLUDED.error,
+                prompt_version = EXCLUDED.prompt_version, app_version = EXCLUDED.app_version,
+                described_at = EXCLUDED.described_at, output_tokens = EXCLUDED.output_tokens""";
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final AppVersion appVersion;
 
-    public ImageRepository(JdbcClient jdbc, JsonMapper json) {
+    public ImageRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion) {
         this.jdbc = jdbc;
         this.json = json;
+        this.appVersion = appVersion;
     }
 
     public Map<Integer, Saved> existing(UUID runId) {
         Map<Integer, Saved> saved = new HashMap<>();
-        jdbc.sql("SELECT element_index, image_key, status FROM gata_images WHERE ingestion_run_id = :runId")
+        jdbc.sql("""
+                        SELECT element_index, image_key, status, model, prompt_version, described_at
+                        FROM gata_images
+                        WHERE ingestion_run_id = :runId
+                        """)
                 .param("runId", runId)
                 .query(rs -> {
-                    saved.put(rs.getInt("element_index"),
-                            new Saved(rs.getString("image_key"), Status.valueOf(rs.getString("status"))));
+                    Timestamp at = rs.getTimestamp("described_at");
+                    saved.put(rs.getInt("element_index"), new Saved(rs.getString("image_key"),
+                            Status.valueOf(rs.getString("status")), rs.getString("model"),
+                            rs.getString("prompt_version"), at == null ? null : at.toInstant()));
                 });
         return saved;
     }
@@ -100,14 +130,27 @@ public class ImageRepository {
                 p.addValue("labels", json.writeValueAsString(desc.labels()));
                 p.addValue("model", d.model());
                 p.addValue("durationMs", d.durationMs(), Types.BIGINT);
+                p.addValue("outputTokens", null, Types.INTEGER); // recorded only for failed answers
+                p.addValue("promptVersion", ImageDescriber.PROMPT_VERSION);
+                p.addValue("appVersion", appVersion.version());
+                p.addValue("error", null, Types.VARCHAR);
             }
             case ImageOutcome.Skipped s -> {
                 noDescription(p);
                 p.addValue("status", Status.SKIPPED.name());
                 p.addValue("skipReason", s.reason().name());
+                p.addValue("error", null, Types.VARCHAR);
+            }
+            case ImageOutcome.Failed f -> {
+                noDescription(p);
+                p.addValue("status", Status.FAILED.name());
+                p.addValue("skipReason", null, Types.VARCHAR);
+                p.addValue("model", f.model());
+                p.addValue("durationMs", f.durationMs(), Types.BIGINT);
+                p.addValue("outputTokens", f.outputTokens(), Types.INTEGER);
+                p.addValue("error", f.error() == null || f.error().isBlank() ? "unknown error" : f.error());
             }
         }
-        p.addValue("error", null, Types.VARCHAR);
         upsert(p);
     }
 
@@ -123,17 +166,19 @@ public class ImageRepository {
     }
 
     /**
-     * Stores {@code e} with the result of the element {@code fromIndex} uses the same image file.
-     * Copied in SQL from the stored row, so it works whether that element was described in this
-     * attempt or an earlier one. The location columns are e's own.
+     * Stores {@code e} with the result of the element {@code fromIndex}, which uses the same image
+     * file or a file of the same icon. Copied in SQL from the stored row, so it works whether that
+     * element was described in this attempt or an earlier one. The image file and location columns
+     * are e's own; what wrote the description is copied with it.
      */
     public void copy(UUID runId, int fromIndex, ImageElement e) {
         MapSqlParameterSource p = location(runId, e);
         p.addValue("fromIndex", fromIndex);
         jdbc.sql("INSERT INTO gata_images (" + COLUMNS + ")\n" + """
-                        SELECT ingestion_run_id, :elementIndex, image_key, :pageIdx, CAST(:bbox AS jsonb), :caption,
+                        SELECT ingestion_run_id, :elementIndex, :imageKey, :pageIdx, CAST(:bbox AS jsonb), :caption,
                                :footnote, :sectionPath, status, skip_reason, width, height, kind, decorative, title,
-                               description, visible_text, labels, model, CAST(NULL AS bigint), element_index, error
+                               description, visible_text, labels, model, CAST(NULL AS bigint), element_index, error,
+                               prompt_version, app_version, described_at, CAST(NULL AS integer)
                         FROM gata_images
                         WHERE ingestion_run_id = :runId AND element_index = :fromIndex
                         """ + ON_CONFLICT)
@@ -159,11 +204,14 @@ public class ImageRepository {
 
     // ---------------------------------------------------------------- helpers
 
+    /** described_at is set by the database, only for a description, so it is the database's clock. */
     private void upsert(MapSqlParameterSource p) {
         jdbc.sql("INSERT INTO gata_images (" + COLUMNS + ")\n" + """
                         VALUES (:runId, :elementIndex, :imageKey, :pageIdx, CAST(:bbox AS jsonb), :caption, :footnote,
                                 :sectionPath, :status, :skipReason, :width, :height, :kind, :decorative, :title,
-                                :description, :visibleText, CAST(:labels AS jsonb), :model, :durationMs, NULL, :error)
+                                :description, :visibleText, CAST(:labels AS jsonb), :model, :durationMs, NULL, :error,
+                                :promptVersion, :appVersion,
+                                CASE WHEN CAST(:status AS varchar) = 'DESCRIBED' THEN now() END, :outputTokens)
                         """ + ON_CONFLICT)
                 .paramSource(p)
                 .update();
@@ -191,6 +239,9 @@ public class ImageRepository {
         p.addValue("labels", "[]");
         p.addValue("model", null, Types.VARCHAR);
         p.addValue("durationMs", null, Types.BIGINT);
+        p.addValue("promptVersion", null, Types.VARCHAR);
+        p.addValue("appVersion", null, Types.VARCHAR);
+        p.addValue("outputTokens", null, Types.INTEGER);
     }
 
     private @Nullable String jsonOrNull(@Nullable List<Double> values) {

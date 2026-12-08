@@ -2,13 +2,15 @@ package local.kdt.gata.extraction.structure;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.Map;
+
 /**
  * How a family of documents marks its structure. This is the part of extraction that varies
  * between documents; MinerU's output format does not (all files share one schema).
  *
- * <p>An implementation only classifies text. Layout rules (admonition bodies, table continuations,
- * merging split paragraphs) and the section tree itself are the same for every document and live
- * in {@link StructureBuilder}. The implementation in use is
+ * <p>An implementation only classifies text and names table columns. Layout rules (admonition
+ * bodies, table continuations, merging split paragraphs) and the section tree itself are the same
+ * for every document and live in {@link StructureBuilder}. The implementation in use is
  * {@code local.kdt.gata.extraction.profile.PatternConventions}, which reads its rules from an
  * extraction profile, so a new document family needs a new profile file, not new code.
  */
@@ -40,4 +42,13 @@ public interface DocumentConventions {
      * as a thread size "10-32 SCREWS" at the start of a paragraph in chapter 6.
      */
     boolean acceptsNumberPrefix(@Nullable String currentPrefix, String candidatePrefix);
+
+    /**
+     * Table column headings as the document family prints them, mapped to the names to store
+     * ("QTYPERASSY" to "QTY PER ASSY"); matched ignoring case, spacing, and punctuation. Empty when
+     * the family has none.
+     */
+    default Map<String, String> columnNames() {
+        return Map.of();
+    }
 }

@@ -1,9 +1,9 @@
 package local.kdt.gata.llm;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -11,8 +11,11 @@ import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,7 +24,11 @@ import java.util.Map;
  * and responses are plain records serialized with Jackson.
  *
  * <p>Every method returns usable content or throws {@link LlmException}; it never returns a
- * placeholder, so nothing like "Empty response" can end up stored as a summary.
+ * placeholder, so nothing like "Empty response" can end up stored as a summary. Output cut off at
+ * max-tokens is {@link LlmException.Truncated}.
+ *
+ * <p>The request body is built as a map, not a record, so that optional sampling fields are left
+ * out when unset (the server default applies) and {@code extra-params} are added as they are.
  */
 @Service
 @EnableConfigurationProperties({LlmProperties.class, LlmChatProperties.class, LlmVisionProperties.class})
@@ -30,14 +37,6 @@ public class LlmService implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(LlmService.class);
 
     // ---------------------------------------------------------------- wire format
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ChatRequest(String model, List<Message> messages, Double temperature,
-                       @JsonProperty("top_p") Double topP,
-                       @JsonProperty("max_tokens") Integer maxTokens,
-                       Integer seed,
-                       @JsonProperty("response_format") Map<String, Object> responseFormat) {
-    }
 
     /** {@code content} is a String, or a list of parts for images. */
     record Message(String role, Object content) {
@@ -52,7 +51,17 @@ public class LlmService implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ResponseMessage(String role, String content) {
+    record ResponseMessage(String role, String content,
+                           @JsonProperty("reasoning_content") @Nullable String reasoningContent) {
+    }
+
+    /** {@code GET /models}: the OpenAI list format, which vLLM, llama-swap, and llama.cpp server all return. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ModelsResponse(List<ModelEntry> data) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ModelEntry(String id, @JsonProperty("owned_by") String ownedBy) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -78,7 +87,7 @@ public class LlmService implements AutoCloseable {
 
     /** Text in, text out, with the chat model. */
     public String chat(String systemPrompt, String userMessage) {
-        return complete(chatClient, chatSettings, messages(systemPrompt, userMessage), null);
+        return complete(chatClient, chatSettings, messages(systemPrompt, userMessage), null, LlmCallOptions.DEFAULT);
     }
 
     /**
@@ -86,7 +95,14 @@ public class LlmService implements AutoCloseable {
      * the result is parsed into {@code type} (typically a record).
      */
     public <T> T chatJson(String systemPrompt, String userMessage, JsonSchema schema, Class<T> type) {
-        String content = complete(chatClient, chatSettings, messages(systemPrompt, userMessage), schema.toResponseFormat());
+        return chatJson(systemPrompt, userMessage, schema, type, LlmCallOptions.DEFAULT);
+    }
+
+    /** {@link #chatJson(String, String, JsonSchema, Class)} with per-call options. */
+    public <T> T chatJson(String systemPrompt, String userMessage, JsonSchema schema, Class<T> type,
+                          LlmCallOptions options) {
+        String content = complete(chatClient, chatSettings, messages(systemPrompt, userMessage),
+                schema.toResponseFormat(), options);
         return parseJson(content, type);
     }
 
@@ -95,7 +111,8 @@ public class LlmService implements AutoCloseable {
      * data URL, so the model server never needs network access to fetch it.
      */
     public String describeImage(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
-        return complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType), null);
+        return complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType), null,
+                LlmCallOptions.DEFAULT);
     }
 
     /**
@@ -104,14 +121,66 @@ public class LlmService implements AutoCloseable {
      */
     public <T> T describeImageJson(String systemPrompt, String userPrompt, byte[] image, String mimeType,
                                    JsonSchema schema, Class<T> type) {
+        return describeImageJson(systemPrompt, userPrompt, image, mimeType, schema, type, LlmCallOptions.DEFAULT);
+    }
+
+    /** {@link #describeImageJson(String, String, byte[], String, JsonSchema, Class)} with per-call options. */
+    public <T> T describeImageJson(String systemPrompt, String userPrompt, byte[] image, String mimeType,
+                                   JsonSchema schema, Class<T> type, LlmCallOptions options) {
         String content = complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType),
-                schema.toResponseFormat());
+                schema.toResponseFormat(), options);
         return parseJson(content, type);
+    }
+
+    /** Chat model name, recorded with each table description so a model change can be detected. */
+    public String chatModel() {
+        return chatSettings.model();
     }
 
     /** Vision model name, recorded with each description so a model change can be detected. */
     public String visionModel() {
         return visionSettings.model();
+    }
+
+    /** Which configured model a check is about. */
+    public enum Role { CHAT, VISION }
+
+    /**
+     * What a model server offers, from {@code GET /models}.
+     *
+     * @param configured the model name GATA sends in requests for this role
+     * @param available  model ids the server lists, in its order
+     */
+    public record ModelList(Role role, URI server, String configured, List<String> available) {
+
+        /** Whether the server lists the configured model; a request for an unlisted one is usually rejected. */
+        public boolean configuredAvailable() {
+            return available.contains(configured);
+        }
+    }
+
+    /** Base URL of the server configured for {@code role}. */
+    public URI serverUrl(Role role) {
+        return (role == Role.CHAT ? chatClient : visionClient).baseUrl();
+    }
+
+    /** Model name GATA sends for {@code role}. */
+    public String configuredModel(Role role) {
+        return role == Role.CHAT ? chatSettings.model() : visionSettings.model();
+    }
+
+    /**
+     * Lists the models of the server configured for {@code role}, in one request without retries.
+     *
+     * @throws LlmException when the server cannot be reached or answers with an error
+     */
+    public ModelList listModels(Role role, Duration timeout) {
+        OpenAiCompatibleClient client = role == Role.CHAT ? chatClient : visionClient;
+        String configured = role == Role.CHAT ? chatSettings.model() : visionSettings.model();
+        ModelsResponse response = client.get("/models", timeout, ModelsResponse.class);
+        List<String> ids = response.data() == null ? List.of()
+                : response.data().stream().map(ModelEntry::id).filter(id -> id != null && !id.isBlank()).toList();
+        return new ModelList(role, client.baseUrl(), configured, ids);
     }
 
     @Override
@@ -156,11 +225,12 @@ public class LlmService implements AutoCloseable {
         return messages;
     }
 
-    private String complete(OpenAiCompatibleClient client, LlmProperties.ModelSettings s,
-                            List<Message> messages, Map<String, Object> responseFormat) {
+    private String complete(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, List<Message> messages,
+                            @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
         long start = System.nanoTime();
-        ChatRequest request = new ChatRequest(s.model(), messages, s.temperature(), s.topP(), s.maxTokens(), s.seed(), responseFormat);
-        ChatResponse response = client.post("/chat/completions", request, ChatResponse.class);
+        int maxTokens = options.maxTokens() != null ? options.maxTokens() : s.maxTokens();
+        ChatResponse response = client.post("/chat/completions", requestBody(s, messages, responseFormat, options),
+                ChatResponse.class);
 
         if (response.choices() == null || response.choices().isEmpty() || response.choices().getFirst().message() == null) {
             throw new LlmException.Rejected("Model " + s.model() + " returned no choices");
@@ -168,8 +238,9 @@ public class LlmService implements AutoCloseable {
         Choice choice = response.choices().getFirst();
         // "length" means the output hit max_tokens: the text is incomplete and must not be stored.
         if ("length".equals(choice.finishReason())) {
-            throw new LlmException.Rejected("Model " + s.model() + " output was cut off at max-tokens ("
-                    + s.maxTokens() + "); shorten the input or raise max-tokens");
+            throw new LlmException.Truncated("Model %s output was cut off at max-tokens (%d): %s"
+                    .formatted(s.model(), maxTokens, truncationShape(choice.message())),
+                    response.usage() == null ? null : response.usage().completionTokens());
         }
         String content = choice.message().content();
         if (content == null || content.isBlank()) {
@@ -183,6 +254,47 @@ public class LlmService implements AutoCloseable {
                     response.usage() == null ? "?" : response.usage().completionTokens());
         }
         return content.strip();
+    }
+
+    /**
+     * The /chat/completions body: model settings, then the call's options over them, then the
+     * model's extra-params. Unset optional fields are left out.
+     */
+    static Map<String, Object> requestBody(LlmProperties.ModelSettings s, List<Message> messages,
+                                           @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", s.model());
+        body.put("messages", messages);
+        body.put("temperature", options.minTemperature() == null ? s.temperature()
+                : Math.max(s.temperature(), options.minTemperature()));
+        putIfSet(body, "top_p", s.topP());
+        putIfSet(body, "top_k", s.topK());
+        putIfSet(body, "min_p", s.minP());
+        body.put("max_tokens", options.maxTokens() != null ? options.maxTokens() : s.maxTokens());
+        putIfSet(body, "seed", options.seed() != null ? options.seed() : s.seed());
+        putIfSet(body, "response_format", responseFormat);
+        s.extraParams().forEach(body::putIfAbsent); // never overrides a field GATA sets itself
+        return body;
+    }
+
+    private static void putIfSet(Map<String, Object> body, String key, @Nullable Object value) {
+        if (value != null) {
+            body.put(key, value);
+        }
+    }
+
+    /**
+     * What filled a cut-off output: thinking, which the response schema does not constrain, or the
+     * answer itself, and how the answer ends, so a repetition loop or a run of escapes shows in the error.
+     */
+    static String truncationShape(@Nullable ResponseMessage m) {
+        if (m == null) {
+            return "no message";
+        }
+        int reasoning = m.reasoningContent() == null ? 0 : m.reasoningContent().length();
+        String content = m.content() == null ? "" : m.content();
+        String tail = content.substring(Math.max(0, content.length() - 120)).replace('\n', ' ');
+        return "reasoning %d chars, content %d chars, ending \"%s\"".formatted(reasoning, content.length(), tail);
     }
 
     private <T> T parseJson(String content, Class<T> type) {

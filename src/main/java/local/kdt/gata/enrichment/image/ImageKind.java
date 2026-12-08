@@ -7,23 +7,29 @@ package local.kdt.gata.enrichment.image;
  * <p>Kept short on purpose: every extra category is one more choice the model can get wrong, and
  * these are the distinctions retrieval and step 50 actually use (skip decorative images, read
  * labels on diagrams and schematics, treat tables and charts as data).
+ *
+ * <p>The model chooses from the definitions in {@link ImageDescriber}'s prompt, which go through
+ * the kinds in a fixed order and take the first that fits. Most images in a manual mix kinds (a
+ * drawing with a parts list, a screen showing a grid), and step 27 sends a TABLE image to table
+ * extraction, so TABLE comes late in that order and only fits an image that is a grid and nothing
+ * else.
  */
 public enum ImageKind {
-    /** Block diagram, flowchart, exploded view, or assembly illustration. */
+    /** Shapes or boxes joined by lines or arrows: block diagram, flowchart, state diagram; also an exploded view or assembly illustration. */
     DIAGRAM,
     /** Wiring diagram or circuit schematic. */
     SCHEMATIC,
-    /** Engineering drawing with dimensions or tolerances. */
+    /** Engineering or arrangement drawing of equipment or a space (plan, elevation, section, general arrangement), with or without dimensions. */
     DRAWING,
-    /** Plot or graph of values. */
+    /** Values plotted on axes. */
     CHART,
-    /** A table rendered as an image. */
+    /** Rows and columns of text or numbers and nothing else. A drawing, diagram, or screen with a table on it takes that kind instead. */
     TABLE,
     /** Photograph of equipment, a part, or a scene. */
     PHOTO,
-    /** Screenshot of software, a web page, or a device display. */
+    /** Software screen, HMI touchscreen, web page, or device display, including one that shows a list or grid. */
     SCREENSHOT,
-    /** A block of text captured as an image, such as a scanned paragraph or warning label. */
+    /** Text with no grid captured as an image, such as a scanned paragraph or warning label. */
     TEXT,
     /** Logo, icon, bullet, or other ornament. */
     ICON_OR_LOGO,

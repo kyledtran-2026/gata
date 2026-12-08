@@ -18,7 +18,10 @@ public enum TableCategory {
      */
     DRAWING,
 
-    /** A one-row or one-column box MinerU read as a table, such as a boxed note. Treated as text. */
+    /**
+     * A one-row or one-column box MinerU read as a table, such as a boxed note, or a form of
+     * numbered fields to fill in. Treated as text.
+     */
     LAYOUT,
 
     /** An image block that step 25 described as a table. The whole table has to be read from the image. */

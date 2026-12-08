@@ -68,6 +68,30 @@ structure:
     chapterHeading: 'CHAPTER {key}'
     appendixHeading: 'APPENDIX {key}'
 
+tables:
+  # Group assembly parts lists (GAPL) print these headings on two or three lines, which MinerU joins
+  # without spaces. Matched ignoring case, spacing, and punctuation, so "FIGURE & INDEX NUMBER"
+  # and "QTY PER ASSY" as printed on other pages map to the same names. "ZD", "ZA", and "ND" are
+  # the IND heading as OCR reads it on some pages; a lone "Z" is left alone, because it names a
+  # coordinate in other tables.
+  columnNames:
+    'FIGURE&INDEXNUMBER': 'FIGURE AND INDEX NUMBER'
+    'REFDESIG': 'REF DESIG'
+    'IND': 'IND'
+    'ZD': 'IND'
+    'ZA': 'IND'
+    'ND': 'IND'
+    'PARTNUMBER': 'PART NUMBER'
+    '2PART NUMBER': 'PART NUMBER'
+    'MFRCODE': 'MFR CODE'
+    'QTYPERASSY': 'QTY PER ASSY'
+    'USEDONCODE': 'USED ON CODE'
+    'NAVSEADrawingNumber': 'NAVSEA Drawing Number'
+    # HMI and PLC tables of the operation and maintenance volumes.
+    'PositionNo.': 'Position No.'
+    'ConnectionPoint': 'Connection Point'
+    '1/0 Address': 'I/O Address'
+
 chunking:
   targetTokens: 400
   maxTokens: 800

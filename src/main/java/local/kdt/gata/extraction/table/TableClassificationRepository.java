@@ -27,18 +27,20 @@ public class TableClassificationRepository {
         this.jdbc = jdbc;
     }
 
-    /** Step 25's result per image element of the run. SKIPPED and FAILED rows have no kind. */
+    /** Step 25's result per image element of the run. SKIPPED and FAILED rows have no kind and no callouts. */
     public Map<Integer, ImageHint> imageHints(UUID runId) {
         Map<Integer, ImageHint> hints = new HashMap<>();
         jdbc.sql("""
-                        SELECT element_index, kind, coalesce(decorative, false) AS decorative
+                        SELECT element_index, kind, coalesce(decorative, false) AS decorative,
+                               coalesce(jsonb_array_length(labels), 0) AS callouts
                         FROM gata_images
                         WHERE ingestion_run_id = :runId
                         """)
                 .param("runId", runId)
                 .query(rs -> {
                     int index = rs.getInt("element_index");
-                    hints.put(index, new ImageHint(index, rs.getString("kind"), rs.getBoolean("decorative")));
+                    hints.put(index, new ImageHint(index, rs.getString("kind"), rs.getBoolean("decorative"),
+                            rs.getInt("callouts")));
                 });
         return hints;
     }

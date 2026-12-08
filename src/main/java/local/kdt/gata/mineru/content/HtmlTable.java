@@ -40,6 +40,22 @@ public final class HtmlTable {
         return new HtmlTable(List.of(), 0);
     }
 
+    /** A grid read some other way than from MinerU's HTML, such as by re-extraction; rows padded to the widest. */
+    public static HtmlTable of(List<List<String>> rows) {
+        int width = rows.stream().mapToInt(List::size).max().orElse(0);
+        if (width == 0) {
+            return empty();
+        }
+        List<List<String>> grid = rows.stream().map(r -> {
+            List<String> out = new ArrayList<>(r);
+            while (out.size() < width) {
+                out.add("");
+            }
+            return List.copyOf(out);
+        }).toList();
+        return new HtmlTable(grid, width);
+    }
+
     public static HtmlTable parse(String html) {
         if (html == null || html.isBlank()) {
             return empty();

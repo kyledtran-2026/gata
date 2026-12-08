@@ -11,11 +11,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Decides which profile version extracts a run (step 30). The first rule that applies wins:
+ * Decides which profile version structures a run (steps 27 and 30). The first rule that applies wins:
  *
  * <ol>
- * <li>{@link Source#RUN}: the version already recorded on the run, so a resumed or repeated step 30
- *     uses the same rules even if the choices below changed since.</li>
+ * <li>{@link Source#RUN}: the version already recorded on the run, so a resumed or later step uses
+ *     the same rules even if the choices below changed since.</li>
  * <li>{@link Source#DOCUMENT}: the document's own profile, set when a person knows better than the
  *     score for that file. It may be any visible profile, in the project's candidates or not.</li>
  * <li>{@link Source#PROJECT}: the project's only candidate. One candidate pins the project, so all
@@ -27,7 +27,8 @@ import java.util.UUID;
  * </ol>
  *
  * <p>Ties among scored profiles go to built-in generic, which assumes the least about a document.
- * Step 30 records the result on the run with {@code RunRepository.setExtractionProfile}.
+ * Step 27, the first step that builds the structure, records the result on the run with
+ * {@code RunRepository.setExtractionProfile}, so tables and chunks come from the same structure.
  */
 @Component
 public class ExtractionProfileResolver {
