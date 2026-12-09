@@ -31,17 +31,22 @@ import java.util.regex.Pattern;
  * had read it, and {@link TableNormalizer} does the same repairs on it (header reprints, rows cut
  * by the page break, merged cells carried down) with no code of its own for re-extracted pages.
  *
- * <p><b>Continuation pages.</b> A page that continues a table gets the table's column names and
- * count in the prompt. Without them the model splits columns by what it sees on that page alone,
- * and a page whose first column happens to be empty comes back one column short, which the
- * normalizer would report as a ColumnMismatch.
+ * <p><b>Known columns.</b> A page whose table's column names are known (a continuation page, or
+ * every page of a table whose MinerU header is readable) gets the names and count in the prompt,
+ * and a schema whose rows have exactly that many cells ({@link #schema(int)}). Without the names the model splits columns by what it sees on that page
+ * alone, and a page whose first column happens to be empty comes back one column short. Without
+ * the fixed width a page that prints more values side by side than the first page (the HMI
+ * controls tables print one image per display variation, three on one page and six on the next)
+ * comes back wider and is rejected. llama.cpp and vLLM enforce the width while generating, and the
+ * prompt says where the extra values go: in the one column they belong to, separated by " / ".
+ * The fixed width also ends a repetition loop at the row's last cell instead of at max-tokens.
  *
- * <p><b>Checks.</b> The schema cannot say that every row has the same length, so {@link #tidy}
- * checks it after the call: short rows are filled with empty cells on the right, because models
- * drop trailing empty cells, but a page where fewer than {@value #MIN_FULL_WIDTH_SHARE} of the rows
- * have the full width, or a row has text beyond it, is rejected: shifted values in a parts list are
- * worse than a page without rows. So is a page with more than {@value #MAX_ILLEGIBLE_SHARE} of its
- * filled cells marked illegible.
+ * <p><b>Checks.</b> On a first page the schema cannot say that every row has the same length, so
+ * {@link #tidy} checks it after the call: short rows are filled with empty cells on the right,
+ * because models drop trailing empty cells, but a page where fewer than
+ * {@value #MIN_FULL_WIDTH_SHARE} of the rows have the full width, or a row has text beyond it, is
+ * rejected: shifted values in a parts list are worse than a page without rows. So is a page with
+ * more than {@value #MAX_ILLEGIBLE_SHARE} of its filled cells marked illegible.
  *
  * <p><b>Retries.</b> A cut-off output or a rejected grid is tried once more with a new seed and a
  * temperature of at least {@value #RETRY_MIN_TEMPERATURE}, because both usually belong to one
@@ -93,9 +98,11 @@ public class TableImageReader {
             """;
 
     private static final String KNOWN_COLUMNS = """
-            This page continues a table with %d columns: %s
-            Use these %d columns in this order. If the page prints the header again, copy it as the \
-            first rows.""";
+            This page is part of a table with %d columns: %s
+            Use these %d columns in this order, exactly %d cells in every row. If the page prints \
+            several values side by side under one of these columns (for example several display \
+            variations of one indicator), write them all in that column's cell, separated by " / ". \
+            If the page prints the header again, copy it as the first rows.""";
 
     private static final String UNKNOWN_COLUMNS = "Take the columns from the table's header on this image.";
 
@@ -105,18 +112,34 @@ public class TableImageReader {
         }
     }
 
-    static final JsonSchema SCHEMA = new JsonSchema("table_grid", Map.of(
-            "type", "object",
-            "additionalProperties", false,
-            "required", List.of("rows"),
-            "properties", Map.of(
-                    "rows", Map.of("type", "array", "maxItems", MAX_ROWS,
-                            "items", Map.of("type", "array", "maxItems", MAX_COLUMNS,
-                                    "items", Map.of("type", "string", "maxLength", MAX_CELL))))));
+    /**
+     * The response schema: rows of up to {@value #MAX_COLUMNS} cells for a page whose header names
+     * the columns, rows of exactly {@code columns} cells for a page whose column names are known.
+     *
+     * @param columns the table's column count when its names are known; 0 when the page's own header decides
+     */
+    static JsonSchema schema(int columns) {
+        Map<String, Object> cell = Map.of("type", "string", "maxLength", MAX_CELL);
+        Map<String, Object> row = columns > 0
+                ? Map.of("type", "array", "minItems", columns, "maxItems", columns, "items", cell)
+                : Map.of("type", "array", "maxItems", MAX_COLUMNS, "items", cell);
+        return new JsonSchema("table_grid", Map.of(
+                "type", "object",
+                "additionalProperties", false,
+                "required", List.of("rows"),
+                "properties", Map.of("rows", Map.of("type", "array", "maxItems", MAX_ROWS, "items", row))));
+    }
 
-    /** Fingerprint of the prompts and schema, stored with every page read; declared after them. */
+    /** The schema of a page whose own header names the columns. */
+    static final JsonSchema SCHEMA = schema(0);
+
+    /**
+     * Fingerprint of the prompts and both schema shapes, stored with every page read; declared
+     * after them. The fixed-width shape is fingerprinted with one column, because the width varies
+     * by table while the shape does not.
+     */
     public static final String PROMPT_VERSION = PromptVersion.of(SYSTEM_PROMPT, USER_PROMPT + KNOWN_COLUMNS
-            + UNKNOWN_COLUMNS, SCHEMA.schema());
+            + UNKNOWN_COLUMNS, schema(0).schema(), schema(1).schema());
 
     private static final String NONE = "(none)";
     private static final Pattern SPACES = Pattern.compile("\\s+");
@@ -179,17 +202,18 @@ public class TableImageReader {
      */
     public Outcome read(byte[] image, String mimeType, Context context) {
         String prompt = userPrompt(context);
+        JsonSchema schema = schema(context.columns().size());
         return limiter.call(() -> {
             // Timed after the permit, so durationMs is the model's time, not time spent queued.
             long start = System.nanoTime();
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());
-            Outcome first = attempt(prompt, image, mimeType, options, context.columns().size(), start);
+            Outcome first = attempt(prompt, schema, image, mimeType, options, context.columns().size(), start);
             if (first instanceof Outcome.Read) {
                 return first;
             }
             LOG.info("Table page {} not read ({}); retrying with another seed", context.page(),
                     ((Outcome.Failed) first).error());
-            Outcome second = attempt(prompt, image, mimeType,
+            Outcome second = attempt(prompt, schema, image, mimeType,
                     options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE),
                     context.columns().size(), start);
             return second instanceof Outcome.Failed f
@@ -199,10 +223,10 @@ public class TableImageReader {
         });
     }
 
-    private Outcome attempt(String prompt, byte[] image, String mimeType, LlmCallOptions options, int expectedColumns,
-                            long start) {
+    private Outcome attempt(String prompt, JsonSchema schema, byte[] image, String mimeType, LlmCallOptions options,
+                            int expectedColumns, long start) {
         try {
-            Answer answer = llm.describeImageJson(SYSTEM_PROMPT, prompt, image, mimeType, SCHEMA, Answer.class, options);
+            Answer answer = llm.describeImageJson(SYSTEM_PROMPT, prompt, image, mimeType, schema, Answer.class, options);
             return tidy(answer.rows(), expectedColumns, llm.visionModel(), elapsedMs(start));
         } catch (LlmException.Rejected unusable) {
             Integer tokens = unusable instanceof LlmException.Truncated t ? t.outputTokens() : null;
@@ -284,8 +308,8 @@ public class TableImageReader {
     }
 
     String userPrompt(Context c) {
-        String columns = c.columns().isEmpty() ? UNKNOWN_COLUMNS
-                : KNOWN_COLUMNS.formatted(c.columns().size(), String.join(" | ", c.columns()), c.columns().size());
+        int n = c.columns().size();
+        String columns = n == 0 ? UNKNOWN_COLUMNS : KNOWN_COLUMNS.formatted(n, String.join(" | ", c.columns()), n, n);
         return USER_PROMPT.formatted(orNone(c.document()), orNone(c.sectionPath()), orNone(c.caption()),
                 orNone(c.page()), columns);
     }

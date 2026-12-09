@@ -23,12 +23,18 @@ import java.util.Map;
  *     image table is built from its one image this way. A page without a re-read grid stays
  *     without rows, and the table is not complete.</li>
  * <li><b>Replaced.</b> When the filled table is unreliable and every page was re-read, the table is
- *     built from the re-read grids alone, and used if that comes out reliable. Otherwise the filled
- *     table stands, MinerU's rows and their issues included: a reliable table from one source beats
- *     a mix, and an unreliable re-read is no better than MinerU's.</li>
+ *     built from the re-read grids alone, and used if that comes out reliable with at least
+ *     {@value #MIN_REPLACED_ROW_PERCENT}% of the filled table's rows, and at least one. Otherwise
+ *     the filled table stands, MinerU's rows and their issues included: a reliable table from one
+ *     source beats a mix, and an unreliable re-read is no better than MinerU's. A table without
+ *     rows has no issues, so "reliable" alone would let an empty re-read replace a table that has
+ *     its rows, only marked unreliable; the row count keeps that from happening.</li>
  * </ol>
  */
 public final class ExtractedParts {
+
+    /** A re-read table replaces the filled one only with at least this share of its rows. */
+    static final int MIN_REPLACED_ROW_PERCENT = 50;
 
     /**
      * @param grid             the normalized table
@@ -84,11 +90,20 @@ public final class ExtractedParts {
             List<Unit.TablePart> reread = c.parts().stream().map(p -> reread(p, grids.get(p.elementIndex()))).toList();
             NormalizedTable rereadGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, reread), -1,
                     columnNames);
-            if (rereadGrid.reliable()) {
+            if (replaces(rereadGrid, filledGrid)) {
                 return new Result(rereadGrid, c.parts().stream().map(TableCandidate.Part::pageIdx).toList(), true);
             }
         }
         return new Result(filledGrid, filledPages, complete);
+    }
+
+    /**
+     * Whether a table built from re-read pages alone replaces the filled one: reliable, with rows,
+     * and at least {@value #MIN_REPLACED_ROW_PERCENT}% as many as the filled table.
+     */
+    static boolean replaces(NormalizedTable reread, NormalizedTable filled) {
+        int rows = reread.rows().size();
+        return reread.reliable() && rows > 0 && rows * 100 >= filled.rows().size() * MIN_REPLACED_ROW_PERCENT;
     }
 
     /** MinerU's own part for a page of the candidate; null for a page MinerU gave only as an image. */

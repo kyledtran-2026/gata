@@ -13,9 +13,11 @@ import java.util.UUID;
 
 /**
  * {@code POST /api/v1/runs/{runId}/refresh?fromStep=25&mode=STALE}: re-runs a DONE or FAILED run
- * from {@code fromStep}. STALE redoes descriptions written by another model or prompt version,
- * ALL redoes every description, FAILED only failed and missing ones. 202 with the run status; 400 for a step after which nothing can be
- * refreshed or that is not in the run; 404 for an unknown run; 409 while the run is being worked on.
+ * from {@code fromStep} with its document type's current step list, so steps added to the
+ * pipeline since the run was created run too. STALE redoes descriptions written by another model
+ * or prompt version, ALL redoes every description, FAILED only failed and missing ones. 202 with
+ * the run status; 400 for a step after which nothing can be refreshed or that is not in the
+ * document type's step list; 404 for an unknown run; 409 while the run is being worked on.
  */
 @RestController
 @RequestMapping("/api/v1/runs")

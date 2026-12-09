@@ -24,6 +24,15 @@ import java.util.Map;
  *     form's long instruction line looks like a collapsed header but is not a problem.</li>
  * </ul>
  *
+ * <p><b>Column names of an unreliable table.</b> A table that is unreliable only because its pages
+ * differ in width has a readable header: the first page's, which is the width the mismatch is
+ * measured against. Every page, the first included, is read with those column names, so every
+ * page is held to the same width. Without them the first page is read with its own header and no
+ * fixed width, and a first page that prints more values side by side in some rows than in others
+ * (the display variations of the HMI controls tables) is rejected, and with it the header the
+ * later pages would have been given. A table with a collapsed header has no names to give; its
+ * first page is read with its own header and passes it on to the pages after it.
+ *
  * <p>Pages without a usable image path cannot be read and are left out. Targets come grouped by table,
  * pages in order, because step 26 reads a table's first page before the others and gives its
  * header to the pages after it.
@@ -71,8 +80,9 @@ public final class ReextractionTargets {
             case IMAGE_TABLE -> c.parts().forEach(p -> add(out, c, p, Reason.IMAGE_TABLE, List.of()));
             case REAL_COMPLETE, REAL_INCOMPLETE, DRAWING -> {
                 if (unreliable) {
+                    List<String> columns = trustedColumns(grid);
                     for (TableCandidate.Part p : c.parts()) {
-                        add(out, c, p, missing(p) ? Reason.MISSING_ROWS : Reason.UNRELIABLE, List.of());
+                        add(out, c, p, missing(p) ? Reason.MISSING_ROWS : Reason.UNRELIABLE, columns);
                     }
                 } else {
                     List<String> columns = grid == null || grid.rows().isEmpty() ? List.of() : grid.columns();
@@ -84,6 +94,14 @@ public final class ReextractionTargets {
             }
         }
         return out;
+    }
+
+    /**
+     * Column names of an unreliable MinerU grid that can be given to the model: those of a grid
+     * whose header is readable and that has rows; none for a collapsed header.
+     */
+    static List<String> trustedColumns(NormalizedTable grid) {
+        return grid.headerCollapsed() || grid.rows().isEmpty() ? List.of() : grid.columns();
     }
 
     /** A page with no rows of its own and none merged into another part. */

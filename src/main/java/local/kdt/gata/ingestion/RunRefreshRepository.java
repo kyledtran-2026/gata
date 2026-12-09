@@ -4,6 +4,8 @@ import local.kdt.gata.ingestion.step.Refresh;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Array;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
@@ -13,9 +15,42 @@ import java.util.UUID;
 @Repository
 public class RunRefreshRepository {
 
-    /** What a refresh request is checked against. */
-    public record RunState(List<Integer> steps, String stepStatus) {
+    /**
+     * What a refresh request is checked against.
+     *
+     * @param runSteps     the step list the run has now, copied when it was created or last refreshed
+     * @param currentSteps the step list a refresh gives it: the document type's list in
+     *                     gata_map_ingestion_steps, or the run's own when the type has none any more
+     */
+    public record RunState(List<Integer> runSteps, List<Integer> currentSteps, String stepStatus) {
+
+        public RunState {
+            runSteps = List.copyOf(runSteps);
+            currentSteps = List.copyOf(currentSteps);
+        }
+
+        /** Steps the pipeline gained since the run copied its list. */
+        public List<Integer> added() {
+            return currentSteps.stream().filter(s -> !runSteps.contains(s)).toList();
+        }
+
+        /** Steps the pipeline dropped since the run copied its list. */
+        public List<Integer> removed() {
+            return runSteps.stream().filter(s -> !currentSteps.contains(s)).toList();
+        }
     }
+
+    /**
+     * The document type's current step list for a run, or the run's own when the type has none.
+     * Shared by {@link #state} and {@link #request}, so the list checked is the list written.
+     */
+    private static final String CURRENT_STEPS = """
+            SELECT r.id, r.steps AS run_steps, coalesce(m.steps, r.steps) AS current_steps, r.step_status
+            FROM gata_ingestion_runs r
+            JOIN gata_document_versions v ON v.id = r.version_id
+            JOIN gata_documents d ON d.id = v.document_id
+            LEFT JOIN gata_map_ingestion_steps m ON m.ext = d.file_ext
+            WHERE r.id = :runId""";
 
     private final JdbcClient jdbc;
 
@@ -38,34 +73,43 @@ public class RunRefreshRepository {
     }
 
     public Optional<RunState> state(UUID runId) {
-        return jdbc.sql("SELECT steps, step_status FROM gata_ingestion_runs WHERE id = :runId")
+        return jdbc.sql(CURRENT_STEPS)
                 .param("runId", runId)
-                .query((rs, n) -> new RunState(List.of((Integer[]) rs.getArray("steps").getArray()),
+                .query((rs, n) -> new RunState(steps(rs.getArray("run_steps")), steps(rs.getArray("current_steps")),
                         rs.getString("step_status")))
                 .optional();
     }
 
     /**
      * Puts the run back to {@code fromStep} as PENDING with the refresh recorded, so the worker
-     * claims it and runs that step and every later one again. Only a run that is not being worked
-     * on (DONE, including completed, or FAILED) is changed; the condition is in the statement, so
-     * a worker claiming the run at the same moment cannot be overwritten.
+     * claims it and runs that step and every later one again. The run takes the document type's
+     * current step list, so a step added to the pipeline after the run was created (such as table
+     * re-extraction) runs too, and a step removed from it, whose handler may be gone, does not.
+     * Only a run that is not being worked on (DONE, including completed, or FAILED) is changed;
+     * the condition is in the statement, so a worker claiming the run at the same moment cannot
+     * be overwritten.
      *
-     * @return false when the run was not in a state to refresh
+     * @return false when the run was not in a state to refresh, or {@code fromStep} is not in the
+     *         current step list
      */
     public boolean request(UUID runId, int fromStep, Refresh.Mode mode) {
-        return jdbc.sql("""
-                        UPDATE gata_ingestion_runs
-                        SET current_step = :fromStep, step_status = 'PENDING', attempts = 0, next_attempt_at = now(),
-                            completed_at = NULL, error = NULL, locked_by = NULL, lease_expires_at = NULL,
-                            refresh_mode = :mode, refresh_requested_at = now()
-                        WHERE id = :runId
-                          AND step_status IN ('DONE', 'FAILED')
-                          AND :fromStep = ANY (steps)
+        return jdbc.sql("WITH pipeline AS (" + CURRENT_STEPS + ")\n" + """
+                        UPDATE gata_ingestion_runs r
+                        SET steps = c.current_steps, current_step = :fromStep, step_status = 'PENDING', attempts = 0,
+                            next_attempt_at = now(), completed_at = NULL, error = NULL, locked_by = NULL,
+                            lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now()
+                        FROM pipeline c
+                        WHERE r.id = c.id
+                          AND r.step_status IN ('DONE', 'FAILED')
+                          AND :fromStep = ANY (c.current_steps)
                         """)
                 .param("runId", runId)
                 .param("fromStep", fromStep)
                 .param("mode", mode.name())
                 .update() == 1;
+    }
+
+    private static List<Integer> steps(Array array) throws SQLException {
+        return List.of((Integer[]) array.getArray());
     }
 }

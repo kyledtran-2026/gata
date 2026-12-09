@@ -12,7 +12,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
+import java.util.concurrent.*;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -104,12 +104,22 @@ public final class OpenAiCompatibleClient implements AutoCloseable {
     private <T> T sendOnce(HttpRequest.Builder builder, Class<T> responseType) {
         HttpRequest request = builder.build();
         URI uri = request.uri();
+        // request.timeout() only covers the wait for the response headers; the body read has no limit.
+        // Waiting on the future with the same timeout caps the whole exchange, body included.
+        Duration timeout = request.timeout().orElse(settings.requestTimeout());
+        CompletableFuture<HttpResponse<String>> future =
+                http.sendAsync(request, HttpResponse.BodyHandlers.ofString(UTF_8));
         HttpResponse<String> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString(UTF_8));
-        } catch (IOException e) {
-            throw new LlmException.Unavailable("Model server " + uri + " failed: " + e, e);
+            response = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);   // cancels the request and closes its connection
+            throw new LlmException.Unavailable("Model server " + uri + " did not finish within " + timeout, e);
+        } catch (ExecutionException e) {
+            // sendAsync wraps what send() would throw (IOException, HttpTimeoutException) in ExecutionException.
+            throw new LlmException.Unavailable("Model server " + uri + " failed: " + e.getCause(), e.getCause());
         } catch (InterruptedException e) {
+            future.cancel(true);
             Thread.currentThread().interrupt();
             throw new CancellationException("Interrupted while calling " + uri);
         }

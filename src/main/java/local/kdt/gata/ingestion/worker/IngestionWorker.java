@@ -155,6 +155,19 @@ public class IngestionWorker {
             LOG.info("Run {} step {} attempt {}: {} in {} ms", claimed.runId(), claimed.step(), claimed.attempt(),
                     result.getClass().getSimpleName(), (System.nanoTime() - start) / 1_000_000);
             apply(claimed, logId, result);
+        } catch (CancellationException e) {
+            // Clear the interrupt flag first: the JDBC driver or pool may refuse work on an interrupted thread.
+            Thread.interrupted();
+            if (leaseHeld.get()) {
+                // Shutdown, not a failure. Give the run back now, so the next start claims it right away
+                // and this attempt doesn't count toward max-attempts.
+                runs.finishAttempt(logId, "FAILED", "interrupted (shutdown)", "{}");
+                runs.release(claimed.runId(), workerId);
+            } else {
+                LOG.warn("Run {} step {} stopped: lease lost to another worker", claimed.runId(), claimed.step());
+                runs.finishAttempt(logId, "FAILED", "lease lost to another worker", "{}");
+            }
+            return;
         } catch (RuntimeException e) {
             // Database or bookkeeping failure: leave the run RUNNING; its lease expires and it is retried.
             LOG.error("Run {} step {}: worker bookkeeping failed", claimed.runId(), claimed.step(), e);
