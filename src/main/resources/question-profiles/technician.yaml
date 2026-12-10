@@ -1,0 +1,14 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: technician
+description: Technicians, operators, and maintainers using equipment manuals on the job
+audience: >
+  Technicians, operators, and maintainers of shipboard and industrial equipment who use
+  technical manuals on the job. They ask how to perform a procedure, what a setting, torque,
+  limit, or part number is, what a fault or indicator means, which login level or
+  qualification a task needs, where a control is, and what to do when something fails.
+  They write short, direct questions and use the manual's codes and part numbers.
+examples:
+  - What torque is applied to the PME hinge bolts?
+  - How do I recover the platform from a down overtravel condition?
+  - Which login level can use the NOFLY bypass on an upper stage elevator?

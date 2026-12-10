@@ -1,0 +1,14 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: legal
+description: Attorneys and paralegals reviewing contracts, leases, and corporate agreements
+audience: >
+  Attorneys and paralegals reviewing contracts, leases, and corporate agreements. They ask
+  what a party is obligated or permitted to do, under what conditions an obligation applies
+  or ends, what the deadlines, notice periods, amounts, and caps are, how a term is defined,
+  which law governs, and what happens on breach or termination. They name the agreement and
+  the parties and use defined terms as the document capitalizes them.
+examples:
+  - What notice period does the tenant have to give before terminating the Master Lease?
+  - Is the Supplier's liability under the Services Agreement capped, and at what amount?
+  - Which state's law governs disputes under the Asset Purchase Agreement?

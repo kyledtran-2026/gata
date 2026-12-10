@@ -245,3 +245,6 @@ gata:
     max-limit: 100
     # HYBRID takes this many candidates per result from each retrieval before fusing.
     candidates: 3
+
+  questions:
+    default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}

@@ -1,0 +1,107 @@
+package local.kdt.gata.questions.profile;
+
+import local.kdt.gata.questions.profile.QuestionProfileService.ProfileDetail;
+import local.kdt.gata.questions.profile.QuestionProfileService.ProfileSummary;
+import local.kdt.gata.questions.profile.QuestionProfileService.ProjectProfile;
+import local.kdt.gata.questions.profile.QuestionProfileService.SaveResult;
+import local.kdt.gata.questions.profile.QuestionProfileService.SelectRequest;
+import local.kdt.gata.questions.profile.QuestionProfileService.ValidationResult;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Question profile endpoints, shaped like the extraction profile endpoints. Profiles are sent and
+ * returned as YAML text, so the file a person edits is the file GATA stores, comments included;
+ * JSON is accepted too, being valid YAML.
+ *
+ * <pre>
+ * POST   /api/v1/customers/{customerId}/question-profiles     save; 201 new version, 200 same YAML saved before
+ * GET    /api/v1/customers/{customerId}/question-profiles     built-ins and the customer's own, newest version of each
+ * GET    /api/v1/question-profiles                            built-ins only
+ * POST   /api/v1/question-profiles/validate                   check without saving; every problem listed
+ * GET    /api/v1/question-profiles/{profileId}                one version, parsed, with its system prompt
+ * GET    /api/v1/question-profiles/{profileId}/source         the YAML as stored
+ * GET    /api/v1/projects/{projectId}/question-profile        the project's profile, or the default
+ * PUT    /api/v1/projects/{projectId}/question-profile        {"profileId": "..."} or {"name": "legal"}
+ * DELETE /api/v1/projects/{projectId}/question-profile        back to the default
+ * </pre>
+ *
+ * <p>The project's choice has its own resource rather than a field of the ingestion settings PUT,
+ * which replaces every field it carries: a client setting a hold point would otherwise have to
+ * repeat the question profile or silently return the project to the default.
+ */
+@RestController
+@RequestMapping("/api/v1")
+public class QuestionProfileController {
+
+    private static final String YAML = "application/yaml";
+
+    private final QuestionProfileService profiles;
+
+    public QuestionProfileController(QuestionProfileService profiles) {
+        this.profiles = profiles;
+    }
+
+    @PostMapping(value = "/customers/{customerId}/question-profiles",
+            consumes = {YAML, "text/yaml", MediaType.TEXT_PLAIN_VALUE, MediaType.APPLICATION_JSON_VALUE})
+    public ResponseEntity<ProfileSummary> create(@PathVariable UUID customerId, @RequestBody String yaml) {
+        SaveResult result = profiles.create(customerId, yaml);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.profile());
+    }
+
+    @GetMapping("/customers/{customerId}/question-profiles")
+    public List<ProfileSummary> list(@PathVariable UUID customerId) {
+        return profiles.list(customerId);
+    }
+
+    @GetMapping("/question-profiles")
+    public List<ProfileSummary> builtins() {
+        return profiles.list(null);
+    }
+
+    /** Always 200, with every problem listed. */
+    @PostMapping(value = "/question-profiles/validate",
+            consumes = {YAML, "text/yaml", MediaType.TEXT_PLAIN_VALUE, MediaType.APPLICATION_JSON_VALUE})
+    public ValidationResult validate(@RequestBody String yaml) {
+        return profiles.validate(yaml);
+    }
+
+    @GetMapping("/question-profiles/{profileId}")
+    public ProfileDetail get(@PathVariable UUID profileId) {
+        return profiles.get(profileId);
+    }
+
+    /** The YAML as stored, ready to download, edit, and save under a new name or as the next version. */
+    @GetMapping(value = "/question-profiles/{profileId}/source", produces = YAML)
+    public String source(@PathVariable UUID profileId) {
+        return profiles.source(profileId);
+    }
+
+    @GetMapping("/projects/{projectId}/question-profile")
+    public ProjectProfile projectProfile(@PathVariable UUID projectId) {
+        return profiles.projectProfile(projectId);
+    }
+
+    @PutMapping("/projects/{projectId}/question-profile")
+    public ProjectProfile select(@PathVariable UUID projectId, @RequestBody SelectRequest request) {
+        return profiles.select(projectId, request);
+    }
+
+    @DeleteMapping("/projects/{projectId}/question-profile")
+    public ResponseEntity<Void> clear(@PathVariable UUID projectId) {
+        profiles.clear(projectId);
+        return ResponseEntity.noContent().build();
+    }
+}
