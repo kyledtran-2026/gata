@@ -1,0 +1,33 @@
+package local.kdt.gata.search;
+
+import local.kdt.gata.llm.LlmException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/** Problem details for the search and evaluation endpoints. */
+@RestControllerAdvice(basePackages = "local.kdt.gata.search")
+public class SearchExceptionHandler {
+
+    @ExceptionHandler(SearchException.class)
+    ProblemDetail handle(SearchException e) {
+        HttpStatus status = switch (e) {
+            case SearchException.Invalid _ -> HttpStatus.BAD_REQUEST;
+            case SearchException.ProjectNotFound _ -> HttpStatus.NOT_FOUND;
+            case SearchException.NoActiveSpace _, SearchException.SpaceNotServed _ -> HttpStatus.CONFLICT;
+        };
+        return ProblemDetail.forStatusAndDetail(status, e.getMessage());
+    }
+
+    /** The embedding server is down or overloaded: try again later, or search by KEYWORD meanwhile. */
+    @ExceptionHandler(LlmException.Unavailable.class)
+    ProblemDetail unavailable(LlmException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
+    @ExceptionHandler(LlmException.Rejected.class)
+    ProblemDetail rejected(LlmException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
+    }
+}

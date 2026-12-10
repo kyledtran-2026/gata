@@ -1,0 +1,46 @@
+package local.kdt.gata.search;
+
+import local.kdt.gata.embedding.space.EmbeddingSpace;
+
+import java.util.UUID;
+
+/** Why a search or evaluation cannot run. Sealed, so the exception handler maps every case. */
+public sealed abstract class SearchException extends RuntimeException
+        permits SearchException.Invalid, SearchException.ProjectNotFound, SearchException.NoActiveSpace,
+        SearchException.SpaceNotServed {
+
+    private SearchException(String message) {
+        super(message);
+    }
+
+    /** The request itself is wrong: empty query, no projects, a malformed question set. */
+    public static final class Invalid extends SearchException {
+        public Invalid(String message) {
+            super(message);
+        }
+    }
+
+    public static final class ProjectNotFound extends SearchException {
+        public ProjectNotFound(UUID projectId) {
+            super("Project " + projectId + " not found");
+        }
+    }
+
+    /** Vector search needs an ACTIVE space; keyword search does not. */
+    public static final class NoActiveSpace extends SearchException {
+        public NoActiveSpace() {
+            super("No embedding space is ACTIVE; use mode KEYWORD, or activate a space");
+        }
+    }
+
+    /**
+     * The ACTIVE space is not the configured model, so a query embedded here would be compared with
+     * vectors of another model: meaningless distances, not an error the database would notice.
+     */
+    public static final class SpaceNotServed extends SearchException {
+        public SpaceNotServed(EmbeddingSpace active) {
+            super("The ACTIVE embedding space " + active.id() + " (" + active.name() + ") is not the configured"
+                    + " model; configure its model, or activate the configured model's space, to search by vector");
+        }
+    }
+}

@@ -1,0 +1,26 @@
+### Hybrid search (IntelliJ HTTP client)
+POST http://localhost:8080/api/v1/search
+Content-Type: application/json
+
+{
+  "query": "MS51957-28 hinge bolt torque",
+  "projectIds": ["00000000-0000-0000-0000-000000000000"],
+  "mode": "HYBRID",
+  "k": 10
+}
+
+### Keyword only (works without an ACTIVE embedding space)
+POST http://localhost:8080/api/v1/search
+Content-Type: application/json
+
+{
+  "query": "\"drain plug\" torque",
+  "projectIds": ["00000000-0000-0000-0000-000000000000"],
+  "mode": "KEYWORD"
+}
+
+### Evaluate a question set
+POST http://localhost:8080/api/v1/search/evaluate
+Content-Type: application/yaml
+
+< ./deploy/eval/example-questions.yaml

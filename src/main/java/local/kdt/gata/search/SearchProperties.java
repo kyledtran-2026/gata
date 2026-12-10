@@ -1,0 +1,36 @@
+package local.kdt.gata.search;
+
+import jakarta.validation.constraints.Positive;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * Search settings ({@code gata.search.*}).
+ *
+ * @param efSearch       HNSW candidates examined per query (hnsw.ef_search); higher finds more true
+ *                       neighbours at more cost. Must be at least the number of results asked for.
+ * @param iterativeScan  hnsw.iterative_scan: relaxed_order (default) keeps scanning the index until
+ *                       enough rows pass the project filter; "off" for pgvector before 0.8
+ * @param rrfK           constant of reciprocal rank fusion; 60 is the usual value, larger flattens ranks
+ * @param defaultLimit   results when a request names none
+ * @param maxLimit       most results a request may ask for
+ * @param candidates     results each retrieval contributes before fusion, per result asked for
+ */
+@Validated
+@ConfigurationProperties("gata.search")
+public record SearchProperties(
+        @Positive @DefaultValue("100") int efSearch,
+        @DefaultValue("relaxed_order") String iterativeScan,
+        @Positive @DefaultValue("60") int rrfK,
+        @Positive @DefaultValue("10") int defaultLimit,
+        @Positive @DefaultValue("100") int maxLimit,
+        @Positive @DefaultValue("3") int candidates) {
+
+    public SearchProperties {
+        iterativeScan = iterativeScan == null || iterativeScan.isBlank() ? "off" : iterativeScan.strip();
+        if (!iterativeScan.matches("off|relaxed_order|strict_order")) {
+            throw new IllegalArgumentException("gata.search.iterative-scan must be off, relaxed_order, or strict_order");
+        }
+    }
+}

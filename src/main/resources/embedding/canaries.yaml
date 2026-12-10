@@ -1,0 +1,93 @@
+# Canary texts for new embedding spaces.
+#
+# When a space is registered, these texts are embedded and their vectors stored with the space as
+# references. A canary check embeds them again and compares by cosine: it proves a server still
+# produces the space's vectors (same weights, precision, and server behaviour), which a model name
+# or fingerprint cannot.
+#
+# Only registration reads this file. A registered space keeps its own copy of the texts, so editing
+# this file changes the canaries of spaces registered later and never breaks an existing one.
+#
+# Documents are written the way chunks are embedded (header, blank line, text) and cover the kinds
+# step 30 produces. Queries go through the space's query template with its canary instruction.
+# Numbered in order: documents 1-10, then queries 11-16.
+
+documents:
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 6 CORRECTIVE MAINTENANCE > 6-4 GENERAL PROCEDURES > 6-4.3 Hinge Assembly Replacement
+
+    > **WARNING** Support the platform with two safety stands before removing hinge bolts. The platform can drop and cause serious injury.
+
+    6. Remove the four hinge bolts (MS51957-28) and lock washers (MS35338-44). Discard the lock washers.
+    7. Install the new hinge assembly and torque the bolts to 45 in-lb in a cross pattern.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+
+    Table 7-8 Platform Parts List, rows 9-12 of 213 (CHAPTER 7 PARTS > 7-2 PLATFORM, pages 7-215 to 7-216)
+    ITEM: 9 | PART NUMBER: MS51957-28 | DESCRIPTION: SCREW, MACHINE, PAN HEAD | QTY PER ASSY: 4
+    ITEM: 10 | PART NUMBER: MS35338-44 | DESCRIPTION: WASHER, LOCK, SPLIT | QTY PER ASSY: 4
+    ITEM: 11 | PART NUMBER: 8452-1170-03 | DESCRIPTION: HINGE ASSEMBLY, PLATFORM | QTY PER ASSY: 2
+    ITEM: 12 | PART NUMBER: AN960C10L | DESCRIPTION: WASHER, FLAT | QTY PER ASSY: 8
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+
+    Table 2-3 Hydraulic System Operating Limits (CHAPTER 2 OPERATION, page 2-14).
+    Lists the pressure, temperature, and fluid limits the hydraulic system must stay within during operation. Columns: PARAMETER (the measured quantity); MINIMUM and MAXIMUM (the allowed range); UNITS. Rows: 7.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 3 TROUBLESHOOTING > 3-2 HYDRAULIC SYSTEM
+
+    Figure 3-5 Pump Pressure Test Connections. A pressure gauge (1) is connected to the test port on the pump outlet manifold (2) with a hose adapter (3). The relief valve (4) is shown with its adjustment screw facing up. Callouts: 1 pressure gauge, 0-3000 psi; 2 outlet manifold; 3 hose adapter; 4 relief valve.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 3 TROUBLESHOOTING > 3-2 HYDRAULIC SYSTEM > 3-2.1 Platform Rises Slowly
+
+    If the platform takes longer than 40 seconds to reach full height, check the fluid level first. A level below the ADD mark lets the pump draw air, which shows as foam in the reservoir and a whining noise. If the level is correct, measure pump outlet pressure at the test port (Figure 3-5). Pressure below 2,200 psi with the relief valve closed points to a worn pump; replace it as described in 6-5.2.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 1 INTRODUCTION > 1-3 EQUIPMENT DATA
+
+    Rated load: 2,500 lb. Platform height: 18 in lowered, 72 in raised. Hydraulic fluid: MIL-PRF-83282, 3.5 gal. Operating voltage: 24 VDC. Weight empty: 1,140 lb.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 4 SERVICE > 4-1 LUBRICATION
+
+    Lubricate the hinge pins every 90 days.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    APPENDIX B MAINTENANCE ALLOCATION CHART
+
+    Hinge assembly: inspect (O, 0.2 h), adjust (O, 0.5 h), replace (F, 1.5 h). Hydraulic pump: test (F, 0.8 h), replace (F, 3.0 h), repair (D). Relief valve: adjust (F, 0.4 h), replace (F, 1.0 h). Codes: O operator/crew, F field maintenance, D depot.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 2 OPERATION > 2-4 PREPARATION FOR USE
+
+    The cylinder force at rated load follows F = P x A, where P is the system pressure in psi and A is the piston area in square inches. With a 2.5 in bore, A = 4.91 sq in, so 2,200 psi gives about 10,800 lb of force.
+  - |-
+    TM-4410-22 Hydraulic Lift Platform Maintenance Manual
+    CHAPTER 6 CORRECTIVE MAINTENANCE > 6-5 HYDRAULIC SYSTEM > 6-5.2 Hydraulic Pump Replacement
+
+    > **CAUTION** Hydraulic fluid is under pressure. Lower the platform fully and open the bleed valve before disconnecting any line, or fluid can spray out.
+
+    1. Lower the platform to the stops and set the main power switch to OFF. Tag the switch so the platform is not raised while you work.
+    2. Open the bleed valve on the manifold one full turn and wait until the pressure gauge reads zero.
+    3. Place a drain pan of at least 4 gallons under the pump. Disconnect the suction line at the pump inlet and cap the line and the port.
+    4. Disconnect the pressure line at the pump outlet and cap both. Tag the lines so they are reconnected to the right ports.
+    5. Disconnect the electrical connector from the pump motor. Inspect the connector pins for corrosion and bent pins.
+    6. Support the pump and remove the four mounting bolts and washers. Lift the pump off the mounting plate. The pump and motor weigh 46 lb; use two people.
+    7. Remove the gasket from the mounting plate and clean the surface. Do not scratch the sealing surface.
+    8. Install a new gasket and set the new pump on the plate. Install the mounting bolts and washers and torque them to 18 ft-lb.
+    9. Remove the caps and connect the pressure line, then the suction line. Torque the fittings to 30 ft-lb.
+    10. Connect the electrical connector. Close the bleed valve.
+    11. Fill the reservoir to the FULL mark with MIL-PRF-83282 fluid. Set the main power switch to ON.
+    12. Raise and lower the platform three times without load to purge air. Check the fluid level again and add fluid as needed.
+    13. Check all fittings for leaks with the platform raised. Measure pump outlet pressure at the test port; it must be 2,200 to 2,400 psi with the relief valve closed.
+
+queries:
+  - What torque do the platform hinge bolts need?
+  - part number for the hinge assembly lock washer
+  - Why does the platform rise slowly and make a whining noise?
+  - How do I replace the hydraulic pump?
+  - What hydraulic fluid does the lift use and how much?
+  - Who is allowed to repair the hydraulic pump?

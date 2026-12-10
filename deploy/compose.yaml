@@ -50,8 +50,8 @@ services:
       - "${OBJECTSTORE_API_PORT:-9000}:9000"
       - "${OBJECTSTORE_CONSOLE_PORT:-9001}:9001"
     environment:
-      MINIO_ROOT_USER: ${OBJECTSTORE_ACCESS_KEY:?Set OBJECTSTORE_ACCESS_KEY in .env}
-      MINIO_ROOT_PASSWORD: ${OBJECTSTORE_SECRET_KEY:?Set OBJECTSTORE_SECRET_KEY in .env}
+      MINIO_ROOT_USER: ${GATA_OBJECTSTORE_ACCESS_KEY:?Set GATA_OBJECTSTORE_ACCESS_KEY in .env}
+      MINIO_ROOT_PASSWORD: ${GATA_OBJECTSTORE_SECRET_KEY:?Set GATA_OBJECTSTORE_SECRET_KEY in .env}
     volumes:
       - minio-storage:/data
     healthcheck:
@@ -92,7 +92,7 @@ services:
       start_period: 120s
 
   kdt-gata:
-    profiles: ["app"]
+    profiles: ["gata-intake"]
     image: kdt/gata:latest
     container_name: gata-app
     restart: unless-stopped
@@ -104,25 +104,18 @@ services:
     ports:
       - "${GATA_PORT:-8908}:8908"
       - "8909:8909"
+    env_file:
+      - .env
     environment:
       SPRING_PROFILES_ACTIVE: dev
-      SPRING_DATASOURCE_URL: jdbc:postgresql://pgvector-gata:5432/${POSTGRES_DB:-gata}
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://pgvector-gata:5432/${POSTGRES_DB:-gata}
       GATA_OBJECTSTORE_ENDPOINT: http://minio-gata:9000
-      GATA_OBJECTSTORE_BUCKET: ${OBJECTSTORE_BUCKET:-gata}
-      GATA_OBJECTSTORE_CREATE_BUCKET: ${OBJECTSTORE_CREATE_BUCKET:-true}
-      GATA_OBJECTSTORE_ACCESS_KEY: ${OBJECTSTORE_ACCESS_KEY}
-      GATA_OBJECTSTORE_SECRET_KEY: ${OBJECTSTORE_SECRET_KEY}
       GATA_MINERU_INSTANCES: http://mineru-api-gata:8000
-      LLM_CHAT_URL: ${LLM_CHAT_URL}
-      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL}
-      LLM_VISION_URL: ${LLM_VISION_URL}
-      LLM_VISION_MODEL: ${LLM_VISION_MODEL}
-      LLM_EMBEDDING_URL: ${LLM_EMBEDDING_URL}
-      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL}
-      LLM_STARTUP_CHECK: ${LLM_STARTUP_CHECK}
+      GATA_MODELS_DIR: /opt/gata/models
       GATA_DEV_RESET: ${GATA_DEV_RESET}
-      GATA_DEV_API_ENABLED: ${GATA_DEV_API_ENABLED}
-      GATA_API_KEYS: ${GATA_API_KEYS}
       JAVA_OPTS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8909
+    volumes:
+      # Read-only: the tokenizer's SHA-256 is part of the space identity, so nothing in the container may change it.
+      - ./models:/opt/gata/models:ro

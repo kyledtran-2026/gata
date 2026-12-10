@@ -114,15 +114,30 @@ public record ExtractionProfile(String name, String description, Structure struc
     }
 
     /**
-     * Read by the chunker (step 30). The embedding model's context limit caps {@code maxTokens}.
+     * Read by the chunker (step 30). The embedding model's input limit caps {@code maxTokens}.
      *
-     * @param tableInlineMaxRows larger tables are left to table extraction (step 27)
+     * @param targetTokens       a chunk is closed once it reaches this many tokens
+     * @param maxTokens          no chunk's embedded text exceeds this
+     * @param minTokens          a leaf section with less content is joined with its next sibling
+     * @param overlapTokens      tokens repeated between the parts of a split oversized unit
+     * @param tableInlineMaxRows tables with at most this many rows stay in their section's text;
+     *                           larger ones get chunks of their own (table extraction, step 27)
      */
-    public record Chunking(int targetTokens, int maxTokens, int overlapTokens, Set<Exclusion> exclude,
+    public record Chunking(int targetTokens, int maxTokens, int minTokens, int overlapTokens, Set<Exclusion> exclude,
                            int tableInlineMaxRows) {
+
+        public static final int DEFAULT_MIN_TOKENS = 80;
+
         public Chunking {
             exclude = Set.copyOf(exclude);
         }
+
+        /** Without minTokens, which takes its default; the form profiles were built with before it existed. */
+        public Chunking(int targetTokens, int maxTokens, int overlapTokens, Set<Exclusion> exclude,
+                        int tableInlineMaxRows) {
+            this(targetTokens, maxTokens, DEFAULT_MIN_TOKENS, overlapTokens, exclude, tableInlineMaxRows);
+        }
+
     }
 
     public enum Exclusion {

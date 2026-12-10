@@ -1,0 +1,43 @@
+package local.kdt.gata.search;
+
+import local.kdt.gata.search.ChunkSearchRepository.ChunkDetail;
+import local.kdt.gata.search.ChunkSearchRepository.Ranked;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class SearchServiceRankTest {
+
+    private static final UUID A = new UUID(0, 1), B = new UUID(0, 2), C = new UUID(0, 3);
+
+    private final SearchService.Retrieval retrieval = new SearchService.Retrieval(null, List.of(), List.of(),
+            List.of(new Ranked(A, 0.10), new Ranked(B, 0.20)), List.of(new Ranked(C, 2.5), new Ranked(B, 0.4)));
+
+    @Test
+    void singleModesKeepTheirOwnScoresAndRanks() {
+        List<Rrf.Fused> vector = SearchService.rank(SearchMode.VECTOR, retrieval, 1, 60);
+        assertEquals(List.of(new Rrf.Fused(A, 0.10, 1, 0)), vector);
+        List<Rrf.Fused> keyword = SearchService.rank(SearchMode.KEYWORD, retrieval, 5, 60);
+        assertEquals(List.of(new Rrf.Fused(C, 2.5, 0, 1), new Rrf.Fused(B, 0.4, 0, 2)), keyword);
+    }
+
+    @Test
+    void hybridFusesBoth() {
+        assertEquals(B, SearchService.rank(SearchMode.HYBRID, retrieval, 3, 60).getFirst().chunkId());
+    }
+
+    @Test
+    void hitsSkipChunksThatDisappearedAndRenumber() {
+        ChunkDetail b = new ChunkDetail(B, new UUID(1, 1), "TM.pdf", new UUID(2, 2), 4, "TEXT", "6-4", List.of("6-11"),
+                "h", "t");
+        List<SearchHit> hits = SearchService.hits(SearchService.rank(SearchMode.VECTOR, retrieval, 2, 60), Map.of(B, b));
+        assertEquals(1, hits.size());
+        assertEquals(1, hits.getFirst().rank());
+        assertEquals(2, hits.getFirst().vectorRank());
+        assertEquals("TM.pdf", hits.getFirst().document());
+    }
+}

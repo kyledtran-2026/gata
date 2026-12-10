@@ -141,8 +141,9 @@ gata:
     shutdown-timeout: 30s
     # Max concurrent executions per step id; steps not listed use default.
     concurrency:
-      default: 4
+      default: ${WORKER_CONCURRENCY:1}
       "20": ${MINERU_CONCURRENCY:1}   # MinerU parsing; one GPU in development
+      "70": ${EMBEDDING_CONCURRENCY:1} # embedding (step 70); the server batches requests itself
 
   purge:
     soft-delete-retention: 30d
@@ -150,6 +151,8 @@ gata:
 
   security:
     api-keys: ${GATA_API_KEYS}          # comma-separated
+
+  models-dir: ${GATA_MODELS_DIR:deploy/models}     # tokenizers, one directory per served model name
 
   llm:
     # Development endpoints under /api/v1/llm-test; never enable in production.
@@ -161,7 +164,7 @@ gata:
       timeout: 10s
     chat:
       url: ${LLM_CHAT_URL:http://localhost:8789/v1}
-      model: ${LLM_CHAT_MODEL:gemma-4-31B-it-Q3_K_M}
+      model: ${LLM_CHAT_MODEL:gemma4-12b}
       api-key: ${LLM_API_KEY:}
       temperature: ${LLM_TEMPERATURE:0.4}
       top-p: 0.95
@@ -178,7 +181,7 @@ gata:
       request-timeout: 10m
     vision:
       url: ${LLM_VISION_URL:http://localhost:8789/v1}
-      model: ${LLM_VISION_MODEL:gemma-4-31B-it-Q3_K_M}
+      model: ${LLM_VISION_MODEL:gemma4-12b}
       api-key: ${LLM_API_KEY:}
       top-p: 0.95
       top-k: 64
@@ -192,13 +195,21 @@ gata:
       request-timeout: 10m
       max-image-size: 20MB
     embedding:
-      url: ${LLM_EMBEDDING_URL:http://localhost:8789/v1}
-      model: ${LLM_EMBEDDING_MODEL:bge-large-en-v1.5}
+      url: ${LLM_EMBEDDING_URL:http://localhost:8001/v1}
       api-key: ${LLM_API_KEY:}
-      dimension: ${LLM_EMBEDDING_DIMENSION:1024}   # must match the vector(N) columns
-      # bge-*-v1.5 models expect this prefix on search queries, not on stored text
-      query-prefix: "${LLM_EMBEDDING_QUERY_PREFIX:Represent this sentence for searching relevant passages: }"
-      document-prefix: ""
+      model: ${LLM_EMBEDDING_MODEL:Qwen3-Embedding-0.6B}            # served name, sent in requests
+      model-id: Qwen/Qwen3-Embedding-0.6B                             # canonical id, part of the fingerprint
+      model-revision: ${LLM_EMBEDDING_MODEL_REVISION:}                # required; validated with a clear message
+      dimension: ${LLM_EMBEDDING_DIMENSION:1024}                      # length every returned vector must have
+      pooling: LAST_TOKEN
+      normalized: true
+      max-input-tokens: ${LLM_EMBEDDING_MAX_INPUT_TOKENS:8192}        # the server's max_model_len
+      tokenizer: ${LLM_EMBEDDING_TOKENIZER:${gata.models-dir}/${gata.llm.embedding.model}/tokenizer.json}
+      document-template: "{text}"
+      query-template: "Instruct: {instruction}\nQuery:{query}"
+      special-tokens: 1                    # Qwen3 appends one end-of-text token
+      canary-instruction: "Given a question, retrieve passages that answer it"
+      min-canary-cosine: 0.999
       batch-size: 32
       max-retries: 3
       retry-backoff: 2s
@@ -222,3 +233,15 @@ gata:
       # Longest row chunk the serializer writes (step 30), header lines included.
       chunk-max-chars: ${LLM_EXTRACTION_TABLE_CHUNK_MAX_CHARS:1500}
       max-tokens: ${LLM_EXTRACTION_TABLE_MAX_TOKENS:6144}
+
+  search:
+    # HNSW candidates walked per query; raise for recall, lower for speed. pgvector allows 1-1000.
+    ef-search: ${SEARCH_EF_SEARCH:100}
+    # relaxed_order keeps walking the index when the project filter removes candidates (pgvector 0.8+).
+    # Set to off for pgvector before 0.8.
+    iterative-scan: ${SEARCH_ITERATIVE_SCAN:relaxed_order}
+    rrf-k: 60
+    default-limit: 10
+    max-limit: 100
+    # HYBRID takes this many candidates per result from each retrieval before fusing.
+    candidates: 3

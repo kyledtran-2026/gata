@@ -1,0 +1,22 @@
+# Retrieval evaluation set for POST /api/v1/search/evaluate.
+# A chunk answers a question when it matches any of pages, sections, or contains,
+# and, when documents are given, comes from one of them. Matching ignores case.
+projects:
+  - 00000000-0000-0000-0000-000000000000   # replace with your project id
+k: 20
+modes: [VECTOR, KEYWORD, HYBRID]
+questions:
+  - id: drain-plug-torque
+    question: What torque is applied to the drain plug?
+    expect:
+      pages: ["6-11"]            # page labels as printed in the document
+      contains: ["drain plug"]
+  - id: hinge-bolt-part
+    question: Which part number are the PME hinge bolts?
+    expect:
+      contains: ["MS51957-28"]
+  - id: pump-inspection
+    question: How do I inspect the hydraulic pump for leaks?
+    expect:
+      sections: ["hydraulic pump"]   # substring of the chunk's section path
+      documents: [TM-1234.pdf]       # optional; also matches "TM-1234"

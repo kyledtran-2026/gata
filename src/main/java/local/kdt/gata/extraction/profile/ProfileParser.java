@@ -188,13 +188,18 @@ public final class ProfileParser {
 
         ExtractionProfile.Chunking chunking(@Nullable Object node) {
             String p = "chunking";
-            Map<String, Object> m = object(node, p, Set.of("targetTokens", "maxTokens", "overlapTokens", "exclude",
-                    "tableInlineMaxRows"));
+            Map<String, Object> m = object(node, p, Set.of("targetTokens", "maxTokens", "minTokens", "overlapTokens",
+                    "exclude", "tableInlineMaxRows"));
             int target = orDefault(integer(m.get("targetTokens"), p + ".targetTokens", 50, 8192), 400);
             int max = orDefault(integer(m.get("maxTokens"), p + ".maxTokens", 50, 8192), 800);
+            int min = orDefault(integer(m.get("minTokens"), p + ".minTokens", 0, 4096),
+                    ExtractionProfile.Chunking.DEFAULT_MIN_TOKENS);
             int overlap = orDefault(integer(m.get("overlapTokens"), p + ".overlapTokens", 0, 4096), 0);
             if (target > max) {
                 problem(p + ".targetTokens", "must not be larger than maxTokens");
+            }
+            if (min > target) {
+                problem(p + ".minTokens", "must not be larger than targetTokens");
             }
             if (overlap >= target) {
                 problem(p + ".overlapTokens", "must be smaller than targetTokens");
@@ -203,7 +208,7 @@ public final class ProfileParser {
                     ? enumSet(m.get("exclude"), p + ".exclude", ExtractionProfile.Exclusion.class)
                     : EnumSet.of(ExtractionProfile.Exclusion.NAVIGATION, ExtractionProfile.Exclusion.DECORATIVE_IMAGES);
             int tableRows = orDefault(integer(m.get("tableInlineMaxRows"), p + ".tableInlineMaxRows", 1, 10_000), 30);
-            return new ExtractionProfile.Chunking(target, max, overlap, exclude, tableRows);
+            return new ExtractionProfile.Chunking(target, max, min, overlap, exclude, tableRows);
         }
 
         // ------------------------------------------------------------ primitives

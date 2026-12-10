@@ -65,14 +65,14 @@ public class LlmTestController {
     record PdfResult(String filename, int pageCount, int firstPage, List<PageResult> pages, long durationMs) {
     }
 
-    record EmbedRequest(List<String> texts, boolean query) {
-    }
-
     /** The first few values of each vector, enough to see that they differ and are not all zero. */
     record EmbedResult(String model, int dimension, List<VectorSummary> vectors, long durationMs) {
     }
 
     record VectorSummary(String text, int length, double norm, float[] head) {
+    }
+
+    record EmbedRequest(List<String> texts, boolean query, String instruction) {
     }
 
     private final LlmService llm;
@@ -148,7 +148,7 @@ public class LlmTestController {
         }
         long start = System.nanoTime();
         List<float[]> vectors = request.query()
-                ? request.texts().stream().map(embeddings::embedQuery).toList()
+                ? embeddings.embedQueries(embeddings.querySpec(request.instruction()), request.texts())
                 : embeddings.embedDocuments(request.texts());
         List<VectorSummary> summaries = new ArrayList<>();
         for (int i = 0; i < vectors.size(); i++) {
