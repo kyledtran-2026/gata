@@ -69,6 +69,22 @@ public class LlmService implements AutoCloseable {
                  @JsonProperty("completion_tokens") int completionTokens) {
     }
 
+    /**
+     * A parsed answer with what it cost, for callers that record or report the cost per item.
+     *
+     * @param promptTokens   tokens of the request, when the server reported usage
+     * @param outputTokens   tokens generated, reasoning included, when the server reported usage
+     * @param reasoningChars length of the reasoning the server returned apart from the answer; 0 when
+     *                       the model did not reason or the server folds reasoning into nothing
+     */
+    public record Completion<T>(T value, @Nullable Integer promptTokens, @Nullable Integer outputTokens,
+                                int reasoningChars) {
+    }
+
+    /** What one call returned, before the content is parsed. */
+    private record Raw(String content, @Nullable Usage usage, int reasoningChars) {
+    }
+
     // ---------------------------------------------------------------- service
 
     private final LlmProperties.ModelSettings chatSettings;
@@ -104,6 +120,18 @@ public class LlmService implements AutoCloseable {
         String content = complete(chatClient, chatSettings, messages(systemPrompt, userMessage),
                 schema.toResponseFormat(), options);
         return parseJson(content, type);
+    }
+
+    /**
+     * {@link #chatJson(String, String, JsonSchema, Class, LlmCallOptions)}, returning the tokens the
+     * call used and how much reasoning the model wrote, for callers that report cost per item.
+     */
+    public <T> Completion<T> chatJsonCompletion(String systemPrompt, String userMessage, JsonSchema schema,
+                                                Class<T> type, LlmCallOptions options) {
+        Raw raw = call(chatClient, chatSettings, messages(systemPrompt, userMessage), schema.toResponseFormat(), options);
+        T value = parseJson(raw.content(), type);
+        return new Completion<>(value, raw.usage() == null ? null : raw.usage().promptTokens(),
+                raw.usage() == null ? null : raw.usage().completionTokens(), raw.reasoningChars());
     }
 
     /**
@@ -227,6 +255,11 @@ public class LlmService implements AutoCloseable {
 
     private String complete(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, List<Message> messages,
                             @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
+        return call(client, s, messages, responseFormat, options).content();
+    }
+
+    private Raw call(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, List<Message> messages,
+                     @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
         long start = System.nanoTime();
         int maxTokens = options.maxTokens() != null ? options.maxTokens() : s.maxTokens();
         ChatResponse response = client.post("/chat/completions", requestBody(s, messages, responseFormat, options),
@@ -253,7 +286,8 @@ public class LlmService implements AutoCloseable {
                     response.usage() == null ? "?" : response.usage().promptTokens(),
                     response.usage() == null ? "?" : response.usage().completionTokens());
         }
-        return content.strip();
+        String reasoning = choice.message().reasoningContent();
+        return new Raw(content.strip(), response.usage(), reasoning == null ? 0 : reasoning.length());
     }
 
     /**

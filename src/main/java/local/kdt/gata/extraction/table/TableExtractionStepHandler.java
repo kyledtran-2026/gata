@@ -1,8 +1,8 @@
 package local.kdt.gata.extraction.table;
 
 import local.kdt.gata.common.util.FileNames;
+import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.extraction.profile.ExtractionProfileResolver;
-import local.kdt.gata.extraction.profile.MineruContentLists;
 import local.kdt.gata.extraction.structure.Caption;
 import local.kdt.gata.extraction.structure.StructureBuilder;
 import local.kdt.gata.extraction.structure.StructuredDocument;
@@ -82,10 +82,10 @@ import java.util.concurrent.Future;
  * too: by another model or prompt version (STALE), or before the refresh was requested (ALL).
  * Tables no longer found are deleted.
  *
- * <p><b>Errors.</b> A content list that is missing or unreadable fails the step: step 20 finished,
- * so retrying will not change it. An object store error or a chat server that is down stops the
- * step with Retry; whatever finished is kept. A problem with one table (unusable model answer) is
- * stored as FAILED, with the time and tokens the calls took, and the step continues.
+ * <p><b>Errors.</b> A content list that is missing or unreadable fails the step: step 20 or 21
+ * finished, so retrying will not change it. An object store error or a chat server that is down
+ * stops the step with Retry; whatever finished is kept. A problem with one table (unusable model
+ * answer) is stored as FAILED, with the time and tokens the calls took, and the step continues.
  */
 @Component
 public class TableExtractionStepHandler implements StepHandler {
@@ -94,7 +94,7 @@ public class TableExtractionStepHandler implements StepHandler {
 
     static final int STEP_ID = 27;
 
-    private final MineruContentLists contentLists;
+    private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
     private final RunRepository runs;
     private final TableClassificationRepository classification;
@@ -105,7 +105,7 @@ public class TableExtractionStepHandler implements StepHandler {
     private final RunRefreshRepository refreshes;
     private final JsonMapper json;
 
-    public TableExtractionStepHandler(MineruContentLists contentLists, ExtractionProfileResolver resolver,
+    public TableExtractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                       RunRepository runs, TableClassificationRepository classification,
                                       TableRepository tables, TableExtractionRepository extractions,
                                       TableDescriber describer, StepProgress progress,
@@ -138,13 +138,13 @@ public class TableExtractionStepHandler implements StepHandler {
         try {
             Optional<ContentList> loaded = contentLists.load(ctx.runPrefix());
             if (loaded.isEmpty()) {
-                return StepResult.fail("MinerU content list not found under " + ctx.runPrefix());
+                return StepResult.fail("Content list not found under " + ctx.runPrefix());
             }
             list = loaded.get();
         } catch (ContentListException e) {
-            return StepResult.fail("MinerU content list is not readable: " + e.getMessage());
+            return StepResult.fail("Content list is not readable: " + e.getMessage());
         } catch (ObjectStoreException | UncheckedIOException e) {
-            return StepResult.retry("Reading the MinerU content list failed: " + e.getMessage());
+            return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
         // Step 26 records the profile; a run whose step list leaves 26 out records it here.

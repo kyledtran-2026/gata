@@ -18,6 +18,11 @@ public final class Fixtures {
         return ContentListReader.fromTree(Arrays.asList(pages));
     }
 
+    /** A content list as step 21 writes it: authored, every block on page 0. */
+    public static ContentList authoredContentList(List<?>... pages) {
+        return ContentListReader.fromTree(Arrays.asList(pages), ContentList.Origin.AUTHORED);
+    }
+
     /** One page; arguments are block maps from the methods below. */
     public static List<Object> page(Object... blocks) {
         return List.of(blocks);

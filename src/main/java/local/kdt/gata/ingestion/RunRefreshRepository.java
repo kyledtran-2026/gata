@@ -1,6 +1,7 @@
 package local.kdt.gata.ingestion;
 
 import local.kdt.gata.ingestion.step.Refresh;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -11,7 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** The refresh columns of gata_ingestion_runs. */
+/** The refresh columns of gata_ingestion_runs, and the documents a project refresh covers. */
 @Repository
 public class RunRefreshRepository {
 
@@ -38,6 +39,10 @@ public class RunRefreshRepository {
         public List<Integer> removed() {
             return runSteps.stream().filter(s -> !currentSteps.contains(s)).toList();
         }
+    }
+
+    /** A document of a project, with the completed run retrieval uses; null when it has none yet. */
+    public record ProjectDocument(UUID documentId, String filename, @Nullable UUID activeRunId) {
     }
 
     /**
@@ -107,6 +112,20 @@ public class RunRefreshRepository {
                 .param("fromStep", fromStep)
                 .param("mode", mode.name())
                 .update() == 1;
+    }
+
+    /** The project's documents with their active runs, by file name. */
+    public List<ProjectDocument> projectDocuments(UUID projectId) {
+        return jdbc.sql("""
+                        SELECT id, original_filename, active_run_id
+                        FROM gata_documents
+                        WHERE project_id = :projectId
+                        ORDER BY lower(original_filename)
+                        """)
+                .param("projectId", projectId)
+                .query((rs, n) -> new ProjectDocument(rs.getObject("id", UUID.class), rs.getString("original_filename"),
+                        rs.getObject("active_run_id", UUID.class)))
+                .list();
     }
 
     private static List<Integer> steps(Array array) throws SQLException {

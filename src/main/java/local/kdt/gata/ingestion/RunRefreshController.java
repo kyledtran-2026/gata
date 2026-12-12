@@ -1,5 +1,6 @@
 package local.kdt.gata.ingestion;
 
+import local.kdt.gata.ingestion.RunRefreshService.ProjectRefresh;
 import local.kdt.gata.ingestion.model.RunStatus;
 import local.kdt.gata.ingestion.step.Refresh;
 import org.springframework.http.ResponseEntity;
@@ -12,15 +13,27 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * {@code POST /api/v1/runs/{runId}/refresh?fromStep=25&mode=STALE}: re-runs a DONE or FAILED run
- * from {@code fromStep} with its document type's current step list, so steps added to the
- * pipeline since the run was created run too. STALE redoes descriptions written by another model
- * or prompt version, ALL redoes every description, FAILED only failed and missing ones. 202 with
- * the run status; 400 for a step after which nothing can be refreshed or that is not in the
- * document type's step list; 404 for an unknown run; 409 while the run is being worked on.
+ * Refreshes: re-running finished runs from a step.
+ *
+ * <pre>
+ * POST /api/v1/runs/{runId}/refresh?fromStep=25&amp;mode=STALE
+ * POST /api/v1/projects/{projectId}/refresh?fromStep=60&amp;mode=STALE
+ * </pre>
+ *
+ * <p>A run refresh re-runs a DONE or FAILED run from {@code fromStep} with its document type's
+ * current step list, so steps added to the pipeline since the run was created run too. STALE
+ * redoes results written by another model or prompt version, ALL redoes every result, FAILED only
+ * failed and missing ones. 202 with the run status; 400 for a step after which nothing can be
+ * refreshed or that is not in the document type's step list; 404 for an unknown run; 409 while the
+ * run is being worked on.
+ *
+ * <p>A project refresh requests the same for the active run of every document of the project. 202
+ * with the runs requested and the documents skipped, each with its reason; 404 for an unknown
+ * project; 400 for a mode or step no run could take. A run being worked on is skipped, not an
+ * error, so the call can be repeated once it finishes and picks up only what was skipped.
  */
 @RestController
-@RequestMapping("/api/v1/runs")
+@RequestMapping("/api/v1")
 public class RunRefreshController {
 
     private final RunRefreshService service;
@@ -29,10 +42,17 @@ public class RunRefreshController {
         this.service = service;
     }
 
-    @PostMapping("/{runId}/refresh")
+    @PostMapping("/runs/{runId}/refresh")
     public ResponseEntity<RunStatus> refresh(@PathVariable UUID runId,
                                              @RequestParam(defaultValue = "25") int fromStep,
                                              @RequestParam(defaultValue = "STALE") Refresh.Mode mode) {
         return ResponseEntity.accepted().body(service.refresh(runId, fromStep, mode));
+    }
+
+    @PostMapping("/projects/{projectId}/refresh")
+    public ResponseEntity<ProjectRefresh> refreshProject(@PathVariable UUID projectId,
+                                                         @RequestParam int fromStep,
+                                                         @RequestParam(defaultValue = "STALE") Refresh.Mode mode) {
+        return ResponseEntity.accepted().body(service.refreshProject(projectId, fromStep, mode));
     }
 }

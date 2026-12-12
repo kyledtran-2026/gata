@@ -1,0 +1,288 @@
+package local.kdt.gata.questions.step;
+
+import local.kdt.gata.chunking.ChunkKind;
+import local.kdt.gata.common.util.Hashes;
+import local.kdt.gata.questions.QuestionGenerator;
+import local.kdt.gata.questions.step.QuestionPlan.StoredSet;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.Timestamp;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * SQL for step 60: gata_chunk_question_sets, gata_chunk_questions, and the run's recorded question
+ * profile. Deleting a set deletes its questions (foreign key) and their vectors (trigger
+ * gata_chunk_questions_drop_vector), so no method here has to remember the vectors.
+ *
+ * <p>Lists of ids are bound as one Postgres array literal and cast in SQL, as in
+ * ChunkSearchRepository: a collection parameter would be expanded into one placeholder per id.
+ */
+@Repository
+public class QuestionRepository {
+
+    /** What step 60 needs about its run. */
+    public record RunInfo(UUID projectId, @Nullable UUID extractionProfileId, @Nullable UUID questionProfileId) {
+    }
+
+    /** A chunk of the run, before its tokens are counted. */
+    public record RunChunk(UUID chunkId, int ordinal, ChunkKind kind, String header, String text) {
+    }
+
+    /** How a run's sets stand after an attempt. */
+    public record Totals(int sets, int done, int failed, int questions, int reused) {
+    }
+
+    private final JdbcClient jdbc;
+
+    public QuestionRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public Optional<RunInfo> run(UUID runId) {
+        return jdbc.sql("""
+                        SELECT d.project_id, r.extraction_profile_id, r.question_profile_id
+                        FROM gata_ingestion_runs r
+                        JOIN gata_document_versions v ON v.id = r.version_id
+                        JOIN gata_documents d ON d.id = v.document_id
+                        WHERE r.id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> new RunInfo(rs.getObject("project_id", UUID.class),
+                        rs.getObject("extraction_profile_id", UUID.class), rs.getObject("question_profile_id", UUID.class)))
+                .optional();
+    }
+
+    /** Records the question profile version the run's questions are written with; false if the lease is lost. */
+    public boolean setRunQuestionProfile(UUID runId, String workerId, UUID profileId) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET question_profile_id = :profileId
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("profileId", profileId)
+                .update() == 1;
+    }
+
+    /** The run's chunks in document order. */
+    public List<RunChunk> chunks(UUID runId) {
+        return jdbc.sql("""
+                        SELECT id, ordinal, kind, header, text
+                        FROM gata_chunks
+                        WHERE ingestion_run_id = :runId
+                        ORDER BY ordinal
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> new RunChunk(rs.getObject("id", UUID.class), rs.getInt("ordinal"),
+                        ChunkKind.valueOf(rs.getString("kind")), rs.getString("header"), rs.getString("text")))
+                .list();
+    }
+
+    /** The run's sets by chunk. */
+    public Map<UUID, StoredSet> sets(UUID runId) {
+        Map<UUID, StoredSet> out = new LinkedHashMap<>();
+        jdbc.sql("""
+                        SELECT chunk_id, status, requested, model, prompt_version, created
+                        FROM gata_chunk_question_sets
+                        WHERE ingestion_run_id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> {
+                    Timestamp created = rs.getTimestamp("created");
+                    return new StoredSet(rs.getObject("chunk_id", UUID.class), "DONE".equals(rs.getString("status")),
+                            rs.getInt("requested"), rs.getString("model"), rs.getString("prompt_version"),
+                            created == null ? null : created.toInstant());
+                })
+                .list()
+                .forEach(s -> out.put(s.chunkId(), s));
+        return out;
+    }
+
+    /** Deletes the given sets, with their questions and question vectors. */
+    public int deleteSets(Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("DELETE FROM gata_chunk_question_sets WHERE chunk_id = ANY (CAST(:ids AS uuid[]))")
+                .param("ids", ids(chunkIds))
+                .update();
+    }
+
+    /** Deletes every set of the run: questions turned off for its extraction profile. */
+    public int deleteRunSets(UUID runId) {
+        return jdbc.sql("DELETE FROM gata_chunk_question_sets WHERE ingestion_run_id = :runId")
+                .param("runId", runId)
+                .update();
+    }
+
+    /**
+     * Cuts the given DONE sets to their first {@code perChunk} questions, the most likely ones, and
+     * records the new count as asked for, so raising perChunk later regenerates them instead of
+     * taking them as complete.
+     */
+    @Transactional
+    public int trim(Collection<UUID> chunkIds, int perChunk) {
+        if (chunkIds.isEmpty()) {
+            return 0;
+        }
+        String ids = ids(chunkIds);
+        jdbc.sql("DELETE FROM gata_chunk_questions WHERE chunk_id = ANY (CAST(:ids AS uuid[])) AND question_no > :perChunk")
+                .param("ids", ids)
+                .param("perChunk", perChunk)
+                .update();
+        return jdbc.sql("""
+                        UPDATE gata_chunk_question_sets
+                        SET requested = :perChunk, generated = least(generated, :perChunk)
+                        WHERE chunk_id = ANY (CAST(:ids AS uuid[])) AND status = 'DONE'
+                        """)
+                .param("ids", ids)
+                .param("perChunk", perChunk)
+                .update();
+    }
+
+    /**
+     * Copies sets to the given chunks from an earlier chunk of the same document with the same text
+     * (embed_sha256), written by the same model and prompt version and asked for at least
+     * {@code perChunk} questions; the newest when there are several. The copy keeps the first
+     * {@code perChunk} questions. Two statements in one transaction: the sets, then their questions.
+     *
+     * @return chunks that received a set
+     */
+    @Transactional
+    public List<UUID> copyReusable(UUID runId, Collection<UUID> chunkIds, int perChunk, String model,
+                                   String promptVersion, UUID profileId) {
+        if (chunkIds.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> copied = jdbc.sql("""
+                        INSERT INTO gata_chunk_question_sets (chunk_id, ingestion_run_id, status, question_profile_id,
+                            requested, generated, model, prompt_version, reused_from)
+                        SELECT DISTINCT ON (c.id) c.id, :runId, 'DONE', :profileId, :perChunk,
+                               least(s.generated, :perChunk), s.model, s.prompt_version, s.chunk_id
+                        FROM gata_chunks c
+                        JOIN gata_chunks earlier
+                          ON earlier.document_id = c.document_id
+                         AND earlier.embed_sha256 = c.embed_sha256
+                         AND earlier.id <> c.id
+                        JOIN gata_chunk_question_sets s ON s.chunk_id = earlier.id
+                        WHERE c.id = ANY (CAST(:ids AS uuid[]))
+                          AND s.status = 'DONE' AND s.model = :model AND s.prompt_version = :promptVersion
+                          AND s.requested >= :perChunk
+                          AND NOT EXISTS (SELECT 1 FROM gata_chunk_question_sets x WHERE x.chunk_id = c.id)
+                        ORDER BY c.id, s.created DESC
+                        RETURNING chunk_id
+                        """)
+                .param("runId", runId)
+                .param("ids", ids(chunkIds))
+                .param("perChunk", perChunk)
+                .param("model", model)
+                .param("promptVersion", promptVersion)
+                .param("profileId", profileId)
+                .query(UUID.class)
+                .list();
+        if (!copied.isEmpty()) {
+            jdbc.sql("""
+                            INSERT INTO gata_chunk_questions (chunk_id, question_no, question, question_sha256)
+                            SELECT s.chunk_id, q.question_no, q.question, q.question_sha256
+                            FROM gata_chunk_question_sets s
+                            JOIN gata_chunk_questions q ON q.chunk_id = s.reused_from AND q.question_no <= :perChunk
+                            WHERE s.chunk_id = ANY (CAST(:ids AS uuid[]))
+                            """)
+                    .param("ids", ids(copied))
+                    .param("perChunk", perChunk)
+                    .update();
+        }
+        return copied;
+    }
+
+    /**
+     * Stores what the model gave for one chunk, replacing any set it has. One transaction, so a
+     * set is never visible without its questions.
+     */
+    @Transactional
+    public void store(UUID runId, UUID chunkId, UUID profileId, int perChunk, QuestionGenerator.Outcome outcome) {
+        deleteSets(List.of(chunkId));
+        switch (outcome) {
+            case QuestionGenerator.Result r -> {
+                jdbc.sql("""
+                                INSERT INTO gata_chunk_question_sets (chunk_id, ingestion_run_id, status,
+                                    question_profile_id, requested, generated, model, prompt_version, duration_ms,
+                                    prompt_tokens, output_tokens, reasoning_chars)
+                                VALUES (:chunkId, :runId, 'DONE', :profileId, :requested, :generated, :model,
+                                    :promptVersion, :durationMs, :promptTokens, :outputTokens, :reasoningChars)
+                                """)
+                        .param("chunkId", chunkId)
+                        .param("runId", runId)
+                        .param("profileId", profileId)
+                        .param("requested", perChunk)
+                        .param("generated", r.questions().size())
+                        .param("model", r.model())
+                        .param("promptVersion", r.promptVersion())
+                        .param("durationMs", (int) Math.min(Integer.MAX_VALUE, r.durationMs()))
+                        .param("promptTokens", r.promptTokens())
+                        .param("outputTokens", r.outputTokens())
+                        .param("reasoningChars", r.reasoningChars())
+                        .update();
+                for (int i = 0; i < r.questions().size(); i++) {
+                    String q = r.questions().get(i);
+                    jdbc.sql("""
+                                    INSERT INTO gata_chunk_questions (chunk_id, question_no, question, question_sha256)
+                                    VALUES (:chunkId, :no, :question, :sha)
+                                    """)
+                            .param("chunkId", chunkId)
+                            .param("no", i + 1)
+                            .param("question", q)
+                            .param("sha", Hashes.sha256Hex(q))
+                            .update();
+                }
+            }
+            case QuestionGenerator.Failure f -> jdbc.sql("""
+                            INSERT INTO gata_chunk_question_sets (chunk_id, ingestion_run_id, status,
+                                question_profile_id, requested, generated, model, prompt_version, duration_ms,
+                                output_tokens, error)
+                            VALUES (:chunkId, :runId, 'FAILED', :profileId, :requested, 0, :model, :promptVersion,
+                                :durationMs, :outputTokens, :error)
+                            """)
+                    .param("chunkId", chunkId)
+                    .param("runId", runId)
+                    .param("profileId", profileId)
+                    .param("requested", perChunk)
+                    .param("model", f.model())
+                    .param("promptVersion", f.promptVersion())
+                    .param("durationMs", (int) Math.min(Integer.MAX_VALUE, f.durationMs()))
+                    .param("outputTokens", f.outputTokens())
+                    .param("error", f.error())
+                    .update();
+        }
+    }
+
+    public Totals totals(UUID runId) {
+        return jdbc.sql("""
+                        SELECT count(*)                                      AS sets,
+                               count(*) FILTER (WHERE status = 'DONE')       AS done,
+                               count(*) FILTER (WHERE status = 'FAILED')     AS failed,
+                               coalesce(sum(generated), 0)                   AS questions,
+                               count(*) FILTER (WHERE reused_from IS NOT NULL) AS reused
+                        FROM gata_chunk_question_sets
+                        WHERE ingestion_run_id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> new Totals(rs.getInt("sets"), rs.getInt("done"), rs.getInt("failed"),
+                        rs.getInt("questions"), rs.getInt("reused")))
+                .single();
+    }
+
+    private static String ids(Collection<UUID> ids) {
+        return ids.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
+    }
+}

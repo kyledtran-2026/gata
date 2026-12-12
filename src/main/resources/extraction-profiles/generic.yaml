@@ -38,3 +38,10 @@ chunking:
   overlapTokens: 0
   exclude: [NAVIGATION, DECORATIVE_IMAGES]
   tableInlineMaxRows: 30
+
+# Hypothetical questions (step 60). Who asks is the project's question profile; this says how
+# many questions each chunk gets. perChunk: 0 turns them off for documents of this profile.
+questions:
+  perChunk: 10
+  kinds: [TEXT, FIGURE, TABLE_DESCRIPTION]
+  minTokens: 40

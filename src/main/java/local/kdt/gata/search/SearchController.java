@@ -22,10 +22,14 @@ import java.util.UUID;
 public class SearchController {
 
     /**
-     * @param k number of results; default gata.search.default-limit
+     * @param k              number of results; default gata.search.default-limit
+     * @param questionWeight weight of the generated-question list, 0 to 1; 0 searches no questions.
+     *                       Default gata.search.question-weight
+     * @param maxQuestions   search only questions numbered up to this, 1 to 20, to see what a release
+     *                       carrying that many per chunk would find; default all
      */
     public record SearchRequest(@Nullable String query, @Nullable List<UUID> projectIds, @Nullable SearchMode mode,
-                                @Nullable Integer k) {
+                                @Nullable Integer k, @Nullable Double questionWeight, @Nullable Integer maxQuestions) {
     }
 
     private final SearchService search;
@@ -38,7 +42,8 @@ public class SearchController {
 
     @PostMapping
     public SearchResult search(@RequestBody SearchRequest request) {
-        return search.search(search.query(request.query(), request.projectIds(), request.mode(), request.k()));
+        return search.search(search.query(request.query(), request.projectIds(), request.mode(), request.k(),
+                request.questionWeight(), request.maxQuestions()));
     }
 
     /**

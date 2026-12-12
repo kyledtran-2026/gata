@@ -3,7 +3,7 @@ package local.kdt.gata.extraction.table;
 import local.kdt.gata.extraction.profile.ExtractionProfileRepository;
 import local.kdt.gata.extraction.profile.ExtractionProfileRepository.ParsedDocument;
 import local.kdt.gata.extraction.profile.ExtractionProfileResolver;
-import local.kdt.gata.extraction.profile.MineruContentLists;
+import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.extraction.structure.StructureBuilder;
 import local.kdt.gata.extraction.structure.StructuredDocument;
 import local.kdt.gata.extraction.table.TableCandidate.Part;
@@ -71,12 +71,12 @@ public class TableClassificationService {
     }
 
     private final ExtractionProfileRepository documents;
-    private final MineruContentLists contentLists;
+    private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
     private final TableClassificationRepository repository;
     private final ObjectStoreService store;
 
-    public TableClassificationService(ExtractionProfileRepository documents, MineruContentLists contentLists,
+    public TableClassificationService(ExtractionProfileRepository documents, ContentLists contentLists,
                                       ExtractionProfileResolver resolver, TableClassificationRepository repository,
                                       ObjectStoreService store) {
         this.documents = documents;

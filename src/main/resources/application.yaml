@@ -245,6 +245,10 @@ gata:
     max-limit: 100
     # HYBRID takes this many candidates per result from each retrieval before fusing.
     candidates: 3
+    question-weight: ${SEARCH_QUESTION_WEIGHT:0.9}
+    question-overfetch: ${SEARCH_QUESTION_OVERFETCH:5}
 
   questions:
     default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}
+    max-tokens: ${LLM_QUESTIONS_MAX_TOKENS:4096}
+    max-concurrent-calls: ${CHAT_CONCURRENCY:1}

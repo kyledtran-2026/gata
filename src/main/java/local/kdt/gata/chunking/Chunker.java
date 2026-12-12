@@ -45,7 +45,8 @@ import java.util.stream.Collectors;
  * </ol>
  *
  * <p>Every chunk's embedded text (header and text) is counted by the model's tokenizer and never
- * exceeds {@code maxTokens}. Chunks come out in document order with ordinals from 1.
+ * exceeds {@code maxTokens}. Chunks come out in document order with ordinals from 1. A document
+ * without pages (an authored file) gets chunks without page labels.
  */
 public final class Chunker {
 
@@ -267,7 +268,8 @@ public final class Chunker {
         String inline = join(caption, f.text().strip()).strip();
         List<ChunkDraft> detached = new ArrayList<>();
         if (image != null && !image.decorative() && !image.description().isEmpty()) {
-            String name = caption.isEmpty() ? "Figure on page " + doc.pageLabel(f.ref().pageIdx()) : caption;
+            String page = doc.pageLabel(f.ref().pageIdx());
+            String name = !caption.isEmpty() ? caption : page.isEmpty() ? "Figure" : "Figure on page " + page;
             StringBuilder text = new StringBuilder(name).append('\n');
             if (!image.title().isEmpty()) {
                 text.append(image.title().replaceAll("\\.$", "")).append(". ");
@@ -504,7 +506,10 @@ public final class Chunker {
                              int firstPage, int lastPage, List<Integer> elements, @Nullable UUID tableId) {
         List<String> labels = new ArrayList<>();
         for (int p = firstPage; p <= lastPage; p++) {
-            labels.add(doc.pageLabel(p));
+            String label = doc.pageLabel(p);
+            if (!label.isEmpty()) { // an authored document has no pages
+                labels.add(label);
+            }
         }
         String body = text.strip();
         return new ChunkDraft(0, kind, sectionNo, sectionPath, header, body,

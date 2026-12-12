@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Handlers for steps that are not built yet, so runs can pass through to completion.
- * Phase 2 replaces 50 and 60 with real handlers; remove each bean as its handler is added.
+ * Phase 2 replaces 50 with a real handler; remove each bean as its handler is added.
  */
 @Configuration
 public class PlaceholderSteps {
@@ -19,7 +19,6 @@ public class PlaceholderSteps {
     }
 
     @Bean StepHandler dataEnrichmentStep() { return new NoOpStep(50); }
-    @Bean StepHandler hypotheticalQuestionsStep() { return new NoOpStep(60); }
 
     /**
      * Office-to-PDF conversion (step 15) waits on the MinerU format test (work package P1-9).

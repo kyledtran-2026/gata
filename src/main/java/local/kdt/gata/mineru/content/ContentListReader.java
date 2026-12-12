@@ -10,7 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Reads MinerU's {@code content_list_v2.json} into {@link ContentList}.
+ * Reads a {@code content_list_v2.json} into {@link ContentList}: MinerU's, or one step 21 wrote in
+ * the same format.
  *
  * <p>Jackson parses the file into plain maps and lists, and this class walks them. Mapping straight
  * to records would need one union record with every field of every block type, because the shape
@@ -20,24 +21,40 @@ import java.util.Map;
  * <p>The reader is lenient about content and strict about shape: a missing caption or an unknown
  * span type is tolerated, but a top level that is not a list of pages fails, because then the file
  * is not a content list at all and anything built from it would be wrong.
+ *
+ * <p>The origin is not in the file. The caller knows it from where the file is stored and passes
+ * it in; the overloads without one read MinerU output.
  */
 public final class ContentListReader {
 
     private ContentListReader() {
     }
 
+    /** Reads MinerU output. */
     public static ContentList read(InputStream in, JsonMapper json) {
+        return read(in, json, ContentList.Origin.MINERU);
+    }
+
+    public static ContentList read(InputStream in, JsonMapper json, ContentList.Origin origin) {
         Object tree;
         try {
             tree = json.readValue(in, Object.class);
         } catch (JacksonException e) {
             throw new ContentListException("content_list_v2.json is not valid JSON: " + e.getOriginalMessage(), e);
         }
-        return fromTree(tree);
+        return fromTree(tree, origin);
     }
 
-    /** Builds the content list from the parsed JSON: a list of pages, each a list of block objects. */
+    /** Builds a MinerU content list from the parsed JSON: a list of pages, each a list of block objects. */
     public static ContentList fromTree(Object tree) {
+        return fromTree(tree, ContentList.Origin.MINERU);
+    }
+
+    /**
+     * Builds the content list from the parsed JSON. Element indexes are assigned here, in file
+     * order, whatever the origin, so every step that reads the same file agrees on them.
+     */
+    public static ContentList fromTree(Object tree, ContentList.Origin origin) {
         if (!(tree instanceof List<?> pageNodes)) {
             throw new ContentListException("Expected a JSON array of pages at the top level");
         }
@@ -53,7 +70,7 @@ public final class ContentListReader {
             }
             pages.add(new ContentList.Page(pageIdx, blocks));
         }
-        return new ContentList(pages);
+        return new ContentList(pages, origin);
     }
 
     private static Block block(Object node, int pageIdx, int elementIndex) {

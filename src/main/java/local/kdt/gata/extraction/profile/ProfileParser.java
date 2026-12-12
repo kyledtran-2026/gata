@@ -1,5 +1,6 @@
 package local.kdt.gata.extraction.profile;
 
+import local.kdt.gata.chunking.ChunkKind;
 import local.kdt.gata.extraction.structure.AdmonitionKind;
 import local.kdt.gata.extraction.structure.SectionKind;
 import org.jspecify.annotations.Nullable;
@@ -65,7 +66,8 @@ public final class ProfileParser {
         final List<String> problems = new ArrayList<>();
 
         ExtractionProfile profile(@Nullable Object tree) {
-            Map<String, Object> root = object(tree, "", Set.of("name", "description", "structure", "tables", "chunking"));
+            Map<String, Object> root = object(tree, "", Set.of("name", "description", "structure", "tables", "chunking",
+                    "questions"));
             String name = string(root, "name", "", true);
             if (!name.isEmpty() && !NAME.matcher(name).matches()) {
                 problem("name", "must be lowercase letters, digits, '.', '_' or '-', starting with a letter or digit");
@@ -74,7 +76,8 @@ public final class ProfileParser {
             ExtractionProfile.Structure structure = structure(root.get("structure"));
             ExtractionProfile.Tables tables = tables(root.get("tables"));
             ExtractionProfile.Chunking chunking = chunking(root.get("chunking"));
-            return new ExtractionProfile(name, description, structure, tables, chunking);
+            ExtractionProfile.Questions questions = questions(root.get("questions"));
+            return new ExtractionProfile(name, description, structure, tables, chunking, questions);
         }
 
         ExtractionProfile.Structure structure(@Nullable Object node) {
@@ -188,18 +191,13 @@ public final class ProfileParser {
 
         ExtractionProfile.Chunking chunking(@Nullable Object node) {
             String p = "chunking";
-            Map<String, Object> m = object(node, p, Set.of("targetTokens", "maxTokens", "minTokens", "overlapTokens",
-                    "exclude", "tableInlineMaxRows"));
+            Map<String, Object> m = object(node, p, Set.of("targetTokens", "maxTokens", "overlapTokens", "exclude",
+                    "tableInlineMaxRows"));
             int target = orDefault(integer(m.get("targetTokens"), p + ".targetTokens", 50, 8192), 400);
             int max = orDefault(integer(m.get("maxTokens"), p + ".maxTokens", 50, 8192), 800);
-            int min = orDefault(integer(m.get("minTokens"), p + ".minTokens", 0, 4096),
-                    ExtractionProfile.Chunking.DEFAULT_MIN_TOKENS);
             int overlap = orDefault(integer(m.get("overlapTokens"), p + ".overlapTokens", 0, 4096), 0);
             if (target > max) {
                 problem(p + ".targetTokens", "must not be larger than maxTokens");
-            }
-            if (min > target) {
-                problem(p + ".minTokens", "must not be larger than targetTokens");
             }
             if (overlap >= target) {
                 problem(p + ".overlapTokens", "must be smaller than targetTokens");
@@ -208,7 +206,33 @@ public final class ProfileParser {
                     ? enumSet(m.get("exclude"), p + ".exclude", ExtractionProfile.Exclusion.class)
                     : EnumSet.of(ExtractionProfile.Exclusion.NAVIGATION, ExtractionProfile.Exclusion.DECORATIVE_IMAGES);
             int tableRows = orDefault(integer(m.get("tableInlineMaxRows"), p + ".tableInlineMaxRows", 1, 10_000), 30);
-            return new ExtractionProfile.Chunking(target, max, min, overlap, exclude, tableRows);
+            return new ExtractionProfile.Chunking(target, max, overlap, exclude, tableRows);
+        }
+
+        /**
+         * The section and each of its keys are optional; whatever is left out takes the value of
+         * {@link ExtractionProfile.Questions#DEFAULT}, so a profile written before questions
+         * existed gets the defaults. {@code perChunk: 0} turns questions off; an empty kind list
+         * with a count above 0 is refused, because it would also turn them off without saying so.
+         */
+        ExtractionProfile.Questions questions(@Nullable Object node) {
+            String p = "questions";
+            ExtractionProfile.Questions d = ExtractionProfile.Questions.DEFAULT;
+            if (node == null) {
+                return d;
+            }
+            Map<String, Object> m = object(node, p, Set.of("perChunk", "kinds", "minTokens"));
+            int perChunk = orDefault(integer(m.get("perChunk"), p + ".perChunk", 0,
+                    ExtractionProfile.Questions.MAX_PER_CHUNK), d.perChunk());
+            Set<ChunkKind> kinds = m.containsKey("kinds")
+                    ? enumSet(m.get("kinds"), p + ".kinds", ChunkKind.class)
+                    : d.kinds();
+            int minTokens = orDefault(integer(m.get("minTokens"), p + ".minTokens", 0, 8192), d.minTokens());
+            // Only an empty list: a list of unknown kinds already has a problem for each entry.
+            if (perChunk > 0 && m.get("kinds") instanceof List<?> listed && listed.isEmpty()) {
+                problem(p + ".kinds", "must name at least one chunk kind; set perChunk: 0 to turn questions off");
+            }
+            return perChunk == 0 ? ExtractionProfile.Questions.OFF : new ExtractionProfile.Questions(perChunk, kinds, minTokens);
         }
 
         // ------------------------------------------------------------ primitives

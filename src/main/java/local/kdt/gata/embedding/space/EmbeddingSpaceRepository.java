@@ -4,6 +4,7 @@ import local.kdt.gata.embedding.EmbeddingSpec;
 import local.kdt.gata.embedding.Vectors;
 import local.kdt.gata.embedding.space.EmbeddingSpace.IndexPrecision;
 import local.kdt.gata.embedding.space.EmbeddingSpace.SpaceStatus;
+import local.kdt.gata.embedding.space.EmbeddingSpace.Variant;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,7 +34,12 @@ public class EmbeddingSpaceRepository {
             s.canary_instruction, s.max_input_tokens, s.special_tokens, s.index_precision, s.hnsw_m,
             s.hnsw_ef_construction, s.min_canary_cosine, s.status, s.created, s.activated_at, s.retired_at""";
 
-    /** A space with what the API shows next to it. */
+    /**
+     * A space with what the API shows next to it.
+     *
+     * @param indexValid true when both of its indexes exist and are valid, false when both exist and
+     *                   one is not, null when either is missing
+     */
     public record SpaceRow(EmbeddingSpace space, @Nullable Boolean indexValid, @Nullable CheckRow lastCheck) {
     }
 
@@ -80,16 +86,17 @@ public class EmbeddingSpaceRepository {
     }
 
     /**
-     * Every space with whether its index exists and is valid (null: no index), and its latest
-     * check. One query: the index state comes from pg_index, the check from a lateral join.
+     * Every space with the state of its two indexes and its latest check. One query: the index
+     * state comes from pg_index, the check from a lateral join.
      */
     public List<SpaceRow> findAllWithState() {
         return jdbc.sql("""
                         SELECT %s,
-                               (SELECT i.indisvalid
+                               (SELECT CASE WHEN count(*) = 2 THEN bool_and(i.indisvalid) END
                                 FROM pg_class c
                                 JOIN pg_index i ON i.indexrelid = c.oid
-                                WHERE c.relname = 'gata_chunk_embeddings_s' || s.id || '_hnsw'
+                                WHERE c.relname IN ('gata_chunk_embeddings_s' || s.id || '_content_hnsw',
+                                                    'gata_chunk_embeddings_s' || s.id || '_question_hnsw')
                                   AND c.relnamespace = to_regnamespace(current_schema())::oid) AS index_valid,
                                k.id AS check_id, k.checked_at, k.context, k.url, k.served_model, k.build_version,
                                k.min_cosine, k.worst_canary_no, k.passed
@@ -194,15 +201,26 @@ public class EmbeddingSpaceRepository {
                 .update() == 1;
     }
 
-    /** Active chunks without a CONTENT vector in the space: what activating it would leave unsearchable. */
-    public long countActiveChunksWithoutVector(short spaceId) {
+    /**
+     * Vectors active chunks lack in the space: chunks without a CONTENT vector plus questions of
+     * active chunks without a QUESTION vector. What activating the space would leave unsearchable.
+     */
+    public long countActiveMissingVectors(short spaceId) {
         return jdbc.sql("""
-                        SELECT count(*)
-                        FROM gata_chunks c
-                        WHERE c.active
-                          AND NOT EXISTS (
-                              SELECT 1 FROM gata_chunk_embeddings e
-                              WHERE e.space_id = :spaceId AND e.chunk_id = c.id AND e.variant = 'CONTENT')
+                        SELECT (SELECT count(*)
+                                FROM gata_chunks c
+                                WHERE c.active
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM gata_chunk_embeddings e
+                                      WHERE e.space_id = :spaceId AND e.chunk_id = c.id AND e.variant = 'CONTENT'))
+                             + (SELECT count(*)
+                                FROM gata_chunk_questions q
+                                JOIN gata_chunks c ON c.id = q.chunk_id
+                                WHERE c.active
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM gata_chunk_embeddings e
+                                      WHERE e.space_id = :spaceId AND e.chunk_id = q.chunk_id
+                                        AND e.variant = 'QUESTION' AND e.variant_no = q.question_no))
                         """)
                 .param("spaceId", spaceId)
                 .query(Long.class)
@@ -278,8 +296,17 @@ public class EmbeddingSpaceRepository {
 
     // ---------------------------------------------------------------- index
 
-    /** Whether the space's index exists and is valid; empty when it does not exist. */
-    public Optional<Boolean> indexValid(EmbeddingSpace space) {
+    /** Whether the space's index of the variant exists and is valid; empty when it does not exist. */
+    public Optional<Boolean> indexValid(EmbeddingSpace space, Variant variant) {
+        return indexValid(space.indexName(variant));
+    }
+
+    /** Whether the space still has the single index it had before it had one per variant. */
+    public boolean legacyIndexExists(EmbeddingSpace space) {
+        return indexValid(space.legacyIndexName()).isPresent();
+    }
+
+    private Optional<Boolean> indexValid(String name) {
         return jdbc.sql("""
                         SELECT i.indisvalid
                         FROM pg_class c
@@ -287,7 +314,7 @@ public class EmbeddingSpaceRepository {
                         WHERE c.relname = :name
                           AND c.relnamespace = to_regnamespace(current_schema())::oid
                         """)
-                .param("name", space.indexName())
+                .param("name", name)
                 .query(Boolean.class)
                 .optional();
     }

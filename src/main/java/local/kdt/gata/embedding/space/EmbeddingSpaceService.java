@@ -6,6 +6,7 @@ import local.kdt.gata.embedding.EmbeddingSpec;
 import local.kdt.gata.embedding.QuerySpec;
 import local.kdt.gata.embedding.space.EmbeddingSpace.IndexPrecision;
 import local.kdt.gata.embedding.space.EmbeddingSpace.SpaceStatus;
+import local.kdt.gata.embedding.space.EmbeddingSpace.Variant;
 import local.kdt.gata.embedding.space.EmbeddingSpaceRepository.CheckRow;
 import local.kdt.gata.embedding.space.EmbeddingSpaceRepository.SpaceRow;
 import local.kdt.gata.version.AppVersion;
@@ -83,9 +84,12 @@ public class EmbeddingSpaceService {
         return repository.findReceiving();
     }
 
-    /** Active chunks without a vector in the space: what activating it would leave unsearchable. */
+    /**
+     * Vectors active chunks lack in the space, content and questions together: what activating it
+     * would leave unsearchable.
+     */
     public long missingActiveVectors(short spaceId) {
-        return repository.countActiveChunksWithoutVector(spaceId);
+        return repository.countActiveMissingVectors(spaceId);
     }
 
     /** The space searches use, if one is ACTIVE. */
@@ -99,7 +103,7 @@ public class EmbeddingSpaceService {
     }
 
     /**
-     * Makes sure the configured model has a space with a valid index. A new space is ACTIVE when
+     * Makes sure the configured model has a space with valid indexes. A new space is ACTIVE when
      * no space is, otherwise BUILDING (vectors are added, searches keep using the ACTIVE one until
      * it is activated). A RETIRED space of the same model becomes BUILDING again.
      *
@@ -120,7 +124,7 @@ public class EmbeddingSpaceService {
                         space.id(), space.name());
             }
             warnOnQueryFormatDrift(space);
-            ensureIndex(space);
+            ensureIndexes(space);
             return new Registration(space, false, null);
         }
 
@@ -149,7 +153,7 @@ public class EmbeddingSpaceService {
             return new Registration(space, true, null);
         });
         EmbeddingSpace space = registration.space();
-        ensureIndex(space);
+        ensureIndexes(space);
         if (!registration.created()) {
             return registration;
         }
@@ -163,6 +167,14 @@ public class EmbeddingSpaceService {
         // The first check embeds the canaries a second time: it proves the server is deterministic
         // enough for the threshold before any document is embedded.
         return new Registration(space, true, check(space.id(), CheckContext.REGISTER));
+    }
+
+    /**
+     * Builds the indexes of every space that receives vectors, the configured model's or not. Needs
+     * only the database, so it runs at startup whatever the embedding server's state.
+     */
+    public void ensureReceivingIndexes() {
+        repository.findReceiving().forEach(this::ensureIndexes);
     }
 
     /**
@@ -203,7 +215,7 @@ public class EmbeddingSpaceService {
     /**
      * Makes the space ACTIVE and retires the previous one. Searches use it from the next query.
      * Refused unless it is the configured model's space (queries are embedded with that model),
-     * its latest check passed, and every active chunk has a vector in it.
+     * its latest check passed, and every active chunk and question has a vector in it.
      */
     public EmbeddingSpace activate(short spaceId) {
         EmbeddingSpace space = requireServed(get(spaceId));
@@ -221,10 +233,11 @@ public class EmbeddingSpaceService {
         }
         return tx.execute(status -> {
             repository.lockSpaces();
-            long missing = repository.countActiveChunksWithoutVector(spaceId);
+            long missing = repository.countActiveMissingVectors(spaceId);
             if (missing > 0) {
-                throw new EmbeddingSpaceException.NotReady(missing + " active chunks have no vector in embedding space "
-                        + spaceId + "; embed them (step 70) before activating it");
+                throw new EmbeddingSpaceException.NotReady(missing + " vectors of active chunks and their questions"
+                        + " are missing in embedding space " + spaceId + "; embed them (step 70 or a backfill) before"
+                        + " activating it");
             }
             repository.activate(spaceId);
             EmbeddingSpace activated = get(spaceId);
@@ -250,39 +263,57 @@ public class EmbeddingSpaceService {
         });
     }
 
-    /** Deletes a RETIRED space with its index, canaries, checks, and vectors. */
+    /** Deletes a RETIRED space with its indexes, canaries, checks, and vectors. */
     public void delete(short spaceId) {
         EmbeddingSpace space = get(spaceId);
         if (space.status() != SpaceStatus.RETIRED) {
             throw new EmbeddingSpaceException.InvalidState("Embedding space " + spaceId + " is " + space.status()
                     + "; only a RETIRED space can be deleted");
         }
-        repository.execute(space.dropIndexSql());
+        for (Variant variant : Variant.values()) {
+            repository.execute(space.dropIndexSql(variant));
+        }
+        repository.execute(space.dropLegacyIndexSql());
         if (!repository.deleteRetired(spaceId)) {
             throw new EmbeddingSpaceException.InvalidState("Embedding space " + spaceId + " changed status while it"
-                    + " was being deleted; its index is dropped and is rebuilt when it is registered again");
+                    + " was being deleted; its indexes are dropped and are rebuilt when it is registered again");
         }
         LOG.info("Deleted embedding space {} ({})", space.id(), space.name());
     }
 
     /**
-     * Creates the space's HNSW index, or rebuilds it when an earlier concurrent build failed and left
-     * an INVALID index ({@code CREATE INDEX ... IF NOT EXISTS} would keep the broken one).
+     * Creates the space's two HNSW indexes, rebuilding one that an earlier concurrent build left
+     * INVALID ({@code CREATE INDEX ... IF NOT EXISTS} would keep the broken one). Then drops the
+     * single index the space had before it had one per variant: only once both are valid, so
+     * searches always have an index to use.
      */
-    void ensureIndex(EmbeddingSpace space) {
-        Optional<Boolean> valid = repository.indexValid(space);
+    void ensureIndexes(EmbeddingSpace space) {
+        boolean allValid = true;
+        for (Variant variant : Variant.values()) {
+            allValid &= ensureIndex(space, variant);
+        }
+        if (allValid && repository.legacyIndexExists(space)) {
+            repository.execute(space.dropLegacyIndexSql());
+            LOG.info("Dropped index {} of embedding space {}: content and questions have an index each",
+                    space.legacyIndexName(), space.id());
+        }
+    }
+
+    /** @return whether the index is valid afterwards */
+    private boolean ensureIndex(EmbeddingSpace space, Variant variant) {
+        String name = space.indexName(variant);
+        Optional<Boolean> valid = repository.indexValid(space, variant);
         if (valid.isPresent() && valid.get()) {
-            return;
+            return true;
         }
         if (valid.isPresent()) {
-            LOG.warn("Index {} of embedding space {} is INVALID (an earlier build failed); rebuilding it",
-                    space.indexName(), space.id());
-            repository.execute(space.dropIndexSql());
+            LOG.warn("Index {} of embedding space {} is INVALID (an earlier build failed); rebuilding it", name, space.id());
+            repository.execute(space.dropIndexSql(variant));
         }
         long start = System.nanoTime();
-        repository.execute(space.createIndexSql());
-        LOG.info("Built index {} for embedding space {} in {} ms", space.indexName(), space.id(),
-                (System.nanoTime() - start) / 1_000_000);
+        repository.execute(space.createIndexSql(variant));
+        LOG.info("Built index {} for embedding space {} in {} ms", name, space.id(), (System.nanoTime() - start) / 1_000_000);
+        return repository.indexValid(space, variant).orElse(false);
     }
 
     private EmbeddingSpace requireServed(EmbeddingSpace space) {

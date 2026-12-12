@@ -71,6 +71,9 @@ import java.util.stream.Collectors;
  * <p><b>Figures.</b> A DRAWING table is linked to the largest drawing on its page. When there is
  * none and the table has a Figure label, it is linked to the image with the same label and sheet
  * nearest to it, at most {@value #MAX_FIGURE_LINK_PAGES} pages away.
+ *
+ * <p><b>Pages.</b> A table's page list holds the printed labels of its parts. A document without
+ * pages (an authored file) has none, so its tables have an empty list rather than "1".
  */
 public final class TableClassifier {
 
@@ -197,7 +200,7 @@ public final class TableClassifier {
                 .toList();
         return new TableCandidate(category, TableCandidate.Source.TABLE_BLOCK, t.refs().getFirst().elementIndex(),
                 caption.isEmpty() ? null : caption.text(), breadcrumbs.get(t.refs().getFirst().elementIndex()),
-                parts.stream().map(Part::pageLabel).distinct().toList(), t.table().rowCount(),
+                parts.stream().map(Part::pageLabel).filter(l -> !l.isEmpty()).distinct().toList(), t.table().rowCount(),
                 t.table().columnCount(), parts, signals, reasons, figure);
     }
 
@@ -275,7 +278,8 @@ public final class TableClassifier {
         String label = doc.pageLabel(ref.pageIdx());
         Part part = new Part(ref.elementIndex(), ref.pageIdx(), label, ref.bbox(), imagePath, PartStatus.IMAGE_ONLY, null);
         return new TableCandidate(TableCategory.IMAGE_TABLE, TableCandidate.Source.IMAGE_BLOCK, ref.elementIndex(),
-                caption.isEmpty() ? null : caption.text(), breadcrumbs.get(ref.elementIndex()), List.of(label), 0, 0,
+                caption.isEmpty() ? null : caption.text(), breadcrumbs.get(ref.elementIndex()),
+                label.isEmpty() ? List.of() : List.of(label), 0, 0,
                 List.of(part), Signals.NONE, List.of(reason), null);
     }
 

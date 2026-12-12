@@ -133,6 +133,14 @@ public class QuestionProfileService {
         }
     }
 
+    /**
+     * Parses a profile that is not stored, for trying a draft on chunks before saving it. Checked
+     * exactly as a profile being saved is; 400 with every problem when invalid.
+     */
+    public QuestionProfile draft(String yaml) {
+        return parse(yaml).profile();
+    }
+
     /** Newest version of each built-in profile and, with a customer, of each of that customer's profiles. */
     @Transactional(readOnly = true)
     public List<ProfileSummary> list(@Nullable UUID customerId) {

@@ -4,8 +4,8 @@ import local.kdt.gata.common.util.FileNames;
 import local.kdt.gata.embedding.EmbeddingProperties;
 import local.kdt.gata.embedding.EmbeddingSpec;
 import local.kdt.gata.embedding.token.HuggingFaceTokenCounter;
+import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.extraction.profile.ExtractionProfileResolver;
-import local.kdt.gata.extraction.profile.MineruContentLists;
 import local.kdt.gata.extraction.structure.StructureBuilder;
 import local.kdt.gata.extraction.structure.StructuredDocument;
 import local.kdt.gata.ingestion.step.RunContext;
@@ -37,8 +37,8 @@ import java.util.concurrent.CancellationException;
  * embedding model's input limit, and tokens are counted with the model's own tokenizer.
  *
  * <p>No model is called, so every attempt rebuilds all of the run's chunks. A missing or unreadable
- * content list fails the step (step 20 finished, retrying changes nothing); an object store error
- * is a Retry.
+ * content list fails the step (step 20 or 21 finished, retrying changes nothing); an object store
+ * error is a Retry.
  */
 @Component
 public class ChunkingStepHandler implements StepHandler {
@@ -47,7 +47,7 @@ public class ChunkingStepHandler implements StepHandler {
 
     static final int STEP_ID = 30;
 
-    private final MineruContentLists contentLists;
+    private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
     private final RunRepository runs;
     private final ChunkSourceRepository sources;
@@ -55,7 +55,7 @@ public class ChunkingStepHandler implements StepHandler {
     private final HuggingFaceTokenCounter tokens;
     private final EmbeddingProperties embedding;
 
-    public ChunkingStepHandler(MineruContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
+    public ChunkingStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
                                ChunkSourceRepository sources, ChunkRepository chunks, HuggingFaceTokenCounter tokens,
                                EmbeddingProperties embedding) {
         this.contentLists = contentLists;
@@ -79,13 +79,13 @@ public class ChunkingStepHandler implements StepHandler {
         try {
             Optional<ContentList> loaded = contentLists.load(ctx.runPrefix());
             if (loaded.isEmpty()) {
-                return StepResult.fail("MinerU content list not found under " + ctx.runPrefix());
+                return StepResult.fail("Content list not found under " + ctx.runPrefix());
             }
             list = loaded.get();
         } catch (ContentListException e) {
-            return StepResult.fail("MinerU content list is not readable: " + e.getMessage());
+            return StepResult.fail("Content list is not readable: " + e.getMessage());
         } catch (ObjectStoreException | UncheckedIOException e) {
-            return StepResult.retry("Reading the MinerU content list failed: " + e.getMessage());
+            return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
         // Steps 26 and 27 record the profile; a run whose step list leaves both out records it here.

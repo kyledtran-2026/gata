@@ -1,13 +1,17 @@
 package local.kdt.gata.ingestion;
 
+import local.kdt.gata.ingestion.RunRefreshRepository.ProjectDocument;
 import local.kdt.gata.ingestion.model.RunStatus;
 import local.kdt.gata.ingestion.step.Refresh;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -26,6 +30,13 @@ import java.util.UUID;
  * with the pipeline includes its steps, and without this a step added later (table re-extraction,
  * 26) would be skipped by every older run, and {@code fromStep} could not even name it. Steps the
  * pipeline gained or dropped are logged.
+ *
+ * <p><b>Projects.</b> {@link #refreshProject} requests the same refresh for the active run of every
+ * document of a project, so a collection catches up with one call: questions added to a project
+ * that was ingested without them, or a new question profile. Each run is requested on its own; a
+ * run that cannot be refreshed (being worked on, or its type's step list lacks the step) is
+ * reported as skipped and the others go ahead. The worker then takes them like any pending run, so
+ * a large project is processed over hours, as its model steps take.
  */
 @Service
 public class RunRefreshService {
@@ -35,30 +46,106 @@ public class RunRefreshService {
     /** Parsing; refreshing from it or earlier would change element indexes under the stored results. */
     static final int PARSE_STEP = 20;
 
+    /** A run of a project refresh that was put back to {@code fromStep}. */
+    public record RequestedRun(UUID runId, UUID documentId, String document) {
+    }
+
+    /**
+     * A document of a project refresh that was not refreshed.
+     *
+     * @param runId  its active run; null when it has none
+     * @param reason why, in words
+     */
+    public record SkippedDocument(UUID documentId, String document, @Nullable UUID runId, String reason) {
+    }
+
+    /** What a project refresh requested; the runs themselves are processed by the worker afterwards. */
+    public record ProjectRefresh(UUID projectId, int fromStep, Refresh.Mode mode, int documents,
+                                 List<RequestedRun> requested, List<SkippedDocument> skipped) {
+    }
+
+    /** The outcome of asking for one run's refresh, before it becomes a response or an error. */
+    sealed interface Attempt permits Requested, Refused {
+    }
+
+    record Requested(RunRefreshRepository.RunState state) implements Attempt {
+    }
+
+    /** @param status what the single-run endpoint answers with */
+    record Refused(HttpStatus status, String reason) implements Attempt {
+    }
+
     private final RunRefreshRepository refreshes;
     private final IngestionService ingestion;
+    /** For the active-project check, so the soft-delete rule for projects and customers lives in one query. */
+    private final IngestionRepository projects;
 
-    public RunRefreshService(RunRefreshRepository refreshes, IngestionService ingestion) {
+    public RunRefreshService(RunRefreshRepository refreshes, IngestionService ingestion, IngestionRepository projects) {
         this.refreshes = refreshes;
         this.ingestion = ingestion;
+        this.projects = projects;
     }
 
     public RunStatus refresh(UUID runId, int fromStep, Refresh.Mode mode) {
+        checkRequest(fromStep, mode);
+        return switch (attempt(runId, fromStep, mode)) {
+            case Requested r -> ingestion.runStatus(runId);
+            case Refused r -> throw new ResponseStatusException(r.status(), r.reason());
+        };
+    }
+
+    /**
+     * Requests the refresh for the active run of every document of the project, in file name order.
+     * Documents without a completed run, and runs that cannot be refreshed now, are skipped with
+     * their reason. 404 for an unknown or deleted project; 400 for a mode or step no run could take.
+     */
+    public ProjectRefresh refreshProject(UUID projectId, int fromStep, Refresh.Mode mode) {
+        checkRequest(fromStep, mode);
+        if (projects.findActiveProject(projectId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found");
+        }
+        List<ProjectDocument> documents = refreshes.projectDocuments(projectId);
+        List<RequestedRun> requested = new ArrayList<>();
+        List<SkippedDocument> skipped = new ArrayList<>();
+        for (ProjectDocument d : documents) {
+            if (d.activeRunId() == null) {
+                skipped.add(new SkippedDocument(d.documentId(), d.filename(), null,
+                        "no completed run; it gets every step when its run completes"));
+                continue;
+            }
+            switch (attempt(d.activeRunId(), fromStep, mode)) {
+                case Requested r -> requested.add(new RequestedRun(d.activeRunId(), d.documentId(), d.filename()));
+                case Refused r -> skipped.add(new SkippedDocument(d.documentId(), d.filename(), d.activeRunId(), r.reason()));
+            }
+        }
+        LOG.info("Project {}: refresh {} from step {} requested for {} of {} documents, {} skipped", projectId, mode,
+                fromStep, requested.size(), documents.size(), skipped.size());
+        return new ProjectRefresh(projectId, fromStep, mode, documents.size(), List.copyOf(requested), List.copyOf(skipped));
+    }
+
+    /** Checks that apply to the request as a whole, before any run is looked at. */
+    private static void checkRequest(int fromStep, Refresh.Mode mode) {
         if (mode == Refresh.Mode.NONE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode must be STALE, ALL, or FAILED");
         }
-        RunRefreshRepository.RunState state = refreshes.state(runId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run " + runId + " not found"));
         if (fromStep <= PARSE_STEP) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fromStep must come after parsing (step "
                     + PARSE_STEP + "); upload with incrementRun=true to start a new run from the beginning");
         }
+    }
+
+    /** Puts one run back to {@code fromStep} if it can be refreshed; never throws for the run's own state. */
+    Attempt attempt(UUID runId, int fromStep, Refresh.Mode mode) {
+        RunRefreshRepository.RunState state = refreshes.state(runId).orElse(null);
+        if (state == null) {
+            return new Refused(HttpStatus.NOT_FOUND, "Run " + runId + " not found");
+        }
         if (!state.currentSteps().contains(fromStep)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+            return new Refused(HttpStatus.BAD_REQUEST,
                     "Step " + fromStep + " is not in the document type's step list " + state.currentSteps());
         }
         if (!refreshes.request(runId, fromStep, mode)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Run " + runId + " is " + state.stepStatus()
+            return new Refused(HttpStatus.CONFLICT, "Run " + runId + " is " + state.stepStatus()
                     + "; only DONE or FAILED runs can be refreshed");
         }
         if (!state.added().isEmpty() || !state.removed().isEmpty()) {
@@ -66,6 +153,6 @@ public class RunRefreshService {
                     state.currentSteps(), state.added(), state.removed());
         }
         LOG.info("Run {}: refresh {} from step {}", runId, mode, fromStep);
-        return ingestion.runStatus(runId);
+        return new Requested(state);
     }
 }

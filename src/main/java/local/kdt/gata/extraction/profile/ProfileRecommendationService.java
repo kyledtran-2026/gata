@@ -82,11 +82,11 @@ public class ProfileRecommendationService {
 
     private final ExtractionProfileRepository repository;
     private final ExtractionProfileService profiles;
-    private final MineruContentLists contentLists;
+    private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
 
     public ProfileRecommendationService(ExtractionProfileRepository repository, ExtractionProfileService profiles,
-                                        MineruContentLists contentLists, ExtractionProfileResolver resolver) {
+                                        ContentLists contentLists, ExtractionProfileResolver resolver) {
         this.repository = repository;
         this.profiles = profiles;
         this.contentLists = contentLists;

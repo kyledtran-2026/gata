@@ -2,8 +2,8 @@ package local.kdt.gata.extraction.table;
 
 import local.kdt.gata.common.util.ContentTypeUtil;
 import local.kdt.gata.common.util.FileNames;
+import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.extraction.profile.ExtractionProfileResolver;
-import local.kdt.gata.extraction.profile.MineruContentLists;
 import local.kdt.gata.extraction.structure.StructureBuilder;
 import local.kdt.gata.extraction.structure.StructuredDocument;
 import local.kdt.gata.extraction.structure.Unit;
@@ -86,7 +86,7 @@ public class TableReextractionStepHandler implements StepHandler {
 
     static final int STEP_ID = 26;
 
-    private final MineruContentLists contentLists;
+    private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
     private final RunRepository runs;
     private final TableClassificationRepository classification;
@@ -96,7 +96,7 @@ public class TableReextractionStepHandler implements StepHandler {
     private final StepProgress progress;
     private final RunRefreshRepository refreshes;
 
-    public TableReextractionStepHandler(MineruContentLists contentLists, ExtractionProfileResolver resolver,
+    public TableReextractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                         RunRepository runs, TableClassificationRepository classification,
                                         TableExtractionRepository extractions, TableImageReader reader,
                                         ObjectStoreService store, StepProgress progress,
@@ -129,13 +129,13 @@ public class TableReextractionStepHandler implements StepHandler {
         try {
             Optional<ContentList> loaded = contentLists.load(ctx.runPrefix());
             if (loaded.isEmpty()) {
-                return StepResult.fail("MinerU content list not found under " + ctx.runPrefix());
+                return StepResult.fail("Content list not found under " + ctx.runPrefix());
             }
             list = loaded.get();
         } catch (ContentListException e) {
-            return StepResult.fail("MinerU content list is not readable: " + e.getMessage());
+            return StepResult.fail("Content list is not readable: " + e.getMessage());
         } catch (ObjectStoreException | UncheckedIOException e) {
-            return StepResult.retry("Reading the MinerU content list failed: " + e.getMessage());
+            return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);

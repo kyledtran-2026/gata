@@ -23,11 +23,12 @@ import java.util.UUID;
  * Scores retrieval against a question set: for each question and mode, the rank of the first chunk
  * that answers it, and per mode the hit rate at 1, 3, 5, 10 and k and the mean reciprocal rank.
  * <p>
- * Each question is retrieved once (both lists, at the hybrid candidate depth) and all modes are
+ * Each question is retrieved once (every list, at the hybrid candidate depth) and all modes are
  * ranked from that, so VECTOR, KEYWORD and HYBRID are compared on the same candidates and the
- * query is embedded once. The report carries what the numbers depend on (space fingerprint,
- * instruction hashes, chunker versions, k, fusion constant), so two reports can be compared
- * knowing what changed between them.
+ * query is embedded once. Questions are searched with {@code gata.search.question-weight} and
+ * every stored question per chunk. The report carries what the numbers depend on (space
+ * fingerprint, instruction hashes, chunker versions, k, fusion constant, question weight), so two
+ * reports can be compared knowing what changed between them.
  */
 @Service
 public class EvaluationService {
@@ -36,8 +37,13 @@ public class EvaluationService {
     static final int MAX_QUESTIONS = 1000;
     static final int TOP_SHOWN = 3;
 
-    public record Context(List<UUID> projects, int k, int rrfK, @Nullable SpaceInfo space,
-                          List<ProjectInstruction> instructions, List<String> chunkerVersions) {
+    /**
+     * @param questionWeight weight of the generated-question list; 0 when questions were not searched
+     * @param maxQuestions   questions per chunk searched
+     */
+    public record Context(List<UUID> projects, int k, int rrfK, double questionWeight, int maxQuestions,
+                          @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
+                          List<String> chunkerVersions) {
     }
 
     /** A result as the report shows it: enough to see why it was (not) relevant. */
@@ -84,15 +90,16 @@ public class EvaluationService {
         List<Question> questions = validate(set);
         List<SearchMode> modes = set.modes() == null || set.modes().isEmpty() ? List.of(SearchMode.values())
                 : List.copyOf(new LinkedHashSet<>(set.modes()));
-        // Validates projects and k with the search rules; the text is a placeholder.
+        // Validates projects and k with the search rules and fills the question defaults; the text is a placeholder.
         SearchService.Query base = search.query("evaluate", set.projects(), SearchMode.HYBRID,
-                set.k() == null ? DEFAULT_K : set.k());
+                set.k() == null ? DEFAULT_K : set.k(), null, null);
         int k = base.limit();
+        double questionWeight = base.questionWeight();
         // VECTOR alone needs no keyword list and KEYWORD alone needs no embedding.
         SearchMode retrieveMode = modes.contains(SearchMode.HYBRID)
                 || modes.contains(SearchMode.VECTOR) && modes.contains(SearchMode.KEYWORD) ? SearchMode.HYBRID
                 : modes.getFirst();
-        int candidates = search.candidates(SearchMode.HYBRID, k);
+        int candidates = search.candidates(SearchMode.HYBRID, questionWeight, k);
 
         Map<SearchMode, List<Integer>> ranks = new EnumMap<>(SearchMode.class);
         modes.forEach(m -> ranks.put(m, new ArrayList<>()));
@@ -100,12 +107,12 @@ public class EvaluationService {
         SearchService.Retrieval last = null;
         for (Question q : questions) {
             SearchService.Retrieval retrieval = search.retrieve(q.question().strip(), base.projectIds(), retrieveMode,
-                    candidates);
+                    candidates, questionWeight, base.maxQuestions());
             last = retrieval;
             Map<SearchMode, List<Rrf.Fused>> ranked = new EnumMap<>(SearchMode.class);
             Set<UUID> ids = new HashSet<>();
             for (SearchMode mode : modes) {
-                List<Rrf.Fused> list = SearchService.rank(mode, retrieval, k, search.rrfK());
+                List<Rrf.Fused> list = SearchService.rank(mode, retrieval, k, search.rrfK(), questionWeight);
                 ranked.put(mode, list);
                 list.forEach(f -> ids.add(f.chunkId()));
             }
@@ -130,7 +137,7 @@ public class EvaluationService {
         }
         Map<SearchMode, ModeSummary> summary = new LinkedHashMap<>();
         modes.forEach(m -> summary.put(m, Relevance.summarize(ranks.get(m), k)));
-        Context context = new Context(base.projectIds(), k, search.rrfK(),
+        Context context = new Context(base.projectIds(), k, search.rrfK(), questionWeight, base.maxQuestions(),
                 last == null || last.space() == null ? null : SpaceInfo.of(last.space()),
                 last == null ? List.of() : last.instructions(), repository.chunkerVersions(base.projectIds()));
         return new EvaluationReport(context, summary, reports, (System.nanoTime() - start) / 1_000_000);

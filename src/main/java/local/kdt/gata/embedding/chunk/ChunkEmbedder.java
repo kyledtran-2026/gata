@@ -3,7 +3,7 @@ package local.kdt.gata.embedding.chunk;
 import local.kdt.gata.embedding.EmbeddingProperties;
 import local.kdt.gata.embedding.EmbeddingService;
 import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.NewVector;
-import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.PendingChunk;
+import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.PendingVector;
 import local.kdt.gata.embedding.space.EmbeddingSpace;
 import local.kdt.gata.ingestion.step.StepProgress;
 import org.springframework.stereotype.Component;
@@ -14,8 +14,9 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
 /**
- * Embeds chunks into a space batch by batch, storing each batch as soon as the model returns it.
- * Shared by step 70 and the backfill, so both send exactly the same model inputs.
+ * Embeds pending vectors, chunk content and questions alike, into a space batch by batch, storing
+ * each batch as soon as the model returns it. Shared by step 70 and the backfill, so both send
+ * exactly the same model inputs.
  *
  * <p>Inputs go through the space's own document template, not the configured one: a space's
  * vectors must all be made the same way. A batch is one request of {@code batch-size} texts; if the
@@ -24,7 +25,7 @@ import java.util.function.BooleanSupplier;
 @Component
 public class ChunkEmbedder {
 
-    /** @param inputTokens sum of the embedded chunks' token counts */
+    /** @param inputTokens sum of the embedded inputs' token counts */
     public record Result(int embedded, long inputTokens) {
     }
 
@@ -38,17 +39,18 @@ public class ChunkEmbedder {
         this.batchSize = props.batchSize();
     }
 
-    /** Number of batches {@link #embed} sends for {@code chunks} pending chunks, for progress totals. */
-    public int batches(int chunks) {
-        return (chunks + batchSize - 1) / batchSize;
+    /** Number of batches {@link #embed} sends for {@code vectors} pending vectors, for progress totals. */
+    public int batches(int vectors) {
+        return (vectors + batchSize - 1) / batchSize;
     }
 
     /**
+     * @param pending   counted by the space's tokenizer ({@link PendingVector#counted})
      * @param tracker   counts one item per batch, named by its chunk range
      * @param leaseHeld checked before each batch; false stops with CancellationException
      * @throws local.kdt.gata.llm.LlmException from the model server; stored batches stay
      */
-    public Result embed(EmbeddingSpace space, List<PendingChunk> pending, StepProgress.Tracker tracker,
+    public Result embed(EmbeddingSpace space, List<PendingVector> pending, StepProgress.Tracker tracker,
                         BooleanSupplier leaseHeld) {
         int embedded = 0;
         long tokens = 0;
@@ -56,13 +58,14 @@ public class ChunkEmbedder {
             if (!leaseHeld.getAsBoolean()) {
                 throw new CancellationException("Lease lost");
             }
-            List<PendingChunk> batch = pending.subList(from, Math.min(from + batchSize, pending.size()));
+            List<PendingVector> batch = pending.subList(from, Math.min(from + batchSize, pending.size()));
             List<float[]> vectors = embeddings.embedInputs(
-                    batch.stream().map(c -> space.spec().documentInput(c.embedText())).toList());
+                    batch.stream().map(v -> space.spec().documentInput(v.embedText())).toList());
             List<NewVector> rows = new ArrayList<>(batch.size());
             for (int i = 0; i < batch.size(); i++) {
-                rows.add(new NewVector(batch.get(i).chunkId(), vectors.get(i)));
-                tokens += batch.get(i).tokenCount();
+                PendingVector v = batch.get(i);
+                rows.add(new NewVector(v.chunkId(), v.variant(), v.variantNo(), vectors.get(i)));
+                tokens += v.tokenCount();
             }
             embedded += repository.insert(space.id(), rows);
             tracker.done("chunks " + batch.getFirst().ordinal() + "-" + batch.getLast().ordinal());

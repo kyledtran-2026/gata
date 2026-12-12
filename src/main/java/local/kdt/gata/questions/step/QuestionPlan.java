@@ -1,0 +1,110 @@
+package local.kdt.gata.questions.step;
+
+import local.kdt.gata.chunking.ChunkKind;
+import local.kdt.gata.extraction.profile.ExtractionProfile;
+import local.kdt.gata.ingestion.step.Refresh;
+import org.jspecify.annotations.Nullable;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * What step 60 does with a run's chunks and the question sets they already have, decided without
+ * touching the database or the model, so every rule can be tested on its own.
+ *
+ * <p>The rules, in order:
+ * <ol>
+ * <li><b>Selection.</b> A chunk gets questions when its kind is in the profile's {@code kinds} and
+ *     its text (header excluded) has at least {@code minTokens} tokens. A set of a chunk no longer
+ *     selected is deleted.</li>
+ * <li><b>Redo.</b> A selected chunk's set is deleted and made again when it FAILED (failed sets are
+ *     always retried, as image and table descriptions are), when the refresh says so (STALE: other
+ *     model or prompt version; ALL: written before the refresh), or when it was asked for fewer
+ *     questions than {@code perChunk} now asks.</li>
+ * <li><b>Trim.</b> A DONE set asked for more than {@code perChunk} keeps its first {@code perChunk}
+ *     questions, the most likely ones, without a model call.</li>
+ * <li><b>Missing.</b> Selected chunks without a set after the above: reused from an earlier run
+ *     where possible, else generated.</li>
+ * </ol>
+ *
+ * @param selected   chunks that get questions, in document order
+ * @param delete     sets to delete: of unselected chunks and of chunks to redo
+ * @param trim       DONE sets to cut to {@code perChunk}
+ * @param missing    selected chunks that need a set, in document order
+ */
+record QuestionPlan(List<Candidate> selected, Set<UUID> delete, Set<UUID> trim, List<Candidate> missing,
+                    Counts counts) {
+
+    /** A chunk of the run, with the tokens of its text alone. */
+    record Candidate(UUID chunkId, int ordinal, ChunkKind kind, String header, String text, int textTokens) {
+    }
+
+    /** What the run already has for a chunk. */
+    record StoredSet(UUID chunkId, boolean done, int requested, String model, String promptVersion,
+                     @Nullable Instant created) {
+    }
+
+    /**
+     * Why chunks and sets ended up where they did, for the step log.
+     *
+     * @param kept sets that stay as they are, untrimmed
+     */
+    record Counts(int chunks, int selected, int skippedKind, int skippedShort, int unselectedDeleted,
+                  int failedRedone, int refreshRedone, int tooFewRedone, int trimmed, int kept) {
+    }
+
+    static QuestionPlan of(List<Candidate> chunks, Map<UUID, StoredSet> sets, ExtractionProfile.Questions settings,
+                           Refresh refresh, String model, String promptVersion) {
+        List<Candidate> selected = new ArrayList<>();
+        Set<UUID> delete = new HashSet<>();
+        Set<UUID> trim = new HashSet<>();
+        List<Candidate> missing = new ArrayList<>();
+        int skippedKind = 0, skippedShort = 0, unselected = 0, failed = 0, refreshed = 0, tooFew = 0, kept = 0;
+
+        for (Candidate c : chunks) {
+            StoredSet set = sets.get(c.chunkId());
+            boolean kindOk = settings.enabled() && settings.kinds().contains(c.kind());
+            boolean longEnough = c.textTokens() >= settings.minTokens();
+            if (!kindOk || !longEnough) {
+                if (!kindOk) {
+                    skippedKind++;
+                } else {
+                    skippedShort++;
+                }
+                if (set != null) {
+                    delete.add(c.chunkId());
+                    unselected++;
+                }
+                continue;
+            }
+            selected.add(c);
+            if (set == null) {
+                missing.add(c);
+            } else if (!set.done()) {
+                delete.add(c.chunkId());
+                missing.add(c);
+                failed++;
+            } else if (refresh.redo(set.model(), set.promptVersion(), set.created(), model, promptVersion)) {
+                delete.add(c.chunkId());
+                missing.add(c);
+                refreshed++;
+            } else if (set.requested() < settings.perChunk()) {
+                delete.add(c.chunkId());
+                missing.add(c);
+                tooFew++;
+            } else if (set.requested() > settings.perChunk()) {
+                trim.add(c.chunkId());
+            } else {
+                kept++;
+            }
+        }
+        return new QuestionPlan(List.copyOf(selected), Set.copyOf(delete), Set.copyOf(trim), List.copyOf(missing),
+                new Counts(chunks.size(), selected.size(), skippedKind, skippedShort, unselected, failed, refreshed,
+                        tooFew, trim.size(), kept));
+    }
+}

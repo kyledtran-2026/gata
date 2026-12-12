@@ -2,6 +2,7 @@ package local.kdt.gata.search;
 
 import local.kdt.gata.embedding.Vectors;
 import local.kdt.gata.embedding.space.EmbeddingSpace;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.TransactionDefinition;
@@ -18,7 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The two retrievals over active chunks, and the chunk details for their results.
+ * The three retrievals over active chunks (content vectors, question vectors, keywords), and the
+ * chunk details for their results.
  * <p>
  * Lists of ids and patterns are bound as one Postgres array literal ({@code {"a","b"}}) and cast in
  * SQL. A single string parameter is never expanded by the named-parameter parser the way a
@@ -31,6 +33,16 @@ public class ChunkSearchRepository {
     public record Ranked(UUID chunkId, double score) {
     }
 
+    /**
+     * A chunk found through one of its generated questions.
+     *
+     * @param distance   cosine distance of its closest question to the query
+     * @param questionNo that question's number (most likely first)
+     * @param question   its text; null only if it was deleted between the two parts of the query
+     */
+    public record QuestionHit(UUID chunkId, double distance, int questionNo, @Nullable String question) {
+    }
+
     /** What a result shows of its chunk. */
     public record ChunkDetail(UUID chunkId, UUID documentId, String document, UUID projectId, int ordinal, String kind,
                               String sectionPath, List<String> pageLabels, String header, String text) {
@@ -39,11 +51,14 @@ public class ChunkSearchRepository {
     /** Each code found in a chunk's text adds this much to its ts_rank_cd score (which is mostly below 1). */
     static final double CODE_WEIGHT = 1.0;
 
+    /** pgvector's upper bound for hnsw.ef_search; a larger value is rejected. */
+    static final int MAX_EF_SEARCH = 1000;
+
     private final JdbcClient jdbc;
     private final TransactionTemplate readOnly;
     private final SearchProperties props;
-    /** Vector SQL per space: the space id and cast are literals, so it is built once per space. */
-    private final Map<Short, String> vectorSql = new ConcurrentHashMap<>();
+    /** Vector SQL per space and variant: the space id, variant, and cast are literals, so it is built once. */
+    private final Map<String, String> vectorSql = new ConcurrentHashMap<>();
 
     public ChunkSearchRepository(JdbcClient jdbc, TransactionTemplate tx, SearchProperties props) {
         this.jdbc = jdbc;
@@ -54,30 +69,23 @@ public class ChunkSearchRepository {
     }
 
     /**
-     * The nearest active vectors of the space, in the given projects, closest first.
+     * The nearest active CONTENT vectors of the space, in the given projects, closest first.
      * <p>
-     * The space id and the cast are literals in the SQL: with a bound space id the planner's generic
-     * plan cannot match the partial index ({@code WHERE space_id = N AND active}), and with a bound
-     * dimension the expression would not be the indexed {@code embedding::halfvec(1024)}. Both come
-     * from the space row, never from a request.
+     * The space id, the variant, and the cast are literals in the SQL: with a bound space id the
+     * planner's generic plan cannot match the partial index ({@code WHERE space_id = N AND active AND
+     * variant = 'CONTENT'}), and with a bound dimension the expression would not be the indexed
+     * {@code embedding::halfvec(1024)}. All come from the space row, never from a request.
      * <p>
      * It runs in its own read-only transaction so {@code SET LOCAL}-style settings (set_config with
      * is_local) end with it and never leak to a pooled connection. ef_search is the candidate list
      * the index walks; iterative scan lets the index keep walking when the project filter removes
      * candidates, which needs the outer ORDER BY because relaxed_order may return them slightly out
-     * of order. A chunk with several vectors (question variants) appears once, at its best distance.
+     * of order.
      */
-    public List<Ranked> vector(EmbeddingSpace space, float[] query, Collection<UUID> projects, int limit) {
-        String sql = vectorSql.computeIfAbsent(space.id(), id -> vectorSql(space));
+    public List<Ranked> content(EmbeddingSpace space, float[] query, Collection<UUID> projects, int limit) {
+        String sql = vectorSql.computeIfAbsent(space.id() + "/CONTENT", key -> contentSql(space));
         return readOnly.execute(status -> {
-            jdbc.sql("SELECT set_config('hnsw.ef_search', :value, true)")
-                    .param("value", Integer.toString(Math.max(props.efSearch(), limit)))
-                    .query(String.class).single();
-            if (!"off".equals(props.iterativeScan())) {
-                jdbc.sql("SELECT set_config('hnsw.iterative_scan', :value, true)")
-                        .param("value", props.iterativeScan())
-                        .query(String.class).single();
-            }
+            tune(limit);
             return jdbc.sql(sql)
                     .param("query", Vectors.literal(query))
                     .param("projects", ids(projects))
@@ -87,21 +95,91 @@ public class ChunkSearchRepository {
         });
     }
 
-    static String vectorSql(EmbeddingSpace space) {
+    /**
+     * The chunks whose QUESTION vectors are nearest the query, each once at its closest question,
+     * closest first, at most {@code chunks} of them.
+     * <p>
+     * A chunk has up to 20 questions, and a query near one of them is usually near several, so the
+     * index is asked for {@code rows} vectors ({@code chunks × question-overfetch}) and they are
+     * reduced to one per chunk afterwards; asking for {@code chunks} rows would return far fewer
+     * chunks. Only questions numbered up to {@code maxQuestions} are searched, which is what a
+     * release carrying the first N questions per chunk would find.
+     * <p>
+     * The question text is joined after the reduction, for the few rows returned, not for every
+     * row the index walks. The same literal rules and transaction as {@link #content} apply.
+     */
+    public List<QuestionHit> questions(EmbeddingSpace space, float[] query, Collection<UUID> projects, int chunks,
+                                       int rows, int maxQuestions) {
+        String sql = vectorSql.computeIfAbsent(space.id() + "/QUESTION", key -> questionSql(space));
+        return readOnly.execute(status -> {
+            tune(rows);
+            return jdbc.sql(sql)
+                    .param("query", Vectors.literal(query))
+                    .param("projects", ids(projects))
+                    .param("maxQuestions", maxQuestions)
+                    .param("rows", rows)
+                    .param("chunks", chunks)
+                    .query((rs, n) -> new QuestionHit(rs.getObject("chunk_id", UUID.class), rs.getDouble("distance"),
+                            rs.getInt("variant_no"), rs.getString("question")))
+                    .list();
+        });
+    }
+
+    /** ef_search at least the rows asked for, within pgvector's bound; iterative scan as configured. */
+    private void tune(int rows) {
+        jdbc.sql("SELECT set_config('hnsw.ef_search', :value, true)")
+                .param("value", Integer.toString(Math.min(MAX_EF_SEARCH, Math.max(props.efSearch(), rows))))
+                .query(String.class).single();
+        if (!"off".equals(props.iterativeScan())) {
+            jdbc.sql("SELECT set_config('hnsw.iterative_scan', :value, true)")
+                    .param("value", props.iterativeScan())
+                    .query(String.class).single();
+        }
+    }
+
+    static String contentSql(EmbeddingSpace space) {
         String cast = space.searchCast();
         return """
                 WITH hits AS MATERIALIZED (
                     SELECT e.chunk_id, e.embedding::%1$s <=> CAST(:query AS %1$s) AS distance
                     FROM gata_chunk_embeddings e
-                    WHERE e.space_id = %2$d AND e.active
+                    WHERE e.space_id = %2$d AND e.active AND e.variant = 'CONTENT'
                       AND e.project_id = ANY (CAST(:projects AS uuid[]))
                     ORDER BY e.embedding::%1$s <=> CAST(:query AS %1$s)
                     LIMIT :limit
                 )
-                SELECT chunk_id, min(distance) AS distance
+                SELECT chunk_id, distance
                 FROM hits
-                GROUP BY chunk_id
                 ORDER BY distance, chunk_id
+                """.formatted(cast, space.id());
+    }
+
+    /**
+     * {@code hits} is the index scan, materialized so the planner cannot push the grouping into
+     * it; {@code best} keeps each chunk's closest question (the lower number on a tie, as the more
+     * likely question); the outer query orders by distance, which relaxed_order does not guarantee.
+     */
+    static String questionSql(EmbeddingSpace space) {
+        String cast = space.searchCast();
+        return """
+                WITH hits AS MATERIALIZED (
+                    SELECT e.chunk_id, e.variant_no, e.embedding::%1$s <=> CAST(:query AS %1$s) AS distance
+                    FROM gata_chunk_embeddings e
+                    WHERE e.space_id = %2$d AND e.active AND e.variant = 'QUESTION'
+                      AND e.project_id = ANY (CAST(:projects AS uuid[]))
+                      AND e.variant_no <= :maxQuestions
+                    ORDER BY e.embedding::%1$s <=> CAST(:query AS %1$s)
+                    LIMIT :rows
+                ), best AS (
+                    SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
+                    FROM hits
+                    ORDER BY chunk_id, distance, variant_no
+                )
+                SELECT b.chunk_id, b.variant_no, b.distance, q.question
+                FROM best b
+                LEFT JOIN gata_chunk_questions q ON q.chunk_id = b.chunk_id AND q.question_no = b.variant_no
+                ORDER BY b.distance, b.chunk_id
+                LIMIT :chunks
                 """.formatted(cast, space.id());
     }
 

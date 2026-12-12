@@ -33,7 +33,8 @@ public final class TableRowSerializer {
      *
      * @param name        label and caption ("Table 7-83 Platform Main Panel Parts Breakdown"), or a
      *                    fallback such as "Table on page 2-333" for an uncaptioned table
-     * @param pages       printed page labels of the parts
+     * @param pages       printed page labels of the parts; blank labels are dropped, so a table of a
+     *                    document without pages (an authored file) has none and no "Page:" line
      * @param titles      headings printed over the columns ("Load (pounds)"), which give the column
      *                    names their meaning
      * @param columns     column names, one per column
@@ -43,7 +44,7 @@ public final class TableRowSerializer {
                         List<String> columns, List<NormalizedTable.Row> rows, @Nullable TableDescription description) {
 
         public Input {
-            pages = List.copyOf(pages);
+            pages = pages.stream().filter(p -> !p.isBlank()).toList(); // an authored table has no pages
             titles = List.copyOf(titles);
             columns = List.copyOf(columns);
             rows = List.copyOf(rows);

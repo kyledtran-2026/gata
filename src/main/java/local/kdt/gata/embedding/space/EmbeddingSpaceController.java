@@ -26,7 +26,7 @@ import java.util.List;
  * POST   /api/v1/embedding-spaces/{id}/check   runs a canary check now
  * POST   /api/v1/embedding-spaces/{id}/activate
  * POST   /api/v1/embedding-spaces/{id}/retire
- * DELETE /api/v1/embedding-spaces/{id}         a RETIRED space, with its index and vectors
+ * DELETE /api/v1/embedding-spaces/{id}         a RETIRED space, with its indexes and vectors
  * </pre>
  */
 @RestController
@@ -36,12 +36,13 @@ public class EmbeddingSpaceController {
     /**
      * @param configured true for the space of the model this instance is configured with; only it
      *                   can be checked or activated here
-     * @param indexValid null when the index does not exist
+     * @param indexNames its two HNSW indexes, content first
+     * @param indexValid true when both exist and are valid; null when either does not exist
      */
     public record SpaceView(short id, String name, String status, boolean configured, String fingerprint,
                             String modelId, String modelRevision, int dimension, String pooling, boolean normalized,
                             String documentTemplate, String queryTemplate, String canaryInstruction,
-                            String tokenizerSha256, int maxInputTokens, int specialTokens, String indexName,
+                            String tokenizerSha256, int maxInputTokens, int specialTokens, List<String> indexNames,
                             String indexPrecision, @Nullable Boolean indexValid, double minCanaryCosine,
                             Instant created, @Nullable Instant activatedAt, @Nullable Instant retiredAt,
                             @Nullable CheckView lastCheck) {
@@ -126,7 +127,7 @@ public class EmbeddingSpaceController {
                 s.fingerprint(), s.spec().modelId(), s.spec().modelRevision(), s.spec().dimension(),
                 s.spec().pooling().name(), s.spec().normalized(), s.spec().documentTemplate(), s.queryTemplate(),
                 s.canaryInstruction(), s.spec().tokenizerSha256(), s.maxInputTokens(), s.specialTokens(),
-                s.indexName(), s.indexPrecision().sqlType(), row.indexValid(), s.minCanaryCosine(), s.created(),
+                s.indexNames(), s.indexPrecision().sqlType(), row.indexValid(), s.minCanaryCosine(), s.created(),
                 s.activatedAt(), s.retiredAt(), row.lastCheck() == null ? null : CheckView.of(row.lastCheck(), List.of()));
     }
 }

@@ -1,0 +1,410 @@
+# Hypothetical questions (HyPE)
+
+How GATA generates the questions a technician would ask of each chunk (step 60, `q_and_a`), embeds them next to the chunk (step 70), and uses them in search. Package `local.kdt.gata.questions`; search changes in `local.kdt.gata.search`.
+
+A user's question and a passage from a manual are written differently, and embedding models cluster text by form as well as meaning. A question therefore lands closer to other questions than to the passage that answers it. Step 60 has the chat model write questions that each chunk answers. Step 70 embeds them as `QUESTION` variants of the chunk, so a query is also matched question to question. All the work happens at intake: GATA-CHAT still embeds one query and makes no LLM call.
+
+Background: HyPE (Vake, Vičič, Tošić, IEEE Access 2025) indexes only generated questions; QuOTE (arXiv 2502.10976) stores them next to their chunks, deduplicates hits by chunk, and found about 10–15 questions per chunk to work best. Gains are largest for questions about one fact or procedure, small where queries share many words with the text, and mixed for multi-hop questions. GATA keeps the content vectors and fuses the two retrievals with a weight, so the evaluation set decides how much questions count.
+
+## Settings
+
+| Where | Setting | Meaning |
+|---|---|---|
+| Extraction profile `questions` | `perChunk` (10) | Questions generated per chunk, most likely first. 0 turns the step off for the document family. At most 20 |
+| | `kinds` (`TEXT`, `FIGURE`, `TABLE_DESCRIPTION`) | Chunk kinds that get questions |
+| | `minTokens` (40) | Chunks whose text (header excluded) is shorter get none |
+| Project | `question-profile` | The question profile version the project's questions are written with; see *Question profiles* |
+| `gata.questions.*` | `default-profile` (`technician`) | Built-in question profile of a project that selects none |
+| | `max-tokens` (4096) | Output limit of one call, reasoning included; the answer itself is at most about 1,500 tokens |
+| | `max-concurrent-calls` (`${CHAT_CONCURRENCY:1}`) | Chat calls at once for questions, across all runs |
+| `gata.search.*` | `question-weight` (0.9) | Weight of the question list in fusion. 0: question vectors are not searched |
+| | `question-overfetch` (5) | Question rows fetched per candidate chunk before grouping by chunk |
+| Search request | `questionWeight` | Overrides `question-weight` for one request |
+| | `maxQuestions` | Only questions with `question_no ≤ N` are searched; for evaluation |
+| Release export | `maxQuestionsPerChunk` | Questions per chunk the release carries (`question_no ≤ N`) |
+
+**Why the count is split.** Intake runs once; its releases may go to a tablet and to a cloud deployment. Step 60 generates the larger number and each release carries the first N: 5 for a tablet, where the index must stay small, 10 elsewhere. The prompt asks for the most likely questions first, so the first 5 are the best 5. Raising the count later regenerates every set; lowering it trims.
+
+**Why `perChunk` is in the profile.** What remains for intake to decide depends on the content: a procedures manual answers more questions per chunk than a parts catalog. The profile already holds the chunking settings of each document family.
+
+```java
+/**
+ * Read by hypothetical question generation (step 60).
+ *
+ * @param perChunk  questions generated per chunk, most likely first; 0 turns the step off for this
+ *                  family. At most 20: recall falls when questions grow past about 15 per chunk.
+ * @param kinds     chunk kinds that get questions. TABLE_ROWS is left out by default: row lookups
+ *                  are part numbers and values, which keyword and trigram search find.
+ * @param minTokens chunks whose text has fewer tokens get none; a caption fragment yields
+ *                  questions it cannot answer
+ */
+public record Questions(int perChunk, Set<ChunkKind> kinds, int minTokens) {
+
+    public static final Questions DEFAULT = new Questions(10,
+            EnumSet.of(ChunkKind.TEXT, ChunkKind.FIGURE, ChunkKind.TABLE_DESCRIPTION), 40);
+    public static final Questions OFF = new Questions(0, Set.of(), 0);
+
+    public Questions {
+        if (perChunk < 0 || perChunk > 20) {
+            throw new IllegalArgumentException("questions.perChunk must be between 0 and 20");
+        }
+        if (minTokens < 0) {
+            throw new IllegalArgumentException("questions.minTokens must not be negative");
+        }
+        kinds = Set.copyOf(kinds);
+    }
+
+    public boolean enabled() {
+        return perChunk > 0 && !kinds.isEmpty();
+    }
+}
+```
+
+`ExtractionProfile` has a `Questions questions` component; a profile that does not set it gets `Questions.DEFAULT`.
+
+```yaml
+questions:
+  perChunk: 10
+  kinds: [TEXT, FIGURE, TABLE_DESCRIPTION]
+  minTokens: 40
+```
+
+## Generation (step 60)
+
+`QuestionStepHandler` reads the run's chunks from step 30 and the `questions` settings of the extraction profile the run recorded. What to delete, trim, keep, and make is decided by `QuestionPlan`, without the database or the model; the handler carries it out.
+
+1. **Off.** With `perChunk` 0 or no `kinds`, it deletes the run's question sets and returns done. The step stays in every step list; turning it on is a profile change.
+2. **Audience.** The run records its question profile in `gata_ingestion_runs.question_profile_id` on its first execution and keeps it through retries and `FAILED` refreshes, so one document is written for one audience. A `STALE` or `ALL` refresh takes the project's current profile: selecting another profile and refreshing from step 60 is how a run changes audience.
+3. **Selection.** Chunks of the profile's kinds whose text has at least `minTokens` tokens. Sets of chunks no longer selected are deleted.
+4. **Redo.** A selected chunk's set is deleted and made again when it `FAILED` (failed sets are retried on every execution, as image and table descriptions are), when the refresh says so (`STALE`: another model or prompt version; `ALL`: written before the refresh was requested), or when it was asked for fewer questions than `perChunk`.
+5. **Trim.** A `DONE` set asked for more than `perChunk` keeps its first `perChunk` questions, and records `perChunk` as asked for, so raising the count later regenerates it.
+6. **Reuse.** A chunk without a set gets a copy of the set of an earlier chunk of the same document with the same `embed_sha256`, model, and prompt version, when that set is `DONE` and was asked for at least `perChunk` questions. The first `perChunk` questions are copied, and `reused_from` names the source. A re-run of an unchanged document makes no chat calls. Chunks are rewritten by every step 30 attempt, so a refresh from step 30 or earlier finds sets only in earlier runs of the document, not in its own.
+7. **Generate.** The remaining chunks, on virtual threads behind the generator's fair semaphore of `max-concurrent-calls` permits. Each set is written in one transaction as it returns: the set row and its questions, replacing any earlier set of the chunk.
+
+Deleting a question, by any of these paths or by deleting its chunk, deletes its `QUESTION` vectors in every space through the trigger `gata_chunk_questions_drop_vector`, so no vector outlives the question it was made from.
+
+**Errors.** A chat server that is down stops the step with Retry; finished sets stay. An unusable answer (cut off twice, invalid JSON, no usable question) is stored as a `FAILED` set with its time and tokens, and the step continues: the chunk is still found by its content. A run without a recorded extraction profile fails.
+
+**Progress and details.** One progress item per generated chunk. Details: extraction and question profile, model, prompt version, `perChunk`, chunks, selected, skipped by kind and by length, generated, failed, reused, kept, trimmed, redone (failed, refresh, too few), deleted unselected, questions stored, output tokens, model time, duration.
+
+### Prompt
+
+The prompt has two parts. The **rules** are in the code and are the same for every project: they keep questions grounded in the passage, readable without it, and in the shape the schema and search expect. The **audience** comes from the project's question profile: who asks, what they ask about, and how they word it. A maintenance-manual collection and a law office's contracts share the rules and differ in the audience.
+
+A project cannot replace the rules. They are what keeps a question from asking about something the passage does not state, which would match user queries the chunk cannot answer; the output format is what the parser and the stored sets depend on.
+
+The model sees the chunk as it is embedded: the document line, the section path, the kind, and the text. It returns JSON through `LlmService.chatJson` with the schema below; the reasoning a model writes before answering is not stored.
+
+```java
+static final String SYSTEM_PROMPT = """
+        You write the questions people ask when they look up information in a collection of \
+        documents. You are given one passage from a document. Write questions that this passage answers.
+
+        Who asks, and what they ask about:
+        %s
+
+        Rules:
+        - Every question must be answered by the passage itself. Do not ask about anything the \
+        passage does not state.
+        - Write each question so it can be understood without the passage: name the subject, such \
+        as the system, component, procedure, party, agreement, clause, or condition. Never use \
+        pronouns such as "it", "this", or "they".
+        - Cover each distinct fact, step, condition, limit, obligation, or warning in the passage \
+        once. Do not repeat a question in other words.
+        - Vary the length and form. Use the passage's own terms, codes, and numbers in some \
+        questions and everyday wording in others.
+        - Write words whole even where the passage splits them across a line ("mainte nance").
+        - Put the questions the people described above are most likely to ask first.
+        - Write questions only, no answers.
+        - Write fewer questions than asked for when the passage does not support more.
+        %s""";
+
+/** Appended when the project gives example questions; they show style, not content to copy. */
+static final String EXAMPLES = """
+
+        Examples of how these people word questions (about other passages; do not copy them):
+        %s
+        """;
+
+static final String USER_PROMPT = """
+        Document: %s
+        Section: %s
+        Content type: %s
+
+        Passage:
+        ```
+        %s
+        ```
+
+        Write up to %d questions that this passage answers.
+        """;
+```
+
+Schema, built per call because `maxItems` is the requested count:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": { "type": "string", "minLength": 10, "maxLength": 300 }
+    }
+  },
+  "required": ["questions"],
+  "additionalProperties": false
+}
+```
+
+The prompt version is `PromptVersion.of(SYSTEM_PROMPT, EXAMPLES, USER_PROMPT, schemaWithoutCount, audience, examples)`. Selecting another question profile, or another version of it, changes the prompt version, so a `STALE` refresh from step 60 regenerates exactly the sets written with a different audience. The count is stored on the set, so changing `perChunk` is not a prompt change.
+
+### Question profiles
+
+The audience is kept the way extraction profiles are: a library of named, versioned YAML files per customer plus built-in ones, which a person lists, downloads, edits, saves under a new name or as the next version, and selects for a project.
+
+```yaml
+# question-profiles/technician.yaml (built-in)
+name: technician
+description: Technicians, operators, and maintainers using equipment manuals on the job
+audience: >
+  Technicians, operators, and maintainers of shipboard and industrial equipment who use
+  technical manuals on the job. They ask how to perform a procedure, what a setting, torque,
+  limit, or part number is, what a fault or indicator means, which login level or
+  qualification a task needs, where a control is, and what to do when something fails.
+  They write short, direct questions and use the manual's codes and part numbers.
+examples:
+  - What torque is applied to the PME hinge bolts?
+  - How do I recover the platform from a down overtravel condition?
+  - Which login level can use the NOFLY bypass on an upper stage elevator?
+```
+
+```yaml
+# question-profiles/legal.yaml (built-in)
+name: legal
+description: Attorneys and paralegals reviewing contracts, leases, and corporate agreements
+audience: >
+  Attorneys and paralegals reviewing contracts, leases, and corporate agreements. They ask
+  what a party is obligated or permitted to do, under what conditions an obligation applies
+  or ends, what the deadlines, notice periods, amounts, and caps are, how a term is defined,
+  which law governs, and what happens on breach or termination. They name the agreement and
+  the parties and use defined terms as the document capitalizes them.
+examples:
+  - What notice period does the tenant have to give before terminating the Master Lease?
+  - Is the Supplier's liability under the Services Agreement capped, and at what amount?
+  - Which state's law governs disputes under the Asset Purchase Agreement?
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Lowercase letters, digits, `.`, `_`, `-`; unique per owner together with the version |
+| `description` | Which collections the profile is for, shown when choosing one |
+| `audience` | Who asks, what they look up, how they word it; 1 to 1,500 characters. It describes people, not output: rules and format are fixed in the code |
+| `examples` | Up to 5 questions as those people write them, about any document. They set the wording better than a description does; the prompt says not to copy them |
+
+```java
+/** A parsed question profile; the YAML it came from is stored as written. */
+public record QuestionProfile(String name, String description, String audience, List<String> examples) {
+
+    public static final int MAX_EXAMPLES = 5;
+    public static final int MAX_AUDIENCE_CHARS = 1500;
+
+    public QuestionProfile {
+        audience = audience == null ? "" : audience.strip();
+        if (audience.isEmpty() || audience.length() > MAX_AUDIENCE_CHARS) {
+            throw new IllegalArgumentException("audience must be 1 to " + MAX_AUDIENCE_CHARS + " characters");
+        }
+        examples = examples == null ? List.of()
+                : examples.stream().filter(e -> e != null && !e.isBlank()).map(String::strip).toList();
+        if (examples.size() > MAX_EXAMPLES) {
+            throw new IllegalArgumentException("examples: at most " + MAX_EXAMPLES);
+        }
+    }
+
+    /** The system prompt with this audience; the examples block is added only when there are examples. */
+    public String systemPrompt() {
+        String shown = examples.isEmpty() ? "" : EXAMPLES.formatted(
+                examples.stream().map(e -> "- " + e).collect(Collectors.joining("\n")));
+        return SYSTEM_PROMPT.formatted(audience, shown);
+    }
+}
+```
+
+**Storage.** `gata_question_profiles` has the columns of `gata_extraction_profiles`: `id` (UUIDv7, a version), `customer_id` (null for built-ins), `name`, `version`, `description`, `source` (the YAML as submitted, comments included), `definition` (parsed, JSONB), `sha256` of the source, `builtin`, `created`. Rows are never changed; saving changed YAML under an existing name adds the next version, and saving the same YAML again returns the existing version. Built-ins are loaded from the classpath (`question-profiles/*.yaml`) at startup.
+
+The project's choice is `question_profile_id` in `gata_project_ingestion_settings`: a profile version, so a later edit of the profile does not change the project until it is selected. Null means `gata.questions.default-profile`. Step 60 records the version it uses on the run (see *Generation*), and each set records it too.
+
+**API**, matching the extraction profile endpoints:
+
+```
+POST   /api/v1/customers/{customerId}/question-profiles        YAML body: 201 new version, 200 same YAML saved before
+GET    /api/v1/customers/{customerId}/question-profiles        built-ins and the customer's own, newest version of each
+GET    /api/v1/question-profiles                               built-ins only
+POST   /api/v1/question-profiles/validate                      YAML body: every problem listed, nothing saved
+GET    /api/v1/question-profiles/{profileId}                   one version, parsed, with the system prompt it produces
+GET    /api/v1/question-profiles/{profileId}/source            the YAML as stored, to download and edit
+GET    /api/v1/projects/{projectId}/question-profile           the project's profile, or the default, with its query instruction
+PUT    /api/v1/projects/{projectId}/question-profile           {"profileId": "..."} or {"name": "legal"}
+DELETE /api/v1/projects/{projectId}/question-profile           back to the default
+```
+
+The project's choice is a resource of its own, not a field of the ingestion settings PUT: that PUT replaces every field it carries, so a client setting a hold point would have to repeat the question profile or silently return the project to the default.
+
+To start from a built-in: download its source, change `name` and the text, POST it as the customer's profile, and select it. Selecting by name takes the newest version visible to the project's customer, the customer's own before a built-in of the same name, and stores that version's id; selecting by id pins an exact version. Any profile visible to the customer is accepted. The project's profile is shown next to its query instruction: both describe the same users, one sentence for the embedding model and one paragraph for the chat model, and seeing them together keeps them consistent.
+
+A profile that a project or run references cannot be deleted, as with extraction profiles.
+
+Answers are cleaned before they are stored: whitespace collapsed, a leading number or bullet removed, exact duplicates (ignoring case) dropped, order kept. A set left empty is `FAILED`.
+
+### gata_chunk_question_sets
+
+One row per chunk that was given questions.
+
+| Column | Meaning |
+|---|---|
+| `chunk_id` | `gata_chunks.id`, primary key, `ON DELETE CASCADE` |
+| `ingestion_run_id` | Copied from the chunk, for the step's queries |
+| `status` | `DONE` or `FAILED` |
+| `requested` | `perChunk` when the set was made |
+| `generated` | Questions stored |
+| `question_profile_id` | Question profile version whose audience the set was written for |
+| `model`, `prompt_version` | What made the set |
+| `duration_ms`, `prompt_tokens`, `output_tokens`, `reasoning_chars` | Model time, tokens, and reasoning length; 0 and null for a copied set |
+| `reused_from` | Chunk of an earlier run whose set was copied; null when the model was called. No foreign key: the earlier run may be deleted |
+| `error` | Why a `FAILED` set failed |
+| `created` | When the set was written |
+
+### gata_chunk_questions
+
+| Column | Meaning |
+|---|---|
+| `chunk_id` | `gata_chunk_question_sets.chunk_id`, `ON DELETE CASCADE` |
+| `question_no` | 1..n, most likely first; equals `variant_no` of the question's vector |
+| `question` | The question |
+| `question_sha256` | SHA-256 of `question`, for vector reuse |
+
+Primary key `(chunk_id, question_no)`. Deleting a chunk deletes its set and questions; step 60 deletes the matching `QUESTION` vectors itself, because a vector row references the chunk, not the question.
+
+### Model
+
+Questions are written by the configured chat model (`gata.llm.chat`, `gemma-4-31B-it-Q3_K_M`), the one that writes table descriptions. Writing questions about a passage of a few hundred tokens is reading and following instructions, not long reasoning, and a second model would compete with the chat, vision, and embedding models for the same GPU. Each set records its model and prompt version, so another model is a configuration change followed by a `STALE` refresh from step 60.
+
+### Preview
+
+```
+GET  /api/v1/chunks/{chunkId}/question-preview?profileId=...&perChunk=10
+POST /api/v1/chunks/{chunkId}/question-preview?perChunk=10     YAML body: an unsaved question profile
+GET  /api/v1/projects/{projectId}/question-preview/sample?perKind=6
+```
+
+The first two return the questions the current model writes for the chunk, with the model, prompt version, time, prompt and output tokens, and the length of the model's reasoning, and store nothing. Without `profileId` the GET uses the project's selected profile; without `perChunk`, the count of the extraction profile the chunk's run recorded. Each response also says whether step 60 would generate for the chunk under that extraction profile and, if not, why (questions off, kind not selected, text below `minTokens`). The sample returns up to `perKind` random active chunks of each kind, because a plain random sample of a manual is mostly text and table rows.
+
+`scripts/preview-questions.ps1` previews a sample and writes the chunks, their passages, and their questions to a Markdown file with a checkbox per question, and the average time and output tokens per chunk. This is how a profile is tuned and a model judged before a collection is processed: try a draft on a few chunks with the POST, save the one that reads right, and select it.
+
+### Adding questions to finished runs
+
+A run that finished with step 60 off is caught up with a refresh:
+
+```
+POST /api/v1/runs/{runId}/refresh?fromStep=60&mode=STALE
+```
+
+The refresh runs steps 60, 70, and 100 again. Step 60 generates sets only for chunks that have none. Step 70 keeps every content vector and embeds only the new questions. The run stays the document's active run throughout, so its chunks stay searchable, and each question vector is searchable as soon as it is stored. The profile must have `perChunk` above 0 when the refresh runs.
+
+`POST /api/v1/projects/{projectId}/refresh?fromStep=60&mode=STALE` requests the refresh for the active run of every document in the project, so a collection gets its questions without a call per run. Each run is requested on its own, with the same checks as the single-run refresh. A document is skipped, with its reason, when it has no completed run yet, when its run is not `DONE` or `FAILED`, or when its document type's step list lacks `fromStep`; the other runs go ahead. The call answers 202 with the project, step, mode, the number of documents, the runs requested (run, document, file name) and the documents skipped (document, file name, run or null, reason). It answers 404 for an unknown or deleted project and 400 for `mode=NONE` or a step at or before parsing; `fromStep` has no default. Repeating the call later picks up the runs that were skipped as busy. The worker then processes the requested runs like any pending run, so a large project takes as long as its question generation does (hours per manual with a 31B model on one GPU).
+
+## Embeddings (step 70)
+
+`EmbeddingStepHandler` embeds questions with the chunks: pending rows are content vectors and question vectors that do not exist yet.
+
+- **Input.** A question is embedded alone, through the space's document template. The query instruction belongs to the project and changes without re-embedding anything; embedding questions with it would tie stored vectors to it.
+- **Row.** `variant = 'QUESTION'`, `variant_no = question_no`.
+- **Reuse.** A question vector is copied from any earlier question with the same `question_sha256` in the same space: a vector depends only on its text and the space, so a question shared by two chunks or two documents is embedded once.
+- **Budget and checks.** The same as for content: token budget, finite values, normalization.
+- **Complete.** The step completes when every chunk has its content vector and every stored question its vector. `gata_run_embeddings` counts content and question vectors together in `vectors`, `embedded`, `reused`, and `kept`, and records `questions` and `question_vectors` apart.
+- **Activation.** A space is activated only when every active chunk and every question of an active chunk has its vector in it; the backfill embeds both.
+
+### Indexes
+
+Each space has two partial HNSW indexes, created and dropped by `EmbeddingSpaceService`:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS gata_chunk_embeddings_s1_content_hnsw
+    ON gata_chunk_embeddings USING hnsw ((embedding::halfvec(1024)) halfvec_cosine_ops)
+    WITH (m = 16, ef_construction = 64)
+    WHERE space_id = 1 AND active AND variant = 'CONTENT';
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS gata_chunk_embeddings_s1_question_hnsw
+    ON gata_chunk_embeddings USING hnsw ((embedding::halfvec(1024)) halfvec_cosine_ops)
+    WITH (m = 16, ef_construction = 64)
+    WHERE space_id = 1 AND active AND variant = 'QUESTION';
+```
+
+With 10 questions per chunk, content is one row in eleven. One index over both would make a content search walk about eleven times as many entries to find its `k`; two indexes hold the same rows in total and each search reads only its own.
+
+## Search
+
+Content and question vectors are two retrievals, fused with keyword search by weighted reciprocal rank fusion:
+
+```
+score(chunk) = 1 / (k + contentRank) + w_question / (k + questionRank) + 1 / (k + keywordRank)
+```
+
+A chunk absent from a list gets nothing from it. A chunk found by its content and its questions scores from both, so a question the chunk does not really answer cannot promote it alone.
+
+**Question retrieval.** One chunk has several questions, so the question list fetches `candidates × question-overfetch` rows and keeps each chunk once, at its best distance, before ranking:
+
+```sql
+WITH hits AS MATERIALIZED (
+    SELECT e.chunk_id, e.variant_no,
+           e.embedding::halfvec(1024) <=> CAST(:query AS halfvec(1024)) AS distance
+    FROM gata_chunk_embeddings e
+    WHERE e.space_id = 1 AND e.active AND e.variant = 'QUESTION'
+      AND e.project_id = ANY (CAST(:projects AS uuid[]))
+      AND e.variant_no <= :maxQuestions
+    ORDER BY e.embedding::halfvec(1024) <=> CAST(:query AS halfvec(1024))
+    LIMIT :rows
+)
+SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
+FROM hits
+ORDER BY chunk_id, distance
+```
+
+The caller orders by distance and keeps `candidates` chunks. The content query is the same with `variant = 'CONTENT'` and no grouping. `variant` is a literal in both, so each matches its own index.
+
+**The weight.** With `rrfK` 60, a chunk found only through a question at rank 1 scores like content rank:
+
+| `question-weight` | Content rank equal to a question-only rank 1 | Effect |
+|---|---|---|
+| 1.0 | 1 | Questions count as much as content |
+| 0.9 | ~8 | Question-only chunks still reach the top 10 |
+| 0.8 | ~16 | Questions mostly reorder content hits |
+| 0.5 | ~62 | Questions only reorder chunks that content search found |
+| 0 | — | The question scan does not run |
+
+**Modes.** `VECTOR` fuses the content and question lists; with weight 0 it is content distance alone. `KEYWORD` is unchanged. `HYBRID` fuses all three.
+
+**Results.** `SearchHit` carries `contentRank`, `questionRank`, `keywordRank`, and `matchedQuestion`, the text of the closest question, so a result shows how it was found.
+
+## Evaluation
+
+`POST /api/v1/search/evaluate` accepts `questionWeights` and `maxQuestions` lists and scores every combination from one retrieval per question:
+
+```yaml
+questionWeights: [0, 0.8, 0.9, 1.0]
+maxQuestions: [5, 10]
+```
+
+Weight 0 is the content-only baseline. `maxQuestions: 5` measures what a tablet release with 5 questions per chunk would retrieve.
+
+## Releases to GATA-CHAT
+
+A release carries `gata_chunk_questions` and the `QUESTION` vectors with `question_no ≤ maxQuestionsPerChunk`, and its manifest records `maxQuestionsPerChunk`, the model, and the prompt version. GATA-CHAT ignores `question-weight` when the release carries no questions.
+
+## Open points
+
+- **Question filtering.** Every question and its chunk have vectors, so a question whose cosine to its own chunk falls below a threshold could be dropped at step 70 as one the chunk does not answer. Measured against the evaluation set before it is used.
+- **Near-duplicates.** Questions of one chunk that are nearly identical in embedding space could be pruned to keep the index smaller.
+- **Header with the question.** Embedding the question after the chunk's document line could help questions that name the system only loosely; the prompt's rule to name the equipment is meant to make that unnecessary.
+- **Summaries.** Step 50's section and chapter summary chunks can get questions through `kinds` once they exist.

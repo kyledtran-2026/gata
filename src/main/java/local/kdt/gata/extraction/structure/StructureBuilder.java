@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Turns a MinerU content list into a {@link StructuredDocument}.
+ * Turns a content list into a {@link StructuredDocument}.
  *
  * <p>Text rules come from {@link DocumentConventions}; this class applies the rules that hold for
  * every document, all learned from MinerU's output:
@@ -53,6 +53,10 @@ import java.util.stream.Collectors;
  * <li>A chapter or appendix whose heading MinerU missed is opened where the page labels change
  *     prefix ("J-40" to "K-1"), if the new prefix recurs on the next pages and comes later in order.</li>
  * </ul>
+ *
+ * <p>A content list step 21 wrote from a Markdown, text, CSV, or spreadsheet file
+ * ({@link ContentList#authored()}) gives a document without pages: its blocks are all on page 0
+ * and have no boxes, so the layout rules above leave them alone.
  */
 public final class StructureBuilder {
 
@@ -181,7 +185,9 @@ public final class StructureBuilder {
             }
             Section root = stack.getFirst().freeze();
             reportIncompleteTables(root);
-            return new StructuredDocument(documentTitle(), documentId(), conventions.name(), root, pageLabels, diagnostics);
+            // A Markdown, text, CSV, or spreadsheet file has no pages; step 21 puts it all on page 0.
+            return new StructuredDocument(documentTitle(), documentId(), conventions.name(), root, pageLabels, diagnostics,
+                    !list.authored());
         }
 
         /** Handles body block {@code i}; returns the index of the last block consumed. */

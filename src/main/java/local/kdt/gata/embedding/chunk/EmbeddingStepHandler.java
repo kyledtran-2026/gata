@@ -1,6 +1,7 @@
 package local.kdt.gata.embedding.chunk;
 
-import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.PendingChunk;
+import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.Counts;
+import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.PendingVector;
 import local.kdt.gata.embedding.chunk.ChunkEmbeddingRepository.RunRecord;
 import local.kdt.gata.embedding.space.CheckContext;
 import local.kdt.gata.embedding.space.EmbeddingSpace;
@@ -27,26 +28,32 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Step 70: embed the run's chunks into the configured model's embedding space.
+ * Step 70: embed the run's chunks, and the questions step 60 wrote for them, into the configured
+ * model's embedding space.
  *
  * <ol>
  * <li><b>Space.</b> The configured model's space, registered here if startup could not (server
  *     down in WARN mode). A BUILDING space of another model is not served by this instance and is
- *     skipped: the backfill fills it, and activating it is refused while chunks lack vectors there.</li>
+ *     skipped: the backfill fills it, and activating it is refused while vectors are missing there.</li>
  * <li><b>Canary check.</b> Before anything is stored. A server that no longer reproduces the space's
  *     vectors (other weights, quantization, server version) fails the step: retrying cannot fix it,
  *     and storing its vectors would mix two models in one space.</li>
  * <li><b>Refresh.</b> Vectors of a space do not go stale: its identity is fixed and the canary check
  *     proves the server. A refresh ALL deletes the run's vectors stored before it was requested and
- *     embeds them again without reuse; STALE and FAILED keep every vector.</li>
- * <li><b>Reuse.</b> Chunks whose embedded text matches an earlier chunk of the document get that
- *     chunk's vector, so a re-run of an unchanged document makes no model calls.</li>
- * <li><b>Embed.</b> The rest, batch by batch, each batch stored as it returns ({@link ChunkEmbedder}).</li>
+ *     embeds them again without reuse; STALE and FAILED keep every vector. A question step 60
+ *     regenerated has lost its vector already (trigger gata_chunk_questions_drop_vector), so it is
+ *     pending like any new one.</li>
+ * <li><b>Reuse.</b> A chunk whose embedded text matches an earlier chunk of the document, and a
+ *     question whose text matches any earlier question, get that vector, so a re-run of an
+ *     unchanged document makes no model calls.</li>
+ * <li><b>Embed.</b> The rest, content and questions in the same batches, each batch stored as it
+ *     returns ({@link ChunkEmbedder}).</li>
  * <li><b>Record.</b> gata_run_embeddings: the check passed, the build, and the counts.</li>
  * </ol>
  *
- * <p>A chunk over the model's token budget fails the step before any request, naming the chunk:
- * the chunker guarantees the budget, so this is a bug to fix rather than a 400 to retry.
+ * <p>An input over the model's token budget fails the step before any request, naming it: the
+ * chunker guarantees the budget and questions are a sentence, so this is a bug to fix rather than
+ * a 400 to retry.
  */
 @Component
 public class EmbeddingStepHandler implements StepHandler {
@@ -95,32 +102,40 @@ public class EmbeddingStepHandler implements StepHandler {
             Refresh refresh = refreshes.forRun(ctx.runId());
             int deleted = refresh.mode() == Refresh.Mode.ALL
                     ? repository.deleteBefore(ctx.runId(), space.id(), refresh.requestedAt()) : 0;
-            int kept = repository.counts(ctx.runId(), space.id())[1];
+            int kept = repository.counts(ctx.runId(), space.id()).vectors();
             int reused = refresh.mode() == Refresh.Mode.ALL ? 0 : repository.copyReusable(ctx.runId(), space.id());
 
-            List<PendingChunk> pending = repository.pending(ctx.runId(), space.id());
-            String oversized = oversized(pending, space.budget(tokens), space.spec().tokenizerSha256(), tokens);
+            String spaceTokenizer = space.spec().tokenizerSha256();
+            List<PendingVector> pending = repository.pending(ctx.runId(), space.id()).stream()
+                    .map(v -> v.counted(tokens, spaceTokenizer))
+                    .toList();
+            String oversized = oversized(pending, space.budget(tokens));
             if (oversized != null) {
                 return StepResult.fail(oversized);
             }
             StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, embedder.batches(pending.size()));
             ChunkEmbedder.Result result = embedder.embed(space, pending, tracker, ctx.leaseHeld());
 
-            int[] counts = repository.counts(ctx.runId(), space.id());
-            if (counts[1] < counts[0]) {
-                // A chunk without a vector after a full attempt: step 30 replaced the chunks meanwhile.
-                return StepResult.retry((counts[0] - counts[1]) + " of " + counts[0] + " chunks still have no vector"
-                        + " in embedding space " + space.id() + "; the chunks changed during the attempt");
+            Counts counts = repository.counts(ctx.runId(), space.id());
+            if (!counts.complete()) {
+                // Something without a vector after a full attempt: step 30 or 60 replaced it meanwhile.
+                return StepResult.retry("After the attempt " + (counts.chunks() - counts.contentVectors()) + " of "
+                        + counts.chunks() + " chunks and " + (counts.questions() - counts.questionVectors()) + " of "
+                        + counts.questions() + " questions still have no vector in embedding space " + space.id()
+                        + "; they changed during the attempt");
             }
             Instant finished = Instant.now();
-            int embedded = counts[1] - reused - kept;
+            int embedded = counts.vectors() - reused - kept;
             repository.record(new RunRecord(ctx.runId(), space.id(), check.id(), version.version(), started, finished,
-                    counts[0], counts[1], embedded, reused, kept, result.inputTokens()));
+                    counts.chunks(), counts.vectors(), embedded, reused, kept, result.inputTokens(), counts.questions(),
+                    counts.questionVectors()));
 
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("space", space.id() + " " + space.name());
             details.put("spaceStatus", space.status().name());
-            details.put("chunks", counts[0]);
+            details.put("chunks", counts.chunks());
+            details.put("questions", counts.questions());
+            details.put("vectors", counts.vectors());
             details.put("embedded", embedded);
             details.put("reused", reused);
             details.put("kept", kept);
@@ -131,8 +146,9 @@ public class EmbeddingStepHandler implements StepHandler {
                 details.put("skippedSpaces", skipped);
             }
             details.put("durationMs", finished.toEpochMilli() - started.toEpochMilli());
-            LOG.info("Run {}: {} chunks in embedding space {} ({}): {} embedded, {} reused, {} kept, {} tokens",
-                    ctx.runId(), counts[0], space.id(), space.name(), embedded, reused, kept, result.inputTokens());
+            LOG.info("Run {}: {} chunks and {} questions in embedding space {} ({}): {} vectors embedded, {} reused,"
+                            + " {} kept, {} tokens", ctx.runId(), counts.chunks(), counts.questions(), space.id(),
+                    space.name(), embedded, reused, kept, result.inputTokens());
             return StepResult.done(details);
         } catch (LlmException e) {
             return switch (e) {
@@ -151,16 +167,19 @@ public class EmbeddingStepHandler implements StepHandler {
     }
 
     /**
-     * The first chunk over the budget, as a failure message; null when all fit. A chunk counted by
-     * another tokenizer than the space's is counted again, because its stored count does not apply.
+     * The first input over the budget, as a failure message; null when all fit.
+     *
+     * @param counted pending vectors counted by the space's tokenizer ({@link PendingVector#counted})
      */
-    static @Nullable String oversized(List<PendingChunk> pending, int budget, String spaceTokenizer, TokenCounter tokens) {
-        for (PendingChunk c : pending) {
-            int count = c.tokenizerSha256().equals(spaceTokenizer) ? c.tokenCount() : tokens.count(c.embedText());
-            if (count > budget) {
-                return "Chunk " + c.ordinal() + " has " + count + " tokens, over the embedding model's budget of "
-                        + budget + ". Step 30 keeps chunks within the budget, so this is a chunker problem: rerun step 30"
-                        + " after fixing it.";
+    static @Nullable String oversized(List<PendingVector> counted, int budget) {
+        for (PendingVector v : counted) {
+            if (v.tokenCount() > budget) {
+                return v.label() + " has " + v.tokenCount() + " tokens, over the embedding model's budget of " + budget
+                        + (v.variant() == EmbeddingSpace.Variant.CONTENT
+                        ? ". Step 30 keeps chunks within the budget, so this is a chunker problem: rerun step 30 after"
+                        + " fixing it."
+                        : ". Questions are at most 300 characters, so this is a step 60 problem: rerun step 60 after"
+                        + " fixing it.");
             }
         }
         return null;
