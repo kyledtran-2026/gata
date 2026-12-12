@@ -72,6 +72,12 @@ import java.util.stream.Collectors;
  * none and the table has a Figure label, it is linked to the image with the same label and sheet
  * nearest to it, at most {@value #MAX_FIGURE_LINK_PAGES} pages away.
  *
+ * <p><b>Authored files.</b> Every table of a list step 21 wrote (Markdown, CSV, spreadsheet) is a
+ * real table: REAL_COMPLETE, or LAYOUT when it has no cells. The rules above guess what a grid on a
+ * printed page is; an author who wrote a table made it one, and a small sheet listing drawings
+ * (DRAWN, CHECKED, SCALE columns) is data, not a title block. Its first row is its header, which
+ * step 27 passes on to {@link TableNormalizer}.
+ *
  * <p><b>Pages.</b> A table's page list holds the printed labels of its parts. A document without
  * pages (an authored file) has none, so its tables have an empty list rather than "1".
  */
@@ -111,7 +117,7 @@ public final class TableClassifier {
         for (StructuredDocument.SectionPath path : doc.sections()) {
             for (Unit unit : path.section().units()) {
                 if (unit instanceof Unit.Table t) {
-                    out.add(table(t, doc, pages, breadcrumbs));
+                    out.add(table(t, doc, pages, breadcrumbs, list.authored()));
                 }
             }
         }
@@ -142,8 +148,9 @@ public final class TableClassifier {
 
     // ---------------------------------------------------------------- tables
 
+    /** @param authored the table is from a list step 21 wrote; see the class comment */
     private static TableCandidate table(Unit.Table t, StructuredDocument doc, Map<Integer, PageFacts> pages,
-                                        Map<Integer, String> breadcrumbs) {
+                                        Map<Integer, String> breadcrumbs, boolean authored) {
         int page = t.firstPage();
         PageFacts facts = pages.getOrDefault(page, PageFacts.EMPTY);
         String label = doc.pageLabel(page);
@@ -159,7 +166,11 @@ public final class TableClassifier {
         List<String> reasons = new ArrayList<>();
         TableCategory category;
         FigureRef figure = null;
-        if (signals.titleBlockTerms().size() >= TITLE_BLOCK_MIN_TERMS && t.table().rowCount() <= TITLE_BLOCK_MAX_ROWS) {
+        if (authored) {
+            category = t.table().isEmpty() ? TableCategory.LAYOUT : TableCategory.REAL_COMPLETE;
+            reasons.add(t.table().isEmpty() ? "Authored table without cells"
+                    : "Authored table (Markdown or spreadsheet): a data table, header in its first row");
+        } else if (signals.titleBlockTerms().size() >= TITLE_BLOCK_MIN_TERMS && t.table().rowCount() <= TITLE_BLOCK_MAX_ROWS) {
             category = TableCategory.DRAWING;
             reasons.add("Drawing title-block terms in the cells: " + String.join(", ", signals.titleBlockTerms()));
             figure = facts.figureRef();

@@ -1,0 +1,7 @@
+sep=;
+Fitting;Thread;Torque (N·m);Tolerance (N·m);Lubricant
+Pump outlet;3/4-16 UNF;40,7;±2,0;MIL-PRF-83282
+Pump inlet;1 1/16-12 UN;67,8;±3,4;MIL-PRF-83282
+Case drain;7/16-20 UNF;17,0;±1,0;MIL-PRF-83282
+Filter bowl;2 1/4-12 UN;37,3;±3,4;None
+Reservoir drain valve;9/16-18 UNF;24,4;±1,4;MIL-PRF-83282

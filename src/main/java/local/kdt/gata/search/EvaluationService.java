@@ -9,26 +9,35 @@ import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
- * Scores retrieval against a question set: for each question and mode, the rank of the first chunk
- * that answers it, and per mode the hit rate at 1, 3, 5, 10 and k and the mean reciprocal rank.
+ * Scores retrieval against a question set: for each question and setting, the rank of the first
+ * chunk that answers it, and per setting the hit rate at 1, 3, 5, 10 and k and the mean
+ * reciprocal rank.
  * <p>
- * Each question is retrieved once (every list, at the hybrid candidate depth) and all modes are
- * ranked from that, so VECTOR, KEYWORD and HYBRID are compared on the same candidates and the
- * query is embedded once. Questions are searched with {@code gata.search.question-weight} and
- * every stored question per chunk. The report carries what the numbers depend on (space
- * fingerprint, instruction hashes, chunker versions, k, fusion constant, question weight), so two
- * reports can be compared knowing what changed between them.
+ * A setting is a mode with a question weight and a question count; the set's modes,
+ * {@code questionWeights}, and {@code maxQuestions} form the grid (see {@link #settings}). Each
+ * question is retrieved once: the query is embedded once, content and keywords are read once at
+ * the hybrid candidate depth, and questions once per count. Every setting is ranked from those
+ * lists, so settings are compared on the same candidates.
+ * <p>
+ * When questions carry groups, the same ranks are also summarized per group (see {@link #groups}),
+ * so PDF and authored content are compared on one grid and one retrieval.
+ * <p>
+ * The report carries what the numbers depend on (space fingerprint, instruction hashes, chunker
+ * versions, k, fusion constant, the grid), so two reports can be compared knowing what changed
+ * between them.
  */
 @Service
 public class EvaluationService {
@@ -36,30 +45,78 @@ public class EvaluationService {
     static final int DEFAULT_K = 20;
     static final int MAX_QUESTIONS = 1000;
     static final int TOP_SHOWN = 3;
+    /** Weights and counts per evaluation; each count adds a question query per question. */
+    static final int MAX_WEIGHTS = 8;
+    static final int MAX_COUNTS = 4;
+    /** The group of questions that have none, reported only when other questions have one. */
+    static final String UNGROUPED = "(ungrouped)";
 
     /**
-     * @param questionWeight weight of the generated-question list; 0 when questions were not searched
-     * @param maxQuestions   questions per chunk searched
+     * One point of the grid.
+     *
+     * @param name           "HYBRID w0.9 q10", "VECTOR w0", "KEYWORD": the key of the report's maps
+     * @param questionWeight 0 when questions are not searched
+     * @param maxQuestions   questions per chunk searched; 0 when questions are not searched
      */
-    public record Context(List<UUID> projects, int k, int rrfK, double questionWeight, int maxQuestions,
-                          @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
+    public record Setting(String name, SearchMode mode, double questionWeight, int maxQuestions) {
+
+        static Setting of(SearchMode mode, double weight, int count) {
+            if (mode == SearchMode.KEYWORD) {
+                return new Setting("KEYWORD", mode, 0, 0);
+            }
+            if (weight == 0) {
+                return new Setting(mode + " w0", mode, 0, 0);
+            }
+            return new Setting(mode + " w" + BigDecimal.valueOf(weight).stripTrailingZeros().toPlainString()
+                    + " q" + count, mode, weight, count);
+        }
+
+        boolean searchesQuestions() {
+            return maxQuestions > 0;
+        }
+    }
+
+    public record Context(List<UUID> projects, int k, int rrfK, List<Double> questionWeights,
+                          List<Integer> maxQuestions, @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
                           List<String> chunkerVersions) {
     }
 
-    /** A result as the report shows it: enough to see why it was (not) relevant. */
-    public record ShownHit(int rank, String document, List<String> pages, String section, String kind,
-                           boolean relevant) {
+    public record SettingSummary(Setting setting, ModeSummary scores) {
     }
 
     /**
-     * @param firstRelevant per mode, rank of the first relevant chunk; 0 when none in the top k
-     * @param top           per mode, the first results
+     * Every setting's scores over the questions of one group.
+     *
+     * @param group     the questions' group, or {@link #UNGROUPED}
+     * @param questions how many questions the group has
+     * @param summary   one entry per setting, in grid order
      */
-    public record QuestionReport(String id, String question, Map<SearchMode, Integer> firstRelevant,
-                                 Map<SearchMode, List<ShownHit>> top) {
+    public record GroupSummary(String group, int questions, List<SettingSummary> summary) {
     }
 
-    public record EvaluationReport(Context context, Map<SearchMode, ModeSummary> summary,
+    /**
+     * A result as the report shows it: enough to see why it was (not) relevant.
+     *
+     * @param matchedQuestion the generated question that ranked it, when the question list did
+     */
+    public record ShownHit(int rank, String document, List<String> pages, String section, String kind,
+                           boolean relevant, @Nullable String matchedQuestion) {
+    }
+
+    /**
+     * @param group         the question's group; null when it has none
+     * @param firstRelevant per setting name, rank of the first relevant chunk; 0 when none in the top k
+     * @param top           per setting name, the first results
+     */
+    public record QuestionReport(String id, String question, @Nullable String group,
+                                 Map<String, Integer> firstRelevant, Map<String, List<ShownHit>> top) {
+    }
+
+    /**
+     * @param summary every setting over every question
+     * @param groups  the same per group; empty when no question has a group
+     */
+    public record EvaluationReport(Context context, List<SettingSummary> summary, List<GroupSummary> groups,
                                    List<QuestionReport> questions, long tookMs) {
     }
 
@@ -90,60 +147,161 @@ public class EvaluationService {
         List<Question> questions = validate(set);
         List<SearchMode> modes = set.modes() == null || set.modes().isEmpty() ? List.of(SearchMode.values())
                 : List.copyOf(new LinkedHashSet<>(set.modes()));
-        // Validates projects and k with the search rules and fills the question defaults; the text is a placeholder.
+        // Validates projects and k with the search rules and gives the default weight; the text is a placeholder.
         SearchService.Query base = search.query("evaluate", set.projects(), SearchMode.HYBRID,
                 set.k() == null ? DEFAULT_K : set.k(), null, null);
         int k = base.limit();
-        double questionWeight = base.questionWeight();
+        List<Double> weights = weights(set.questionWeights(), base.questionWeight());
+        List<Integer> counts = counts(set.maxQuestions());
+        List<Setting> settings = settings(modes, weights, counts);
+        Set<Integer> questionCounts = new TreeSet<>();
+        settings.stream().filter(Setting::searchesQuestions).forEach(s -> questionCounts.add(s.maxQuestions()));
         // VECTOR alone needs no keyword list and KEYWORD alone needs no embedding.
         SearchMode retrieveMode = modes.contains(SearchMode.HYBRID)
                 || modes.contains(SearchMode.VECTOR) && modes.contains(SearchMode.KEYWORD) ? SearchMode.HYBRID
                 : modes.getFirst();
-        int candidates = search.candidates(SearchMode.HYBRID, questionWeight, k);
+        int candidates = search.candidates(SearchMode.HYBRID, 0, k);
 
-        Map<SearchMode, List<Integer>> ranks = new EnumMap<>(SearchMode.class);
-        modes.forEach(m -> ranks.put(m, new ArrayList<>()));
+        Map<String, List<Integer>> ranks = new LinkedHashMap<>();
+        settings.forEach(s -> ranks.put(s.name(), new ArrayList<>()));
         List<QuestionReport> reports = new ArrayList<>();
-        SearchService.Retrieval last = null;
+        SearchService.Retrievals last = null;
         for (Question q : questions) {
-            SearchService.Retrieval retrieval = search.retrieve(q.question().strip(), base.projectIds(), retrieveMode,
-                    candidates, questionWeight, base.maxQuestions());
-            last = retrieval;
-            Map<SearchMode, List<Rrf.Fused>> ranked = new EnumMap<>(SearchMode.class);
+            SearchService.Retrievals retrievals = search.retrieveAll(q.question().strip(), base.projectIds(),
+                    retrieveMode, candidates, questionCounts);
+            last = retrievals;
+            Map<Setting, List<Rrf.Fused>> ranked = new LinkedHashMap<>();
+            Map<Setting, Map<UUID, String>> matched = new LinkedHashMap<>();
             Set<UUID> ids = new HashSet<>();
-            for (SearchMode mode : modes) {
-                List<Rrf.Fused> list = SearchService.rank(mode, retrieval, k, search.rrfK(), questionWeight);
-                ranked.put(mode, list);
+            for (Setting s : settings) {
+                SearchService.Retrieval retrieval = retrievals.forMax(s.maxQuestions());
+                List<Rrf.Fused> list = SearchService.rank(s.mode(), retrieval, k, search.rrfK(), s.questionWeight());
+                ranked.put(s, list);
+                matched.put(s, SearchService.matchedQuestions(retrieval));
                 list.forEach(f -> ids.add(f.chunkId()));
             }
             Map<UUID, ChunkDetail> details = repository.details(ids);
-            Map<SearchMode, Integer> first = new EnumMap<>(SearchMode.class);
-            Map<SearchMode, List<ShownHit>> top = new EnumMap<>(SearchMode.class);
-            for (SearchMode mode : modes) {
-                List<ChunkDetail> chunks = ranked.get(mode).stream().map(f -> details.get(f.chunkId()))
-                        .filter(d -> d != null).toList();
+            Map<String, Integer> first = new LinkedHashMap<>();
+            Map<String, List<ShownHit>> top = new LinkedHashMap<>();
+            for (Setting s : settings) {
+                List<Rrf.Fused> list = ranked.get(s).stream().filter(f -> details.containsKey(f.chunkId())).toList();
+                List<ChunkDetail> chunks = list.stream().map(f -> details.get(f.chunkId())).toList();
                 int rank = Relevance.firstRelevant(chunks, q.expect());
-                first.put(mode, rank);
-                ranks.get(mode).add(rank);
+                first.put(s.name(), rank);
+                ranks.get(s.name()).add(rank);
                 List<ShownHit> shown = new ArrayList<>();
                 for (int i = 0; i < Math.min(TOP_SHOWN, chunks.size()); i++) {
                     ChunkDetail d = chunks.get(i);
+                    String question = list.get(i).questionRank() > 0 ? matched.get(s).get(d.chunkId()) : null;
                     shown.add(new ShownHit(i + 1, d.document(), d.pageLabels(), d.sectionPath(), d.kind(),
-                            Relevance.relevant(d, q.expect())));
+                            Relevance.relevant(d, q.expect()), question));
                 }
-                top.put(mode, shown);
+                top.put(s.name(), shown);
             }
-            reports.add(new QuestionReport(q.id(), q.question(), first, top));
+            reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, top));
         }
-        Map<SearchMode, ModeSummary> summary = new LinkedHashMap<>();
-        modes.forEach(m -> summary.put(m, Relevance.summarize(ranks.get(m), k)));
-        Context context = new Context(base.projectIds(), k, search.rrfK(), questionWeight, base.maxQuestions(),
-                last == null || last.space() == null ? null : SpaceInfo.of(last.space()),
-                last == null ? List.of() : last.instructions(), repository.chunkerVersions(base.projectIds()));
-        return new EvaluationReport(context, summary, reports, (System.nanoTime() - start) / 1_000_000);
+        List<SettingSummary> summary = settings.stream()
+                .map(s -> new SettingSummary(s, Relevance.summarize(ranks.get(s.name()), k))).toList();
+        SearchService.Retrieval lastBase = last == null ? null : last.base();
+        Context context = new Context(base.projectIds(), k, search.rrfK(), weights, counts,
+                lastBase == null || lastBase.space() == null ? null : SpaceInfo.of(lastBase.space()),
+                lastBase == null ? List.of() : lastBase.instructions(), repository.chunkerVersions(base.projectIds()));
+        return new EvaluationReport(context, summary, groups(questions, settings, ranks, k), reports,
+                (System.nanoTime() - start) / 1_000_000);
     }
 
-    /** Every question needs text and an expectation; ids are filled ("q1") and must be unique. */
+    /**
+     * The scores per group, from the ranks already computed: {@code ranks} holds, per setting
+     * name, one first-relevant rank per question in question order. Groups come in the order they
+     * first appear in the set, with {@link #UNGROUPED} last; empty when no question has a group,
+     * since the overall summary already says everything.
+     */
+    static List<GroupSummary> groups(List<Question> questions, List<Setting> settings,
+                                     Map<String, List<Integer>> ranks, int k) {
+        if (questions.stream().allMatch(q -> q.group() == null)) {
+            return List.of();
+        }
+        Map<String, List<Integer>> members = new LinkedHashMap<>();
+        List<Integer> ungrouped = new ArrayList<>();
+        for (int i = 0; i < questions.size(); i++) {
+            String group = questions.get(i).group();
+            if (group == null) {
+                ungrouped.add(i);
+            } else {
+                members.computeIfAbsent(group, g -> new ArrayList<>()).add(i);
+            }
+        }
+        if (!ungrouped.isEmpty()) {
+            members.put(UNGROUPED, ungrouped);
+        }
+        List<GroupSummary> groups = new ArrayList<>();
+        members.forEach((group, indexes) -> {
+            List<SettingSummary> summary = settings.stream().map(s -> {
+                List<Integer> all = Objects.requireNonNull(ranks.get(s.name()), s.name());
+                List<Integer> mine = indexes.stream().map(all::get).toList();
+                return new SettingSummary(s, Relevance.summarize(mine, k));
+            }).toList();
+            groups.add(new GroupSummary(group, indexes.size(), summary));
+        });
+        return List.copyOf(groups);
+    }
+
+    /**
+     * The grid, in the order of the set's modes, then weights, then counts. KEYWORD appears once;
+     * a weight of 0 once per mode, since it searches no questions and no count changes it.
+     */
+    static List<Setting> settings(List<SearchMode> modes, List<Double> weights, List<Integer> counts) {
+        Set<Setting> settings = new LinkedHashSet<>();
+        for (SearchMode mode : modes) {
+            for (double w : weights) {
+                for (int n : counts) {
+                    settings.add(Setting.of(mode, w, n));
+                }
+            }
+        }
+        return List.copyOf(settings);
+    }
+
+    /** The set's weights, each 0 to 1, duplicates dropped; the configured weight when none are given. */
+    static List<Double> weights(@Nullable List<Double> given, double configured) {
+        if (given == null || given.isEmpty()) {
+            return List.of(configured);
+        }
+        Set<Double> weights = new LinkedHashSet<>();
+        for (Double w : given) {
+            if (w == null) {
+                throw new SearchException.Invalid("questionWeights must not contain an empty value");
+            }
+            weights.add(SearchService.checkQuestionWeight(w) == 0 ? 0.0 : w); // -0.0 and 0.0 are one weight
+        }
+        if (weights.size() > MAX_WEIGHTS) {
+            throw new SearchException.Invalid("At most " + MAX_WEIGHTS + " questionWeights per evaluation");
+        }
+        return List.copyOf(weights);
+    }
+
+    /** The set's counts, each 1 to 20, duplicates dropped; every stored question when none are given. */
+    static List<Integer> counts(@Nullable List<Integer> given) {
+        if (given == null || given.isEmpty()) {
+            return List.of(SearchService.MAX_QUESTIONS);
+        }
+        Set<Integer> counts = new LinkedHashSet<>();
+        for (Integer n : given) {
+            if (n == null) {
+                throw new SearchException.Invalid("maxQuestions must not contain an empty value");
+            }
+            counts.add(SearchService.checkMaxQuestions(n));
+        }
+        if (counts.size() > MAX_COUNTS) {
+            throw new SearchException.Invalid("At most " + MAX_COUNTS + " maxQuestions values per evaluation");
+        }
+        return List.copyOf(counts);
+    }
+
+    /**
+     * Every question needs text and an expectation; ids are filled ("q1") and must be unique. A
+     * group may not be named {@link #UNGROUPED}, which would merge it with the questions that have none.
+     */
     static List<Question> validate(EvaluationSet set) {
         List<Question> questions = set.questions();
         if (questions == null || questions.isEmpty()) {
@@ -164,10 +322,13 @@ public class EvaluationService {
                 throw new SearchException.Invalid("Question " + id + " has no expect (pages, sections, contains,"
                         + " or documents)");
             }
+            if (UNGROUPED.equals(q.group())) {
+                throw new SearchException.Invalid("Question " + id + " uses the reserved group " + UNGROUPED);
+            }
             if (!ids.add(id)) {
                 throw new SearchException.Invalid("Question id " + id + " is used twice");
             }
-            valid.add(new Question(id, q.question(), q.expect()));
+            valid.add(new Question(id, q.question(), q.group(), q.expect()));
         }
         return valid;
     }

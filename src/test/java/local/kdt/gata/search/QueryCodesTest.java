@@ -5,36 +5,45 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Codes in the questions people ask of manuals and parts lists. */
 class QueryCodesTest {
 
     @Test
-    void findsPartNumbersSectionsAndAcronyms() {
-        assertEquals(List.of("MS51957-28", "6-4.3", "FDCS"),
-                QueryCodes.of("Which screw is MS51957-28 in section 6-4.3 of the FDCS manual?"));
+    void lettersWithDigitsAndJoinedNumbersAreCodes() {
+        assertEquals(List.of("MS51957-28"), QueryCodes.of("Which bolts are MS51957-28?"));
+        assertEquals(List.of("6-4.3"), QueryCodes.of("What does paragraph 6-4.3 say?"));
+        assertEquals(List.of("M83248/1-228"), QueryCodes.of("How many M83248/1-228 packings are needed?"));
+        assertEquals(List.of("FDCS"), QueryCodes.of("Where is the FDCS panel?"));
     }
 
     @Test
-    void ignoresPlainWordsNumbersAndShortTokens() {
-        assertEquals(List.of(), QueryCodes.of("How many bolts hold the 2 covers on the Pump?"));
-        assertEquals(List.of(), QueryCodes.of("Is it OK to use A1 here"));
+    void longDigitRunsAreCodes() {
+        assertEquals(List.of("7552214"), QueryCodes.of("What is part number 7552214?"));
+        assertEquals(List.of("004512"), QueryCodes.of("Which gage is 004512"));
+        assertEquals(List.of("5305009846210"), QueryCodes.of("NSN 5305009846210 description"));
     }
 
     @Test
-    void keepsLetterDigitMixesAndDropsTrailingPunctuation() {
-        assertEquals(List.of("AN960C10L", "7A20520"), QueryCodes.of("washer AN960C10L, or 7A20520."));
+    void shortNumbersAreNotCodes() {
+        assertEquals(List.of(), QueryCodes.of("What is the rated pressure, 3000 psi or 2500?"));
+        assertEquals(List.of(), QueryCodes.of("Prices for 2026"));
+        assertFalse(QueryCodes.isCode("1234"));
+        assertTrue(QueryCodes.isCode("12345"));
     }
 
     @Test
-    void returnsEachCodeOnceAndAtMostEight() {
-        assertEquals(List.of("M8-1.25"), QueryCodes.of("M8-1.25 vs M8-1.25"));
-        String many = "A1B A2B A3B A4B A5B A6B A7B A8B A9B A10B";
+    void codesAreKeptOnceInOrderAndCapped() {
+        assertEquals(List.of("7552214", "HP-200-SK"), QueryCodes.of("7552214 or HP-200-SK or 7552214?"));
+        String many = "11111 22222 33333 44444 55555 66666 77777 88888 99999";
         assertEquals(QueryCodes.MAX_CODES, QueryCodes.of(many).size());
     }
 
     @Test
-    void escapesLikePatternCharacters() {
-        assertEquals("%50\\%\\_A\\\\B%", QueryCodes.likePattern("50%_A\\B"));
-        assertEquals("%MS51957-28%", QueryCodes.likePattern("MS51957-28"));
+    void likePatternsEscapeWildcards() {
+        assertEquals("%7552214%", QueryCodes.likePattern("7552214"));
+        assertEquals("%A\\_B\\%%", QueryCodes.likePattern("A_B%"));
     }
 }

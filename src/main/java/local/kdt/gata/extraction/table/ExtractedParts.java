@@ -30,11 +30,18 @@ import java.util.Map;
  *     rows has no issues, so "reliable" alone would let an empty re-read replace a table that has
  *     its rows, only marked unreliable; the row count keeps that from happening.</li>
  * </ol>
+ *
+ * <p><b>Header.</b> The normalizer finds a MinerU table's header rows itself. A table whose header
+ * is known (an authored table: its first row, by the GFM syntax or by step 21's check) is given the
+ * count instead, so a first data row that looks like a heading is never taken into the header.
  */
 public final class ExtractedParts {
 
     /** A re-read table replaces the filled one only with at least this share of its rows. */
     static final int MIN_REPLACED_ROW_PERCENT = 50;
+
+    /** {@code headerRows} value meaning "find the header rows", as for MinerU's tables. */
+    public static final int FIND_HEADER = -1;
 
     /**
      * @param grid             the normalized table
@@ -50,13 +57,20 @@ public final class ExtractedParts {
     private ExtractedParts() {
     }
 
+    /** A MinerU table, whose header rows the normalizer finds. */
+    public static Result build(TableCandidate c, Unit.@Nullable Table unit, Map<Integer, List<List<String>>> grids,
+                               Map<String, String> columnNames) {
+        return build(c, unit, grids, columnNames, FIND_HEADER);
+    }
+
     /**
      * @param unit        the MinerU table; null for an image table
      * @param grids       re-read grids by element index of the page's block
      * @param columnNames the extraction profile's column names, as for {@link TableNormalizer}
+     * @param headerRows  how many leading rows are the header; {@link #FIND_HEADER} to find out
      */
     public static Result build(TableCandidate c, Unit.@Nullable Table unit, Map<Integer, List<List<String>>> grids,
-                               Map<String, String> columnNames) {
+                               Map<String, String> columnNames, int headerRows) {
         Caption caption = unit != null ? unit.caption() : Caption.parse(c.caption());
         String footnote = unit != null ? unit.footnote() : "";
         HtmlTable joined = unit != null ? unit.table() : HtmlTable.empty();
@@ -80,16 +94,16 @@ public final class ExtractedParts {
                 filled.add(own);
             }
         }
-        NormalizedTable filledGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, filled), -1,
-                columnNames);
+        NormalizedTable filledGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, filled),
+                headerRows, columnNames);
 
         boolean everyPageReread = c.parts().stream()
                 .allMatch(p -> grids.get(p.elementIndex()) != null && !grids.get(p.elementIndex()).isEmpty());
         if (!filledGrid.reliable() && c.category() != TableCategory.LAYOUT && everyPageReread
                 && filledPages.size() < c.parts().size()) {
             List<Unit.TablePart> reread = c.parts().stream().map(p -> reread(p, grids.get(p.elementIndex()))).toList();
-            NormalizedTable rereadGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, reread), -1,
-                    columnNames);
+            NormalizedTable rereadGrid = TableNormalizer.normalize(new Unit.Table(caption, footnote, joined, reread),
+                    headerRows, columnNames);
             if (replaces(rereadGrid, filledGrid)) {
                 return new Result(rereadGrid, c.parts().stream().map(TableCandidate.Part::pageIdx).toList(), true);
             }

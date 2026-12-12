@@ -1,0 +1,36 @@
+HYDRAULIC RESERVOIR MAINTENANCE
+
+6-4 RESERVOIR
+
+6-4.1 Description
+
+The reservoir stores 2.5 gallons of hydraulic fluid. A sight gage on the
+forward face shows the fluid level. A pressure relief valve set to 45 psi
+protects the reservoir from overpressure.
+
+6-4.2 Servicing
+
+Fill the reservoir through the filler cap until the fluid level is at the
+FULL mark on the sight gage. Use only MIL-PRF-83282 fluid. Do not overfill:
+fluid above the FULL mark is vented through the relief valve when the
+system warms up.
+
+6-4.3 Removal
+
+Remove the reservoir as follows:
+
+- Drain the reservoir into a clean container.
+- Disconnect the supply line and the return line, and cap both lines.
+- Remove the four bolts MS9489-08 and lift the reservoir off its bracket.
+
+6-4.4 Installation
+
+Install the reservoir in the reverse order of removal. Torque the bolts
+MS9489-08 to 60-70 lb-in. Service the reservoir as described in 6-4.2.
+
+6-4.5 Leak limits
+
+    LOCATION           ALLOWED LEAKAGE
+    Filler cap         None
+    Sight gage         1 drop in 10 minutes
+    Drain valve        2 drops per minute

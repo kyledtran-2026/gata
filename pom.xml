@@ -21,7 +21,10 @@
 		<java.version>25</java.version>
 		<!-- Not managed by Spring Boot. Check Maven Central for newer releases. -->
 		<aws-sdk.version>2.54.2</aws-sdk.version>
+		<poi.version>6.0.0</poi.version>
+		<commons-csv.version>1.14.1</commons-csv.version>
 		<tika.version>4.1.0</tika.version>
+		<commonmark.version>0.30.0</commonmark.version>
 	</properties>
 
 	<dependencyManagement>
@@ -96,6 +99,19 @@
 			</exclusions>
 		</dependency>
 
+		<!-- xlsx and xls for step 21; WorkbookFactory reads both. Logs through log4j-api, which Spring Boot routes to SLF4J. -->
+		<dependency>
+			<groupId>org.apache.poi</groupId>
+			<artifactId>poi-ooxml</artifactId>
+			<version>${poi.version}</version>
+		</dependency>
+		<!-- CSV and TSV for step 21: RFC 4180 quoting, line breaks inside quoted fields -->
+		<dependency>
+			<groupId>org.apache.commons</groupId>
+			<artifactId>commons-csv</artifactId>
+			<version>${commons-csv.version}</version>
+		</dependency>
+
 		<!-- Content type detection on upload -->
 		<dependency>
 			<groupId>org.apache.tika</groupId>
@@ -161,6 +177,23 @@
 		<dependency>
 			<groupId>tools.jackson.dataformat</groupId>
 			<artifactId>jackson-dataformat-yaml</artifactId>
+		</dependency>
+
+		<!-- Markdown for step 21: CommonMark syntax tree, GFM tables, YAML front matter. No dependencies of its own. -->
+		<dependency>
+			<groupId>org.commonmark</groupId>
+			<artifactId>commonmark</artifactId>
+			<version>${commonmark.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.commonmark</groupId>
+			<artifactId>commonmark-ext-gfm-tables</artifactId>
+			<version>${commonmark.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.commonmark</groupId>
+			<artifactId>commonmark-ext-yaml-front-matter</artifactId>
+			<version>${commonmark.version}</version>
 		</dependency>
 
 		<dependency>

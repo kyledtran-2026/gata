@@ -54,9 +54,23 @@ import java.util.stream.Collectors;
  *     prefix ("J-40" to "K-1"), if the new prefix recurs on the next pages and comes later in order.</li>
  * </ul>
  *
- * <p>A content list step 21 wrote from a Markdown, text, CSV, or spreadsheet file
- * ({@link ContentList#authored()}) gives a document without pages: its blocks are all on page 0
- * and have no boxes, so the layout rules above leave them alone.
+ * <p><b>Authored files.</b> A content list step 21 wrote from a Markdown, text, CSV, or spreadsheet
+ * file ({@link ContentList#authored()}) carries its author's structure, so three rules differ:
+ *
+ * <ul>
+ * <li>When it has title blocks, they are the author's headings: a title's level is its section
+ *     depth ({@code ##} nests under {@code #}). The conventions still say what kind of heading it
+ *     is (numbered, chapter, an admonition label), but a title they would drop or call body text
+ *     still opens a section, because the author wrote it as a heading. Paragraphs never open a
+ *     section then, even one that looks numbered: the author chose not to make it a heading.</li>
+ * <li>Without title blocks (plain text), paragraphs are classified as MinerU's are, so numbered
+ *     headings ("6-4.3 Removal") open sections there.</li>
+ * <li>Paragraphs are never joined: a blank line between two paragraphs is the author's, not a
+ *     page or column break.</li>
+ * </ul>
+ *
+ * <p>The document has no pages (its blocks are all on page 0) and no boxes, so the layout rules
+ * above leave it alone.
  */
 public final class StructureBuilder {
 
@@ -136,6 +150,8 @@ public final class StructureBuilder {
     private static final class Run {
         private final ContentList list;
         private final DocumentConventions conventions;
+        /** Title blocks are the author's headings: an authored list that has any. */
+        private final boolean authoredHeadings;
         private final Map<Integer, String> pageLabels;
         private final Map<Integer, String> chapterStarts;
         private final Map<Integer, Caption> footerCaptions = new HashMap<>();
@@ -159,6 +175,7 @@ public final class StructureBuilder {
         Run(ContentList list, DocumentConventions conventions, Map<Integer, String> pageLabels) {
             this.list = list;
             this.conventions = conventions;
+            this.authoredHeadings = list.authored() && list.blocks().anyMatch(Block.Title.class::isInstance);
             this.pageLabels = pageLabels;
             this.chapterStarts = chapterStarts(pageLabels, conventions);
             stack.add(new SectionAcc(SectionKind.ROOT, null, "", 0, false));
@@ -200,13 +217,22 @@ public final class StructureBuilder {
                     if (captionLine(clean(t.text().plain()), t.ref(), i)) {
                         return i;
                     }
+                    if (authoredHeadings) {
+                        return authoredTitle(t, i);
+                    }
                     return handleRole(conventions.classifyTitle(clean(t.text().plain())), t.text(), t.ref(), i);
                 }
                 case Block.Paragraph p -> {
                     if (captionLine(clean(p.text().plain()), p.ref(), i)) {
                         return i;
                     }
-                    return handleRole(conventions.classifyParagraph(clean(p.text().plain())), p.text(), p.ref(), i);
+                    LineRole role = conventions.classifyParagraph(clean(p.text().plain()));
+                    if (authoredHeadings && role instanceof LineRole.Heading) {
+                        // "6-4.3 Removal" written as a paragraph: the author chose not to make it a heading.
+                        prose(clean(p.text().markdown()), p.ref());
+                        return i;
+                    }
+                    return handleRole(role, p.text(), p.ref(), i);
                 }
                 case Block.PageFurniture f -> { // only footnotes reach here
                     return handleRole(conventions.classifyParagraph(clean(f.text().plain())), f.text(), f.ref(), i);
@@ -277,6 +303,36 @@ public final class StructureBuilder {
                     // dropped
                 }
                 case LineRole.Body b -> prose(clean(text.markdown()), ref);
+            }
+            return i;
+        }
+
+        /**
+         * An author's heading (see the class comment). The conventions say what it is; its level
+         * says how deep it goes. The page-label and numbering-sequence rules of
+         * {@link #openHeading} are left out: an authored file has no page labels, and its author
+         * placed each heading where it belongs.
+         */
+        private int authoredTitle(Block.Title t, int i) {
+            String text = clean(t.text().plain());
+            if (text.isEmpty()) {
+                return i;
+            }
+            int depth = Math.max(1, t.level());
+            switch (conventions.classifyTitle(text)) {
+                case LineRole.Admonition a -> {
+                    return admonition(a, t.ref(), i);
+                }
+                case LineRole.Heading h -> {
+                    SectionKind kind = h.kind() == SectionKind.TITLED && NAVIGATION_TITLE.matcher(h.title()).matches()
+                            ? SectionKind.NAVIGATION : h.kind();
+                    open(kind == SectionKind.ROOT ? SectionKind.TITLED : kind, h.number(), h.title(), depth, false);
+                    prose(h.runIn(), t.ref());
+                }
+                // Body, noise, a running head: whatever the conventions would make of a PDF title,
+                // the author wrote this one as a heading.
+                default -> open(NAVIGATION_TITLE.matcher(text).matches() ? SectionKind.NAVIGATION : SectionKind.TITLED,
+                        null, text, depth, false);
             }
             return i;
         }
@@ -459,7 +515,8 @@ public final class StructureBuilder {
             if (text == null || text.isBlank()) {
                 return;
             }
-            if (lastUnit() instanceof Unit.Prose last && continues(last.text(), text)) {
+            // An authored paragraph is never a page- or column-break fragment of the one before it.
+            if (!list.authored() && lastUnit() instanceof Unit.Prose last && continues(last.text(), text)) {
                 List<ElementRef> refs = new ArrayList<>(last.refs());
                 refs.add(ref);
                 String joined = last.text().endsWith("-") ? last.text() + text : last.text() + " " + text;

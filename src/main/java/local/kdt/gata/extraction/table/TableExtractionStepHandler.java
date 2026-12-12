@@ -57,6 +57,9 @@ import java.util.concurrent.Future;
  * structure is built with the run's extraction profile ({@link ExtractionProfileResolver#forRun}),
  * which step 26 recorded on the run, so steps 26, 27, and 30 build the same structure.
  *
+ * <p><b>Header.</b> MinerU's tables have their header rows found by {@link TableNormalizer}. A table
+ * of an authored file (step 21: Markdown, CSV, spreadsheet) has exactly one header row, its first.
+ *
  * <p><b>Columns.</b> Tables are normalized with the profile's column names
  * ({@link local.kdt.gata.extraction.structure.DocumentConventions#columnNames()}), so the parts
  * lists of a manual share one set of names however MinerU spelled them.
@@ -165,11 +168,14 @@ public class TableExtractionStepHandler implements StepHandler {
         Refresh refresh = refreshes.forRun(ctx.runId());
         String model = describer.model();
         String title = FileNames.stem(ctx.originalFilename());
+        // An authored table's header is its first row (GFM by syntax, sheets checked by step 21);
+        // MinerU's is found by the normalizer.
+        int headerRows = list.authored() ? 1 : ExtractedParts.FIND_HEADER;
         List<ToDescribe> todo = new ArrayList<>();
         int rereadTables = 0;
         for (TableCandidate c : classified.tables()) {
             ExtractedParts.Result built = ExtractedParts.build(c, units.get(c.elementIndex()), reread,
-                    resolved.conventions().columnNames());
+                    resolved.conventions().columnNames(), headerRows);
             if (!built.reextractedPages().isEmpty()) {
                 rereadTables++;
             }

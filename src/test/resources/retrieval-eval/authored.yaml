@@ -1,0 +1,109 @@
+# Retrieval evaluation over the authored-document samples (src/test/resources/authored-samples).
+# Upload every sample except no-header.csv into one project, wait for step 100, then run:
+#   .\scripts\evaluate-search.ps1 -Set src\test\resources\retrieval-eval\authored.yaml
+#
+# To read authored recall next to PDF recall in one report, copy these questions into the PDF
+# set (or add the PDF project and questions here) and give the PDF questions `group: pdf`.
+# Questions without a group are scored under "(ungrouped)".
+#
+# Expectations name the exact chunk text where possible: a table row is serialized as
+# "COLUMN: value", so "PART NUMBER: 7552214" matches only the row chunk that holds that part.
+projects:
+  - 00000000-0000-0000-0000-000000000000   # replace with the samples' project id
+k: 20
+modes: [VECTOR, KEYWORD, HYBRID]
+questionWeights: [0, 0.9]
+maxQuestions: [10]
+questions:
+  # ---------------------------------------------------------------- Markdown
+  - id: md-rated-pressure
+    group: md
+    question: What is the rated pressure of the HP-200 pump?
+    expect:
+      contains: ["Value: 3000"]
+      documents: [hp-200-pump-service-notes.md]
+  - id: md-pump-fluid
+    group: md
+    question: Which hydraulic fluid does the HP-200 pump use?
+    expect:
+      contains: ["Value: MIL-PRF-83282"]
+      documents: [hp-200-pump-service-notes.md]
+  - id: md-mounting-torque
+    group: md
+    question: What torque do the HP-200 mounting nuts get?
+    expect:
+      sections: ["2.1 Mounting"]
+      documents: [hp-200-pump-service-notes.md]
+  - id: md-cavitation
+    group: md
+    question: What causes noise or cavitation in the hydraulic pump?
+    expect:
+      contains: ["Low reservoir level"]
+      documents: [hp-200-pump-service-notes.md]
+  - id: md-filter-bowl-torque
+    group: md
+    question: What torque is the return filter bowl tightened to?
+    expect:
+      contains: ["25-30 lb-ft"]
+      documents: [return-filter-element-replacement.md]
+  - id: md-pressure-warning
+    group: md
+    question: Why must system pressure be relieved before opening the filter bowl?
+    expect:
+      contains: ["penetrate the skin"]
+  - id: md-metal-particles
+    group: md
+    question: What do I do if I find metal particles on the removed filter element?
+    expect:
+      contains: ["metal particles larger than 0.5 mm"]
+
+  # ---------------------------------------------------------------- plain text
+  - id: txt-reservoir-capacity
+    group: txt
+    question: How much fluid does the hydraulic reservoir hold?
+    expect:
+      contains: ["2.5 gallons"]
+  - id: txt-reservoir-bolt-torque
+    group: txt
+    question: What torque for the reservoir mounting bolts?
+    expect:
+      contains: ["60-70 lb-in"]
+  - id: txt-reservoir-removal
+    group: txt
+    question: How do I remove the hydraulic reservoir?
+    expect:
+      sections: ["6-4.3"]
+  - id: txt-sight-gage-leak
+    group: txt
+    question: How much leakage is allowed at the sight gage?
+    expect:
+      contains: ["1 drop in 10 minutes"]
+
+  # ---------------------------------------------------------------- sheets
+  - id: sheet-numeric-part-number
+    group: sheet
+    question: What is part number 7552214?
+    expect:
+      contains: ["PART NUMBER: 7552214"]
+  - id: sheet-sight-gage-part
+    group: sheet
+    question: Which part number is the reservoir sight gage?
+    expect:
+      contains: ["PART NUMBER: 004512"]
+  - id: sheet-packing-quantity
+    group: sheet
+    question: How many M83248/1-228 packings are needed?
+    expect:
+      contains: ["PART NUMBER: M83248/1-228"]
+  - id: sheet-seal-kit
+    group: sheet
+    question: Is there a seal kit for the HP-200 pump, and what does it contain?
+    expect:
+      contains: ["HP-200-SK"]
+      documents: [apu-parts-list.xlsx]
+  - id: sheet-outlet-torque
+    group: sheet
+    question: What is the torque for the pump outlet fitting in newton metres?
+    expect:
+      contains: ["Fitting: Pump outlet"]
+      documents: [fitting-torques-eu.csv]

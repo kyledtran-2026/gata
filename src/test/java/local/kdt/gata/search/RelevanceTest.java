@@ -76,17 +76,17 @@ class RelevanceTest {
     @Test
     void validateFillsIdsAndRejectsBadQuestions() {
         Expect e = expect(List.of("6-11"), null, null, null);
-        List<Question> valid = EvaluationService.validate(new EvaluationSet(null, null, null,
-                List.of(new Question(null, "Drain torque?", e), new Question("named", "Plug?", e))));
+        List<Question> valid = EvaluationService.validate(new EvaluationSet(null, null, null, null, null,
+                List.of(new Question(null, "Drain torque?", null, e), new Question("named", "Plug?", null, e))));
         assertEquals(List.of("q1", "named"), valid.stream().map(Question::id).toList());
 
         assertThrows(SearchException.Invalid.class, () -> EvaluationService.validate(
-                new EvaluationSet(null, null, null, List.of())));
+                new EvaluationSet(null, null, null, null, null, List.of())));
         assertThrows(SearchException.Invalid.class, () -> EvaluationService.validate(
-                new EvaluationSet(null, null, null, List.of(new Question("a", " ", e)))));
+                new EvaluationSet(null, null, null, null, null, List.of(new Question("a", " ", null, e)))));
         assertThrows(SearchException.Invalid.class, () -> EvaluationService.validate(
-                new EvaluationSet(null, null, null, List.of(new Question("a", "x", expect(null, List.of(" "), null, null))))));
+                new EvaluationSet(null, null, null, null, null, List.of(new Question("a", "x", null, expect(null, List.of(" "), null, null))))));
         assertThrows(SearchException.Invalid.class, () -> EvaluationService.validate(
-                new EvaluationSet(null, null, null, List.of(new Question("a", "x", e), new Question("a", "y", e)))));
+                new EvaluationSet(null, null, null, null, null, List.of(new Question("a", "x", null, e), new Question("a", "y", null, e)))));
     }
 }

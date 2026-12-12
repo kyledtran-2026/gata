@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -20,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -73,6 +75,31 @@ public class SearchService {
     /** The candidate lists of one query; a list is empty when its retrieval did not run. */
     record Retrieval(@Nullable EmbeddingSpace space, List<ProjectInstruction> instructions, List<String> codes,
                      List<Ranked> content, List<QuestionHit> questions, List<Ranked> keyword) {
+
+        Retrieval withQuestions(List<QuestionHit> list) {
+            return new Retrieval(space, instructions, codes, content, list, keyword);
+        }
+    }
+
+    /**
+     * One query's lists with a question list per {@code maxQuestions} value: the evaluation grid
+     * ranks every setting from these without embedding the query or reading content and keywords
+     * again. Each count needs its own question query, because a chunk's closest question among its
+     * first 5 is not its closest among all of them.
+     *
+     * @param base      content and keyword lists, with no questions
+     * @param questions question list by maxQuestions
+     */
+    record Retrievals(Retrieval base, Map<Integer, List<QuestionHit>> questions) {
+
+        Retrievals {
+            questions = Map.copyOf(questions);
+        }
+
+        /** The retrieval with the question list of this count; empty when it was not searched. */
+        Retrieval forMax(int maxQuestions) {
+            return base.withQuestions(questions.getOrDefault(maxQuestions, List.of()));
+        }
     }
 
     private final ChunkSearchRepository repository;
@@ -91,6 +118,22 @@ public class SearchService {
         this.embeddingProps = embeddingProps;
         this.instructions = instructions;
         this.props = props;
+    }
+
+    /** Rejects a question weight outside 0 to 1 (NaN included); shared with the evaluation grid. */
+    static double checkQuestionWeight(double weight) {
+        if (!(weight >= 0 && weight <= 1)) {
+            throw new SearchException.Invalid("questionWeight must be between 0 and 1");
+        }
+        return weight;
+    }
+
+    /** Rejects a question count outside 1 to 20; shared with the evaluation grid. */
+    static int checkMaxQuestions(int max) {
+        if (max < 1 || max > MAX_QUESTIONS) {
+            throw new SearchException.Invalid("maxQuestions must be between 1 and " + MAX_QUESTIONS);
+        }
+        return max;
     }
 
     /**
@@ -115,14 +158,8 @@ public class SearchService {
         if (k < 1 || k > props.maxLimit()) {
             throw new SearchException.Invalid("k must be between 1 and " + props.maxLimit());
         }
-        double weight = questionWeight == null ? props.questionWeight() : questionWeight;
-        if (!(weight >= 0 && weight <= 1)) { // also rejects NaN
-            throw new SearchException.Invalid("questionWeight must be between 0 and 1");
-        }
-        int max = maxQuestions == null ? MAX_QUESTIONS : maxQuestions;
-        if (max < 1 || max > MAX_QUESTIONS) {
-            throw new SearchException.Invalid("maxQuestions must be between 1 and " + MAX_QUESTIONS);
-        }
+        double weight = checkQuestionWeight(questionWeight == null ? props.questionWeight() : questionWeight);
+        int max = checkMaxQuestions(maxQuestions == null ? MAX_QUESTIONS : maxQuestions);
         return new Query(text.strip(), projects, mode == null ? SearchMode.HYBRID : mode, k, weight, max);
     }
 
@@ -148,16 +185,24 @@ public class SearchService {
         return fused ? limit * props.candidates() : limit;
     }
 
-    /**
-     * Runs the retrievals the mode needs; questions only when {@code questionWeight} is above 0.
-     * The evaluation passes HYBRID to get every list once and scores all modes from them.
-     */
+    /** Runs the retrievals the mode needs; questions only when {@code questionWeight} is above 0. */
     Retrieval retrieve(String text, List<UUID> projects, SearchMode mode, int candidates, double questionWeight,
                        int maxQuestions) {
+        return retrieveAll(text, projects, mode, candidates, questionWeight > 0 ? Set.of(maxQuestions) : Set.of())
+                .forMax(maxQuestions);
+    }
+
+    /**
+     * Runs the retrievals the mode needs, with one question query per count in
+     * {@code questionCounts} (none when it is empty). The evaluation passes HYBRID to get every
+     * list once and scores all modes and settings from them.
+     */
+    Retrievals retrieveAll(String text, List<UUID> projects, SearchMode mode, int candidates,
+                           Collection<Integer> questionCounts) {
         List<String> codes = QueryCodes.of(text);
         if (mode == SearchMode.KEYWORD) {
-            return new Retrieval(null, List.of(), codes, List.of(), List.of(),
-                    repository.keyword(text, codes, projects, candidates));
+            return new Retrievals(new Retrieval(null, List.of(), codes, List.of(), List.of(),
+                    repository.keyword(text, codes, projects, candidates)), Map.of());
         }
         // Checked before any query, so a search that cannot embed fails without work.
         EmbeddingSpace space = servedActiveSpace();
@@ -172,20 +217,24 @@ public class SearchService {
             byInstruction.computeIfAbsent(instruction, i -> new ArrayList<>()).add(project);
             used.add(new ProjectInstruction(project, QuerySpec.instructionSha256(instruction), own.isEmpty()));
         }
-        boolean withQuestions = questionWeight > 0;
         int questionRows = candidates * props.questionOverfetch();
+        Set<Integer> counts = new TreeSet<>(questionCounts);
         List<Ranked> content = new ArrayList<>();
-        List<QuestionHit> questions = new ArrayList<>();
+        Map<Integer, List<QuestionHit>> questions = new LinkedHashMap<>();
+        counts.forEach(n -> questions.put(n, new ArrayList<>()));
         byInstruction.forEach((instruction, group) -> {
             float[] q = embeddings.embedQuery(space.querySpec(instruction), text);
             content.addAll(repository.content(space, q, group, candidates));
-            if (withQuestions) {
-                questions.addAll(repository.questions(space, q, group, candidates, questionRows, maxQuestions));
+            for (int n : counts) {
+                questions.get(n).addAll(repository.questions(space, q, group, candidates, questionRows, n));
             }
         });
-        return new Retrieval(space, List.copyOf(used), codes,
-                closest(content, Ranked::chunkId, Ranked::score, candidates),
-                closest(questions, QuestionHit::chunkId, QuestionHit::distance, candidates), keyword);
+        Map<Integer, List<QuestionHit>> merged = new LinkedHashMap<>();
+        questions.forEach((n, rows) -> merged.put(n,
+                closest(rows, QuestionHit::chunkId, QuestionHit::distance, candidates)));
+        Retrieval base = new Retrieval(space, List.copyOf(used), codes,
+                closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword);
+        return new Retrievals(base, merged);
     }
 
     /**

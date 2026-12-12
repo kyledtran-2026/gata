@@ -62,7 +62,7 @@ services:
       start_period: 10s
 
   mineru-api-gata:
-    image: ${MINERU_IMAGE:-mineru:latest}
+    image: ${MINERU_IMAGE:-mineru:3.1.4}
     container_name: mineru-api-gata
     profiles: ["mineru"]
     restart: unless-stopped

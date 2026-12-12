@@ -53,7 +53,9 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
 
         /**
          * How chunks name the table: its caption ("Table 7-8 Platform Parts"), the label when the
-         * caption lacks it, or a fallback with the page for an uncaptioned table.
+         * caption lacks it, or for an uncaptioned table a fallback with its page. A table of a
+         * document without pages (an authored file: an uncaptioned Markdown table) is named by its
+         * section instead ("Table in Torque values"), because "page 1" would point nowhere.
          */
         public String name() {
             String c = caption == null ? "" : caption.strip();
@@ -63,8 +65,13 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
             if (label != null && !label.isBlank()) {
                 return label;
             }
-            String page = pageLabels.isEmpty() ? String.valueOf(firstPageIdx + 1) : pageLabels.getFirst();
-            return (category == TableCategory.DRAWING ? "Drawing table" : "Table") + " on page " + page;
+            String kind = category == TableCategory.DRAWING ? "Drawing table" : "Table";
+            if (pageLabels.isEmpty()) {
+                String section = sectionPath == null ? "" : sectionPath.strip();
+                int last = section.lastIndexOf(" > ");
+                return section.isEmpty() ? kind : kind + " in " + (last < 0 ? section : section.substring(last + 3));
+            }
+            return kind + " on page " + pageLabels.getFirst();
         }
 
         /** Whether some page of the table has no rows (step 27 skipped its description as INCOMPLETE). */
