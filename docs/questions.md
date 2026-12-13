@@ -1,6 +1,6 @@
 # Hypothetical questions (HyPE)
 
-How GATA generates the questions a technician would ask of each chunk (step 60, `q_and_a`), embeds them next to the chunk (step 70), and uses them in search. Package `local.kdt.gata.questions`; search changes in `local.kdt.gata.search`.
+How GATA generates the questions a technician would ask of each chunk (step 60, `q_and_a`), embeds them next to the chunk (step 70), and uses them in search. Package `net.peaxy.gata.intake.questions`; search changes in `net.peaxy.gata.intake.search`.
 
 A user's question and a passage from a manual are written differently, and embedding models cluster text by form as well as meaning. A question therefore lands closer to other questions than to the passage that answers it. Step 60 has the chat model write questions that each chunk answers. Step 70 embeds them as `QUESTION` variants of the chunk, so a query is also matched question to question. All the work happens at intake: GATA-CHAT still embeds one query and makes no LLM call.
 

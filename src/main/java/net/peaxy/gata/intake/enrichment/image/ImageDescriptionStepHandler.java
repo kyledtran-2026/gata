@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;

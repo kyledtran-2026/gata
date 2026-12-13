@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;

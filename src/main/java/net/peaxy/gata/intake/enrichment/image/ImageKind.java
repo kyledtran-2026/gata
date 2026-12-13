@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
 /**
  * What an extracted image shows. The constant names are the values in the JSON schema the model

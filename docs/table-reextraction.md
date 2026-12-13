@@ -1,6 +1,6 @@
 # Table re-extraction
 
-How GATA reads table pages again that MinerU left without rows, rendered as images, or read unreliably. Package `local.kdt.gata.extraction.table`. It runs as step 26, after image descriptions (25) and before table extraction (27), and stores one grid per page in `gata_table_extractions`. Step 27 puts those grids into their tables before normalizing and describing them.
+How GATA reads table pages again that MinerU left without rows, rendered as images, or read unreliably. Package `net.peaxy.gata.intake.extraction.table`. It runs as step 26, after image descriptions (25) and before table extraction (27), and stores one grid per page in `gata_table_extractions`. Step 27 puts those grids into their tables before normalizing and describing them.
 
 ## What is read
 

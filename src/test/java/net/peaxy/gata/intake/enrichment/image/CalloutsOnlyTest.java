@@ -1,5 +1,8 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.intake.enrichment.image.ImageDescriber;
+import net.peaxy.gata.intake.enrichment.image.ImageDescription;
+import net.peaxy.gata.intake.enrichment.image.ImageKind;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

@@ -1,5 +1,6 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.intake.enrichment.image.*;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.Refresh;

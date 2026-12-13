@@ -1,6 +1,6 @@
 # Table classification
 
-How GATA sorts, normalizes, describes, and stores the table-like elements of a parsed document. Package `local.kdt.gata.extraction.table`. It runs as step 27, after image descriptions (25) and before chunking (30), on the same structure chunking uses.
+How GATA sorts, normalizes, describes, and stores the table-like elements of a parsed document. Package `net.peaxy.gata.intake.extraction.table`. It runs as step 27, after image descriptions (25) and before chunking (30), on the same structure chunking uses.
 
 ## Categories
 

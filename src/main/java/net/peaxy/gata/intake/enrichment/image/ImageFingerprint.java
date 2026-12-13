@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;

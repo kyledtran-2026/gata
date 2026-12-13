@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.intake.enrichment.image.ImageDescriber;
 import net.peaxy.gata.intake.llm.JsonSchema;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.intake.llm.LlmException;
@@ -22,7 +23,7 @@ import java.util.regex.Pattern;
 /**
  * Reads one table page from its image with the vision model and returns the grid as printed.
  *
- * <p>Works on bytes and context only, like {@link net.peaxy.gata.intake.image.ImageDescriber}:
+ * <p>Works on bytes and context only, like {@link ImageDescriber}:
  * step 26 loads and turns the image, calls this, and stores the result.
  *
  * <p><b>Same grid as MinerU.</b> The model is asked for the page exactly as MinerU's HTML would

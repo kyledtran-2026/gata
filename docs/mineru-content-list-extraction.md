@@ -51,9 +51,9 @@ Three packages, separated by what they know:
 
 | Package | Knows | Contents |
 |---|---|---|
-| `local.kdt.gata.mineru.content` | MinerU's file format | `ContentListReader`, `ContentList`, sealed `Block` (one record per block type), `RichText`/`Span`, `ElementRef`, `BBox`, `HtmlTable` |
-| `local.kdt.gata.extraction.structure` | Document structure | `DocumentConventions`, `TextRules`, `PageLabels`, `StructureBuilder`, `StructuredDocument`, `Section`, sealed `Unit`, `Caption`, `Diagnostic`, `MarkdownRenderer` |
-| `local.kdt.gata.extraction.profile` | Rules per document family | `ExtractionProfile`, `ProfileParser`, `PatternConventions`, built-in profiles, storage, scoring, recommendation, and the resolver step 30 uses |
+| `net.peaxy.gata.intake.mineru.content` | MinerU's file format | `ContentListReader`, `ContentList`, sealed `Block` (one record per block type), `RichText`/`Span`, `ElementRef`, `BBox`, `HtmlTable` |
+| `net.peaxy.gata.intake.extraction.structure` | Document structure | `DocumentConventions`, `TextRules`, `PageLabels`, `StructureBuilder`, `StructuredDocument`, `Section`, sealed `Unit`, `Caption`, `Diagnostic`, `MarkdownRenderer` |
+| `net.peaxy.gata.intake.extraction.profile` | Rules per document family | `ExtractionProfile`, `ProfileParser`, `PatternConventions`, built-in profiles, storage, scoring, recommendation, and the resolver step 30 uses |
 
 A change in MinerU's format touches only the first package; a new document family needs only a new profile file.
 

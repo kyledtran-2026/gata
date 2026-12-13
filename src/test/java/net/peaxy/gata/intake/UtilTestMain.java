@@ -1,3 +1,5 @@
+package net.peaxy.gata.intake;
+
 import net.peaxy.gata.intake.common.util.*;
 
 public class UtilTestMain {

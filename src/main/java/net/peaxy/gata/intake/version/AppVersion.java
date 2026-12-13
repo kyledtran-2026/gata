@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.version;
 
-import net.peaxy.gata.intake.image.ImageDescriber;
+import net.peaxy.gata.intake.enrichment.image.ImageDescriber;
 import net.peaxy.gata.intake.extraction.table.TableDescriber;
 import net.peaxy.gata.intake.llm.LlmService;
 import org.jspecify.annotations.Nullable;

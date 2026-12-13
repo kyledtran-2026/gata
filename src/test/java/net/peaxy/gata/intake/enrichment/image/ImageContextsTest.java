@@ -1,5 +1,6 @@
-package net.peaxy.gata.intake.image;
+package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.intake.enrichment.image.ImageContexts;
 import net.peaxy.gata.intake.mineru.content.BBox;
 import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ElementRef;

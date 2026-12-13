@@ -1,6 +1,6 @@
 # Text normalization: the edits outside the new files
 
-## HtmlTable.java (`local.kdt.gata.mineru.content`)
+## HtmlTable.java (`net.peaxy.gata.intake.mineru.content`)
 
 Table cells do not pass through `StringCleaner.clean`, so part numbers in a parts list would keep
 their non-breaking hyphens. Normalize the characters of each cell before spaces are collapsed
@@ -9,7 +9,7 @@ their non-breaking hyphens. Normalize the characters of each cell before spaces 
 Add the import:
 
 ```java
-import local.kdt.gata.common.util.StringCleaner;
+
 ```
 
 Replace `cellText`:
