@@ -73,11 +73,37 @@ Sections ("SECTION II") are not named, because their numbers restart in every ch
 
 ## 4. Section tree
 
-- `gata_sections` (run, section number as `section_no`, parent `section_no`, kind, printed number, title, depth, synthetic, first and last chunk ordinal, first and last page), written by step 30.
-- The release carries it, so GATA-CHAT can expand a hit to its section or parent and cite it.
+Step 30 writes the run's section tree to `gata_sections` (`V1_27__sections.sql`), built by `SectionRows` from the same `StructuredDocument` the chunker used, one row per entry of `sections()`, so `section_no` is the number the chunks carry.
 
-**Done when** every chunk's `section_no` has a row and parents form a tree.
+- Each row has the parent's number (NULL for the root, always lower than the section's own), kind, printed number, title, heading, breadcrumb, depth, and the `synthetic` flag.
+- **Chunks.** `chunks`, `first_ordinal`, `last_ordinal` cover the chunks with the section's own number; `subtree_first_ordinal` and `subtree_last_ordinal` cover the section and all its descendants, which the chunker emits as one run of ordinals. A small leaf joined with its siblings has no chunks of its own: its text is in the parent's chunks, under its heading.
+- **Pages.** `first_page_idx` and `last_page_idx` cover the content of the section and its descendants.
+- The parent is a deferred foreign key within the run, and checks keep the ranges consistent.
+- `GET /api/v1/runs/{runId}/sections` lists the tree; `GET /api/v1/chunks/{chunkId}/section` gives a chunk's section and every section above it, root first. A retrieval application expands a hit to its section by `first_ordinal`..`last_ordinal`, to its subsections by the subtree range, and to a parent the same way one level up. Step 30's details carry the count as `sections`.
+- The release carries the table, so GATA-CHAT expands and cites the same way.
 
-## 5. Context lines (conditional)
+**Done when** every chunk's `section_no` has a row and parents form a tree:
 
-A one-sentence, model-written line per chunk placing it in its procedure ("Steps 8-14 of removing the PME hinge assembly, LS4 platform"), embedded between the header and the text. Built only if, after steps 1 and 3, the evaluation shows misses where the right chunk does not say what it is about. It is a pipeline step with its own prompt version, so a refresh re-embeds only chunks whose line changed.
+```sql
+SELECT c.ordinal, c.section_no
+FROM gata_chunks c
+LEFT JOIN gata_sections s ON s.ingestion_run_id = c.ingestion_run_id AND s.section_no = c.section_no
+WHERE c.ingestion_run_id = :runId AND s.section_no IS NULL;   -- no rows
+```
+
+## 5. Context lines
+
+Step 50 (`data_enrichment`) writes one sentence per selected chunk that places it in its document ("Steps 8 to 14 of installing the PME on the LS4 platform"), and puts it on its own row at the end of the chunk's header. The header is embedded and keyword-indexed with the text, so the line reaches the vector, the full-text index, and step 60's question prompt. `V1_28__chunk-contexts.sql` adds `gata_chunk_contexts`.
+
+- **Settings** (`gata.context.*`): `enabled` (false by default: one chat call per chunk, turned on when the evaluation shows misses it would fix), `kinds` (TEXT; table and figure chunks already carry a model-written description), `min-tokens` (40), `max-tokens`, `max-concurrent-calls`, `opening-chars` (600). Turned off, step 50 removes the run's lines and restores the headers.
+- **Prompt** (`ContextPrompt`): the base header (document line and heading path), the opening of the chunk's section when the chunk does not open it, and the chunk's text. The answer is one sentence of at most 40 words, using only what it was shown. A line is rejected when it is shorter than 20 or longer than 400 characters, or when it holds a number that is not in the header, the opening, or the text, so a value the model invented never reaches the index.
+- **Plan** (`ContextPlan`): a chunk not selected loses its line; a DONE line is kept unless a refresh says to redo it (STALE: another model or prompt version; ALL: written before the request); a FAILED line is tried again on every execution; the rest get a line.
+- **Reuse.** A chunk whose base header and text (`base_sha256`) match a chunk of an earlier run of the document gets a copy of its line, unless the refresh is ALL. A re-run of an unchanged document therefore makes no chat calls, and its embedded text, vectors, and questions stay the same.
+- **Header.** The header becomes the base header plus the line; `embed_sha256` and `token_count` are recomputed with it. A changed header deletes the chunk's CONTENT vectors, so step 70 embeds exactly the chunks whose line changed. A line that would take the chunk past the embedding model's input limit is stored as FAILED and the base header is kept.
+- **Errors.** A chat server that is down stops the step with Retry; stored lines stay. Details: selected, kept, reused, generated, failed, too long, redone, removed, headers changed, lines, output tokens, model time.
+
+**Done when** the evaluation is run with the step off and on over the same documents, and the step stays on only if the misses it targets go down without the others going up.
+
+## Applying the changes to documents already ingested
+
+Every attempt of step 30 rewrites the run's chunks with new ids, so a refresh of a run from step 30 loses that run's questions (step 60) and context lines (step 50), and they are made again by the model: hours per manual. Reuse looks only at earlier runs of the document. To apply chunk changes to an ingested document, upload it again as a new run (`POST .../documents?incrementRun=true`): its unchanged chunks reuse the earlier run's questions, context lines, and vectors, and only changed chunks call a model. Refreshing from step 50 or later keeps the chunks, so those refreshes keep what is unchanged.

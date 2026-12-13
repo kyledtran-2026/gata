@@ -269,3 +269,12 @@ gata:
     context-chars: 200
     # Forms one POST .../split-words/decide decides at most; call again for the rest.
     max-forms: 500
+
+  context:
+    # Step 50 context lines: one chat call per selected chunk. Off until the evaluation asks for it.
+    enabled: ${CONTEXT_LINES_ENABLED:false}
+    kinds: [ TEXT ]
+    min-tokens: 40
+    max-tokens: ${LLM_CONTEXT_MAX_TOKENS:2048}
+    max-concurrent-calls: ${CHAT_CONCURRENCY:1}
+    opening-chars: 600

@@ -43,9 +43,9 @@ import java.util.concurrent.CancellationException;
  * <li>names chapters and appendices whose heading is only a label ({@code SectionNamer}); the
  *     names are listed in the step's details.</li>
  * </ul>
- * The references in each chunk's text (sections, tables, figures, other volumes) are stored in
- * gata_chunk_references ({@link ReferenceFinder}), and the document's printed id on the run, so
- * other documents' references to it resolve.
+ * The section tree is stored in gata_sections ({@link SectionRows}), the references in each chunk's
+ * text (sections, tables, figures, other volumes) in gata_chunk_references ({@link ReferenceFinder}),
+ * and the document's printed id on the run, so other documents' references to it resolve.
  * Tables come from step 27 and image descriptions from step 25. Chunk sizes come from the
  * profile's chunking rules, capped by the embedding model's input limit, and tokens are counted
  * with the model's own tokenizer.
@@ -69,13 +69,14 @@ public class ChunkingStepHandler implements StepHandler {
     private final SplitWordRepository splitWords;
     private final SplitWordDecisionRepository splitWordDecisions;
     private final ChunkReferenceRepository references;
+    private final SectionRepository sections;
     private final HuggingFaceTokenCounter tokens;
     private final EmbeddingProperties embedding;
 
     public ChunkingStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
                                ChunkSourceRepository sources, ChunkRepository chunks, SplitWordRepository splitWords,
                                SplitWordDecisionRepository splitWordDecisions, ChunkReferenceRepository references,
-                               HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
+                               SectionRepository sections, HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
@@ -84,6 +85,7 @@ public class ChunkingStepHandler implements StepHandler {
         this.splitWords = splitWords;
         this.splitWordDecisions = splitWordDecisions;
         this.references = references;
+        this.sections = sections;
         this.tokens = tokens;
         this.embedding = embedding;
     }
@@ -125,6 +127,7 @@ public class ChunkingStepHandler implements StepHandler {
             throw new CancellationException("Lease lost");
         }
         int stored = chunks.replace(ctx.runId(), drafts, tokens.sha256(), Chunker.VERSION);
+        int sectionCount = sections.replace(ctx.runId(), SectionRows.of(doc, drafts));
         splitWords.replace(ctx.runId(), doc.splitWords());
         // Replacing the chunks deleted their references; the new ones join the new chunks by ordinal.
         Map<Integer, List<ReferenceFinder.Reference>> refs = findReferences(doc, drafts);
@@ -143,6 +146,7 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("maxTokens", settings.maxTokens());
         details.put("targetTokens", settings.targetTokens());
         details.put("splitWords", splitWordSummary(doc.splitWords()));
+        details.put("sections", sectionCount);
         details.put("references", referenceSummary(refs));
         details.put("sectionsNamed", doc.diagnostics().stream()
                 .filter(d -> d.code() == Diagnostic.Code.SECTION_NAMED).map(Diagnostic::message).toList());

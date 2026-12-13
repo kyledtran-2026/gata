@@ -1,0 +1,262 @@
+package local.kdt.gata.context;
+
+import local.kdt.gata.chunking.ChunkText;
+import local.kdt.gata.embedding.EmbeddingProperties;
+import local.kdt.gata.embedding.EmbeddingSpec;
+import local.kdt.gata.embedding.token.TokenCounter;
+import local.kdt.gata.ingestion.RunRefreshRepository;
+import local.kdt.gata.ingestion.step.Refresh;
+import local.kdt.gata.ingestion.step.RunContext;
+import local.kdt.gata.ingestion.step.StepHandler;
+import local.kdt.gata.ingestion.step.StepProgress;
+import local.kdt.gata.ingestion.step.StepResult;
+import local.kdt.gata.llm.LlmException;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Step 50: a one-sentence context line for each selected chunk, written by the chat model and
+ * placed on its own row at the end of the chunk's header, so it is embedded and keyword-indexed
+ * with the chunk ("Steps 8 to 14 of removing the PME hinge assembly of the LS4 platform").
+ *
+ * <ol>
+ * <li><b>Off</b> ({@code gata.context.enabled=false}, the default): every line the run has is
+ *     removed and the headers go back to what step 30 wrote.</li>
+ * <li><b>Plan.</b> {@link ContextPlan}: keep, remove, or get a line per chunk.</li>
+ * <li><b>Reuse.</b> A chunk whose base header and text match a chunk of an earlier run of the
+ *     document gets a copy of its line, unless an ALL refresh asks for new ones: a re-run of an
+ *     unchanged document calls no model, and its embedded text, and so its vectors and questions,
+ *     stay the same.</li>
+ * <li><b>Generate</b> the rest on virtual threads behind the generator's semaphore. Each line is
+ *     stored as it returns, with the chunk's new header, embed hash, and token count.</li>
+ * </ol>
+ *
+ * <p>A changed header deletes the chunk's CONTENT vectors, so step 70 embeds it again; a refresh
+ * from step 50 of a finished run therefore re-embeds exactly the chunks whose line changed.
+ *
+ * <p><b>Errors.</b> A chat server that is down stops the step with Retry; stored lines stay. An
+ * unusable answer is stored as FAILED, the chunk keeps its plain header, and the next execution
+ * tries it again. A line that would take the chunk past the embedding model's input limit is not
+ * used.
+ */
+@Component
+public class ChunkContextStepHandler implements StepHandler {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ChunkContextStepHandler.class);
+
+    static final int STEP_ID = 50;
+
+    private final ChunkContextRepository repository;
+    private final ContextGenerator generator;
+    private final ContextProperties props;
+    private final RunRefreshRepository refreshes;
+    private final TokenCounter tokens;
+    private final EmbeddingProperties embedding;
+    private final StepProgress progress;
+
+    public ChunkContextStepHandler(ChunkContextRepository repository, ContextGenerator generator, ContextProperties props,
+                                   RunRefreshRepository refreshes, TokenCounter tokens, EmbeddingProperties embedding,
+                                   StepProgress progress) {
+        this.repository = repository;
+        this.generator = generator;
+        this.props = props;
+        this.refreshes = refreshes;
+        this.tokens = tokens;
+        this.embedding = embedding;
+        this.progress = progress;
+    }
+
+    @Override
+    public int stepId() {
+        return STEP_ID;
+    }
+
+    /** Counters shared by the generating threads. */
+    private static final class Counts {
+        final AtomicLong generated = new AtomicLong();
+        final AtomicLong failed = new AtomicLong();
+        final AtomicLong tooLong = new AtomicLong();
+        final AtomicLong headersChanged = new AtomicLong();
+        final AtomicLong outputTokens = new AtomicLong();
+        final AtomicLong modelMs = new AtomicLong();
+    }
+
+    @Override
+    public StepResult execute(RunContext ctx) {
+        long start = System.nanoTime();
+        Refresh refresh = refreshes.forRun(ctx.runId());
+        String model = generator.model();
+        ContextPlan.Plan plan = ContextPlan.of(repository.chunks(ctx.runId(), tokens::count), props, refresh, model,
+                ContextPrompt.VERSION);
+        Counts counts = new Counts();
+
+        for (ContextPlan.Chunk c : plan.restore()) {
+            String header = c.baseHeader();
+            if (repository.restore(c, ChunkText.embedSha256(header, c.text()), count(header, c.text()))) {
+                counts.headersChanged.incrementAndGet();
+            }
+        }
+
+        List<ContextPlan.Todo> todo = new ArrayList<>(plan.todo());
+        int reused = 0;
+        if (refresh.mode() != Refresh.Mode.ALL) {
+            Map<UUID, ChunkContextRepository.Reusable> copies =
+                    repository.reusable(ctx.documentId(), todo, model, ContextPrompt.VERSION);
+            List<ContextPlan.Todo> rest = new ArrayList<>();
+            for (ContextPlan.Todo t : todo) {
+                ChunkContextRepository.Reusable copy = copies.get(t.chunk().chunkId());
+                if (copy == null) {
+                    rest.add(t);
+                    continue;
+                }
+                store(ctx, t, "DONE", copy.context(), null, copy.sourceChunkId(), 0, null, model, counts);
+                reused++;
+            }
+            todo = rest;
+        }
+
+        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
+        StepResult stopped = generateAll(ctx, todo, model, tracker, counts);
+        if (stopped != null) {
+            return stopped;
+        }
+
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("enabled", props.enabled());
+        details.put("model", model);
+        details.put("promptVersion", ContextPrompt.VERSION);
+        details.put("kinds", props.kinds());
+        details.put("selected", plan.selected());
+        details.put("kept", plan.keep().size());
+        details.put("reused", reused);
+        details.put("generated", counts.generated.get());
+        details.put("failed", counts.failed.get());
+        details.put("tooLong", counts.tooLong.get());
+        details.put("redone", plan.redone());
+        details.put("removed", plan.restore().size());
+        details.put("headersChanged", counts.headersChanged.get());
+        details.put("lines", repository.lines(ctx.runId()));
+        details.put("outputTokens", counts.outputTokens.get());
+        details.put("modelMs", counts.modelMs.get());
+        details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
+        LOG.info("Run {}: context lines {} (selected {}, kept {}, reused {}, generated {}, failed {}, removed {})",
+                ctx.runId(), props.enabled() ? "on" : "off", plan.selected(), plan.keep().size(), reused,
+                counts.generated.get(), counts.failed.get(), plan.restore().size());
+        return StepResult.done(details);
+    }
+
+    /** @return null when every chunk has its line stored; otherwise the Retry that stops the step */
+    private @Nullable StepResult generateAll(RunContext ctx, List<ContextPlan.Todo> todo, String model,
+                                   StepProgress.Tracker tracker, Counts counts) {
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>(todo.size());
+            for (ContextPlan.Todo t : todo) {
+                futures.add(pool.submit(() -> {
+                    generateOne(ctx, t, model, tracker, counts);
+                    return null;
+                }));
+            }
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (ExecutionException ee) {
+                    pool.shutdownNow();
+                    return switch (ee.getCause()) {
+                        case LlmException.Unavailable u -> StepResult.retry("Chat model unavailable: " + u.getMessage());
+                        case CancellationException c -> throw c;
+                        case RuntimeException r -> throw r;
+                        case Throwable t -> StepResult.retry(t.toString());
+                    };
+                } catch (InterruptedException ie) {
+                    pool.shutdownNow();
+                    Thread.currentThread().interrupt();
+                    throw new CancellationException("Interrupted while writing context lines");
+                }
+            }
+        }
+        return null;
+    }
+
+    private void generateOne(RunContext ctx, ContextPlan.Todo t, String model, StepProgress.Tracker tracker,
+                             Counts counts) {
+        if (!ctx.leaseHeld().getAsBoolean()) {
+            throw new CancellationException("Lease lost");
+        }
+        ContextGenerator.Outcome outcome = generator.generate(
+                new ContextGenerator.Input(t.baseHeader(), t.opening(), t.chunk().text()));
+        if (!ctx.leaseHeld().getAsBoolean()) {
+            throw new CancellationException("Lease lost");
+        }
+        counts.modelMs.addAndGet(outcome.durationMs());
+        String item = "chunk " + t.chunk().ordinal();
+        switch (outcome) {
+            case ContextGenerator.Result r -> {
+                if (r.outputTokens() != null) {
+                    counts.outputTokens.addAndGet(r.outputTokens());
+                }
+                if (store(ctx, t, "DONE", r.context(), null, null, r.durationMs(), r.outputTokens(), model, counts)) {
+                    counts.generated.incrementAndGet();
+                    tracker.done(item);
+                } else {
+                    tracker.failed(item);
+                }
+            }
+            case ContextGenerator.Failure f -> {
+                store(ctx, t, "FAILED", null, f.error(), null, f.durationMs(), null, model, counts);
+                counts.failed.incrementAndGet();
+                LOG.warn("Run {}: context line for chunk {} failed: {}", ctx.runId(), t.chunk().ordinal(), f.error());
+                tracker.failed(item);
+            }
+        }
+    }
+
+    /**
+     * Stores the line with the chunk's new header. A line that would take the embedded text past
+     * the model's input limit is stored as FAILED and the base header is kept.
+     *
+     * @return whether the line was stored as DONE
+     */
+    private boolean store(RunContext ctx, ContextPlan.Todo t, String status, @Nullable String context,
+                          @Nullable String error, @Nullable UUID reusedFrom, long durationMs,
+                          @Nullable Integer outputTokens, String model, Counts counts) {
+        String header = ContextPlan.header(t.baseHeader(), context);
+        int headerTokens = count(header, t.chunk().text());
+        if (context != null && headerTokens > budget()) {
+            counts.tooLong.incrementAndGet();
+            status = "FAILED";
+            error = "context line would take the chunk to " + headerTokens + " tokens, over the model's " + budget();
+            context = null;
+            header = t.baseHeader();
+            headerTokens = count(header, t.chunk().text());
+        }
+        if (repository.store(ctx.runId(), t, status, context, model, ContextPrompt.VERSION, error, reusedFrom, durationMs,
+                outputTokens, header, ChunkText.embedSha256(header, t.chunk().text()), headerTokens)) {
+            counts.headersChanged.incrementAndGet();
+        }
+        return "DONE".equals(status);
+    }
+
+    private int count(String header, String text) {
+        return tokens.count(ChunkText.embedText(header, text));
+    }
+
+    /** As step 30 computes it: the model's input limit, less special tokens and the document template's text. */
+    private int budget() {
+        String templateText = embedding.documentTemplate().replace(EmbeddingSpec.TEXT, "");
+        return embedding.maxInputTokens() - embedding.specialTokens() - tokens.count(templateText);
+    }
+}
