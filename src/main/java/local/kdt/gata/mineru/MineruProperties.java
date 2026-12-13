@@ -1,8 +1,8 @@
 package local.kdt.gata.mineru;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
@@ -10,15 +10,15 @@ import org.springframework.validation.annotation.Validated;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
- * MinerU API settings ({@code gata.mineru.*}).
+ * MinerU settings ({@code gata.mineru.*}): the MinerU 4 API servers that parse documents.
  *
  * <p>In {@link Mode#ROUTER} mode every call goes to {@code routerUrl}. In {@link Mode#INSTANCES}
  * mode GATA picks one of {@code instances} for each submission and sends every later call for
- * that task to the same instance, because MinerU keeps task state in the memory of the instance
- * that accepted it.
+ * that task to the same instance, because a MinerU API server keeps its task records in memory.
  *
  * <p>Durations use Spring's format ({@code 10s}, {@code 45m}), so units are explicit in YAML.
  */
@@ -32,22 +32,56 @@ public record MineruProperties(
         @NotNull @DefaultValue("10s") Duration connectTimeout,
         /* Time to send a request and receive the response headers. Must cover uploading the largest file. */
         @NotNull @DefaultValue("180s") Duration readTimeout,
-        /* Time allowed for a /health call when choosing an instance. */
+        /* Time allowed for a /v1/health call when choosing an instance. */
         @NotNull @DefaultValue("3s") Duration healthTimeout,
         @NotNull @DefaultValue("5s") Duration pollInterval,
         /* Longest a single parse may take before the task is abandoned and submitted again. */
         @NotNull @DefaultValue("45m") Duration taskTimeout,
+        /* How long polling a running task rides out a server that does not answer before the attempt
+           gives up. Longer than a MinerU restart: at the standard tier, loading models and warming up
+           vLLM takes about three minutes. */
+        @NotNull @DefaultValue("10m") Duration unreachableGrace,
         @Valid @DefaultValue ParseOptions parseOptions) {
 
     public enum Mode { ROUTER, INSTANCES }
 
-    /** Form fields sent with every /tasks submission. Names must match the deployed MinerU version. */
-    public record ParseOptions(
-            @NotBlank @DefaultValue("en") String lang,
-            @NotBlank @DefaultValue("pipeline") String backend,
-            @NotBlank @DefaultValue("auto") String parseMethod,
-            @DefaultValue("true") boolean formulaEnable,
-            @DefaultValue("true") boolean tableEnable) {
+    /**
+     * MinerU 4 quality tiers for PDFs and images. Office, OpenDocument, EPUB, HTML and CSV files are
+     * always parsed natively at the flash tier, whatever is requested.
+     */
+    public enum Tier {
+        /** Native PDF text, no models: fast, but no OCR and no table structure from images. */
+        FLASH,
+        /** Small models for OCR, formulas and tables; runs on a CPU. */
+        BASIC,
+        /** Small models plus the VLM for complex layouts. MinerU's default. */
+        STANDARD,
+        /** More inference compute for difficult documents. */
+        ADVANCED;
+
+        public String value() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** Text from the PDF's text layer, from OCR, or chosen per page. */
+    public enum OcrMode {
+        AUTO, TXT, OCR;
+
+        public String value() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /**
+     * Fields sent with every {@code POST /v1/tasks}.
+     *
+     * @param tier    requested tier; null lets the server choose its best available tier (standard,
+     *                then basic, then flash). A tier the server does not offer is rejected, and the
+     *                run fails at step 20 with MinerU's message.
+     * @param ocrMode MinerU's {@code ocr_mode}
+     */
+    public record ParseOptions(@Nullable Tier tier, @NotNull @DefaultValue("auto") OcrMode ocrMode) {
     }
 
     public MineruProperties {
@@ -74,9 +108,10 @@ public record MineruProperties(
         }
         requirePositive(pollInterval, "poll-interval");
         requirePositive(taskTimeout, "task-timeout");
+        requirePositive(unreachableGrace, "unreachable-grace");
     }
 
-    /** Base URLs whose health is reported: the router, or every instance. */
+    /** The parsing servers: the router, or every instance. */
     public List<URI> baseUrls() {
         return mode == Mode.ROUTER ? List.of(routerUrl) : instances;
     }

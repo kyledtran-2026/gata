@@ -1,12 +1,15 @@
 package local.kdt.gata.enrichment.image;
 
+import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.ingestion.RunRefreshRepository;
 import local.kdt.gata.ingestion.step.Refresh;
 import local.kdt.gata.ingestion.step.RunContext;
 import local.kdt.gata.ingestion.step.StepProgress;
 import local.kdt.gata.ingestion.step.StepResult;
 import local.kdt.gata.llm.LlmException;
+import local.kdt.gata.objectstore.ObjectInfo;
 import local.kdt.gata.objectstore.ObjectNotFoundException;
+import local.kdt.gata.objectstore.ObjectStoreException;
 import local.kdt.gata.objectstore.ObjectStoreService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,25 +38,43 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The step with the object store, describer, and repositories mocked. */
+/**
+ * The step with the object store, describer, and repositories mocked. The content list is read
+ * through a real {@link ContentLists} over the mocked store, so these tests also cover how step 25
+ * finds and reads MinerU 4's {@code structured_content.json}.
+ */
 class ImageDescriptionStepHandlerTest {
 
     private static final String PREFIX = "acme-1/manuals-2/router/v1/r1/";
-    private static final String LIST_KEY = PREFIX + "mineru/router_content_list.json";
+    private static final String MINERU = PREFIX + "mineru/";
+    private static final String LIST_KEY = MINERU + "structured_content.json";
     private static final UUID RUN = UUID.randomUUID();
 
-    /** Two different images, and the first one again on a later page (a logo, say). */
-    private static final String CONTENT_LIST = """
-            [
-              {"type": "text", "text": "1 Overview", "text_level": 1, "page_idx": 0},
-              {"type": "image", "img_path": "images/a.jpg", "image_caption": ["Figure 1"], "page_idx": 0},
-              {"type": "image", "img_path": "images/b.jpg", "page_idx": 1},
-              {"type": "image", "img_path": "images/a.jpg", "page_idx": 2}
-            ]
+    /**
+     * Two different images, and the first one again on a later page (a logo, say), in MinerU 4's
+     * Structured Content shape. Element indexes run across pages: heading 0, images 1, 2, and 3.
+     * The boxes are large, so no image is an icon and the icon-twin check stays out of the way.
+     */
+    private static final String STRUCTURED_CONTENT = """
+            {"pages": [
+              {"page_idx": 0, "blocks": [
+                {"type": "paragraph_title", "level": 1, "content": "1 Overview", "bbox": [0.1, 0.05, 0.6, 0.08]},
+                {"type": "image", "image_source": "images/a.jpg", "bbox": [0.1, 0.1, 0.9, 0.5],
+                 "captions": [{"content": "Figure 1"}], "footnotes": []}]},
+              {"page_idx": 1, "blocks": [
+                {"type": "image", "image_source": "images/b.jpg", "bbox": [0.1, 0.1, 0.9, 0.5],
+                 "captions": [], "footnotes": []}]},
+              {"page_idx": 2, "blocks": [
+                {"type": "image", "image_source": "images/a.jpg", "bbox": [0.1, 0.1, 0.9, 0.5],
+                 "captions": [], "footnotes": []}]}],
+             "metadata": {"producer": {"version": "4.4.5"}}}
             """;
 
     private static final ImageOutcome DESCRIBED = new ImageOutcome.Described(
             new ImageDescription(ImageKind.DIAGRAM, false, "t", "d", "", List.of()), new ImageSize(500, 400), "m", 5);
+
+    /** The defaults from gata.enrichment.image. */
+    private static final ImageDescriptionProperties PROPS = new ImageDescriptionProperties(48, 48, 2000, 1, 6144);
 
     private ObjectStoreService store;
     private ImageDescriber describer;
@@ -95,16 +117,27 @@ class ImageDescriptionStepHandlerTest {
         repo = mock(ImageRepository.class);
         refreshes = mock(RunRefreshRepository.class);
         progress = new RecordingProgress();
-        handler = new ImageDescriptionStepHandler(store, describer, repo,
-                new ImageDescriptionProperties(48, 48, 2000, 2, 3072), progress, refreshes, JsonMapper.builder().build());
+        // A real ContentLists, not a mock: it decides which file is read, and that is part of what
+        // step 25 has to get right.
+        handler = new ImageDescriptionStepHandler(store, new ContentLists(store, JsonMapper.builder().build()),
+                describer, repo, PROPS, progress, refreshes);
+
+        // What step 20 leaves under mineru/: the archive, Structured Content, and the images.
+        // thenAnswer, not thenReturn: each call needs a new stream, as the real store gives.
+        stored(MINERU, "result.zip", "structured_content.json", "images/a.jpg", "images/b.jpg");
         when(store.open(anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
-            return new ByteArrayInputStream((key.equals(LIST_KEY) ? CONTENT_LIST : "img").getBytes(UTF_8));
+            return new ByteArrayInputStream((key.equals(LIST_KEY) ? STRUCTURED_CONTENT : "img").getBytes(UTF_8));
         });
         when(repo.existing(RUN)).thenReturn(Map.of());
         when(repo.summary(RUN)).thenReturn(Map.of("described", 3L));
         when(refreshes.forRun(RUN)).thenReturn(Refresh.NONE);
         when(describer.model()).thenReturn("m");
+    }
+
+    private void stored(String prefix, String... names) {
+        when(store.list(prefix)).thenAnswer(inv -> Stream.of(names)
+                .map(n -> new ObjectInfo(prefix + n, 1, "etag", Instant.EPOCH)));
     }
 
     @Test
@@ -115,7 +148,8 @@ class ImageDescriptionStepHandlerTest {
 
         assertThat(result).isInstanceOf(StepResult.Done.class);
         verify(describer, times(2)).describe(any(), eq("image/jpeg"), any());
-        verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 1), eq(DESCRIBED));
+        verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 1 && e.imageKey().equals(MINERU + "images/a.jpg")),
+                eq(DESCRIBED));
         verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 2), eq(DESCRIBED));
         verify(repo).copy(eq(RUN), eq(1), argThat(e -> e.elementIndex() == 3 && e.pageIdx() == 2));
         verify(repo).deleteOthers(RUN, List.of(1, 2, 3));
@@ -143,10 +177,22 @@ class ImageDescriptionStepHandlerTest {
     }
 
     @Test
+    void storesTheBoxOnMinerUsThousandScale() {
+        when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
+
+        handler.execute(context("application/pdf"));
+
+        // Structured Content gives 0..1; gata_images keeps the 0..1000 scale MinerU 3 used, so
+        // stored boxes compare across runs and the icon check's page fraction holds.
+        verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 1
+                && List.of(100.0, 100.0, 900.0, 500.0).equals(e.bbox())), any());
+    }
+
+    @Test
     void keepsResultsFromAnEarlierAttempt() {
         when(repo.existing(RUN)).thenReturn(Map.of(
                 1, described("a.jpg", "old-model"),
-                2, new ImageRepository.Saved(PREFIX + "mineru/images/b.jpg", ImageRepository.Status.FAILED, null, null, null)));
+                2, new ImageRepository.Saved(MINERU + "images/b.jpg", ImageRepository.Status.FAILED, null, null, null)));
         when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
 
         handler.execute(context("application/pdf"));
@@ -204,7 +250,7 @@ class ImageDescriptionStepHandlerTest {
 
     @Test
     void missingImageFileIsStoredAsFailed() {
-        when(store.open(PREFIX + "mineru/images/b.jpg")).thenThrow(new ObjectNotFoundException("b.jpg"));
+        when(store.open(MINERU + "images/b.jpg")).thenThrow(new ObjectNotFoundException("b.jpg"));
         when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
 
         StepResult result = handler.execute(context("application/pdf"));
@@ -216,9 +262,48 @@ class ImageDescriptionStepHandlerTest {
 
     @Test
     void missingContentListFailsTheRun() {
-        when(store.open(LIST_KEY)).thenThrow(new ObjectNotFoundException(LIST_KEY));
+        // Step 20 left nothing under mineru/, and step 21 nothing under text/.
+        stored(MINERU);
 
+        StepResult result = handler.execute(context("application/pdf"));
+
+        assertThat(result).isInstanceOf(StepResult.Fail.class);
+        verify(describer, never()).describe(any(), anyString(), any());
+    }
+
+    @Test
+    void unreadableContentListFailsTheRun() {
+        when(store.open(LIST_KEY)).thenAnswer(inv -> new ByteArrayInputStream("not json".getBytes(UTF_8)));
+
+        // A retry reads the same file again, so the run fails at once.
         assertThat(handler.execute(context("application/pdf"))).isInstanceOf(StepResult.Fail.class);
+    }
+
+    @Test
+    void objectStoreErrorRetriesTheStep() {
+        when(store.list(MINERU)).thenThrow(new ObjectStoreException("MinIO down"));
+
+        StepResult result = handler.execute(context("application/pdf"));
+
+        assertThat(result).isInstanceOf(StepResult.Retry.class);
+        assertThat(((StepResult.Retry) result).reason()).contains("MinIO down");
+    }
+
+    @Test
+    void unsafeImagePathIsIgnored() {
+        when(store.open(LIST_KEY)).thenAnswer(inv -> new ByteArrayInputStream("""
+                {"pages": [{"page_idx": 0, "blocks": [
+                  {"type": "image", "image_source": "../../other-run/images/x.jpg"},
+                  {"type": "image", "image_source": "images/b.jpg"}]}]}
+                """.getBytes(UTF_8)));
+        when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
+
+        handler.execute(context("application/pdf"));
+
+        // The path would leave the run's mineru/ prefix; the other image keeps its own index.
+        verify(describer, times(1)).describe(any(), anyString(), any());
+        verify(repo).deleteOthers(RUN, List.of(1));
+        verify(store, never()).open(argThat(k -> k.contains("other-run")));
     }
 
     @Test
@@ -228,13 +313,14 @@ class ImageDescriptionStepHandlerTest {
         StepResult result = handler.execute(context("image/png"));
 
         assertThat(result).isInstanceOf(StepResult.Done.class);
+        verify(store, never()).list(anyString());
         verify(store, never()).open(LIST_KEY);
         verify(describer).describe(any(), eq("image/png"), argThat(c -> "Router Setup".equals(c.documentTitle())));
         verify(repo).saveOutcome(eq(RUN), argThat(e -> e.elementIndex() == 0 && e.imageKey().endsWith("source/router.png")), any());
     }
 
     private static ImageRepository.Saved described(String file, String model) {
-        return new ImageRepository.Saved(PREFIX + "mineru/images/" + file, ImageRepository.Status.DESCRIBED, model,
+        return new ImageRepository.Saved(MINERU + "images/" + file, ImageRepository.Status.DESCRIBED, model,
                 ImageDescriber.PROMPT_VERSION, Instant.parse("2026-12-01T00:00:00Z"));
     }
 

@@ -2,7 +2,7 @@
 #
 # Infrastructure only (run the app from IntelliJ):
 #   docker compose up -d
-# With MinerU (needs an NVIDIA GPU and the mineru image built locally):
+# With MinerU 4 (needs an NVIDIA GPU and the mineru image built locally):
 #   docker compose --profile mineru up -d
 # With the app in a container (needs the Dockerfile from Phase 0):
 #   docker compose --profile app up -d --build
@@ -16,6 +16,8 @@ volumes:
   pgvector-storage:
   minio-storage:
   kdt-gata-data:
+  # vLLM's torch.compile and FlashInfer caches, kept when the MinerU container is recreated.
+  mineru-cache:
 
 services:
 
@@ -62,37 +64,52 @@ services:
       start_period: 10s
 
   mineru-api-gata:
-    image: ${MINERU_IMAGE:-mineru:3.1.4}
+    # Pinned: GATA reads MinerU 4's structured_content.json, so a floating tag could start a
+    # version whose output GATA does not read.
+    image: ${MINERU_IMAGE:-mineru:4.4.5}
     container_name: mineru-api-gata
     profiles: ["mineru"]
     restart: unless-stopped
-    runtime: nvidia
     stop_grace_period: 30s
+    # The Compose GPU request: works with Docker Desktop on WSL2 and with Docker Engine plus the
+    # NVIDIA Container Toolkit on Linux, without registering a "nvidia" runtime in daemon.json.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     ports:
       - "${MINERU_PORT:-8000}:8000"
     environment:
       MINERU_MODEL_SOURCE: local
-      # Keep finished tasks long enough for GATA to download results after a restart.
-      MINERU_API_TASK_RETENTION_SECONDS: ${MINERU_TASK_RETENTION_SECONDS:-86400}
-      # 0 keeps each page of a multi-page table as its own block with its own HTML; GATA joins them.
-      MINERU_TABLE_MERGE_ENABLE: ${MINERU_TABLE_MERGE_ENABLE:-true}
-      NVIDIA_VISIBLE_DEVICES: all
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    entrypoint: mineru-api
-    command: ["--host", "0.0.0.0", "--port", "8000"]
+      # Python imports sitecustomize.py from here at start-up; it drops routine polling from the access log.
+      PYTHONPATH: /opt/gata-mineru
+    volumes:
+      - ./mineru/sitecustomize.py:/opt/gata-mineru/sitecustomize.py:ro
+      - mineru-cache:/root/.cache
+    # MinerU 4 API server. --tier is the best PDF/image tier it serves (flash, basic, standard,
+    # advanced); Office, HTML and EPUB files are parsed natively whatever the tier. Finished tasks
+    # are kept long enough for GATA to download results after a restart.
+    entrypoint: mineru-kit
+    command: ["api-server", "--host", "0.0.0.0", "--port", "8000",
+              "--tier", "${MINERU_TIER:-standard}",
+              "--retention-seconds", "${MINERU_TASK_RETENTION_SECONDS:-86400}",
+              "--concurrency", "${MINERU_CONCURRENCY:-1}"]
     ulimits:
       memlock: -1
       stack: 67108864
     ipc: host
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/v1/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 120s
 
   kdt-gata:
-    profiles: ["gata-intake"]
+    profiles: ["app"]
     image: kdt/gata:latest
     container_name: gata-app
     restart: unless-stopped

@@ -35,9 +35,13 @@ public class SplitWordRepository {
      * @param decisions the decisions taken for it, which differ between documents when their
      *                  vocabularies differ
      * @param documents documents whose active run has the form
+     * @param decided   the project's decision (gata_split_word_decisions), applied at the next run of
+     *                  step 30; null when the rules decide
+     * @param decidedBy MODEL or REVIEWER; null with {@code decided}
      */
     public record ProjectRow(String formKey, String form, String joined, List<String> decisions, List<String> rules,
-                             long occurrences, long joinedCount, long documents) {
+                             long occurrences, long joinedCount, long documents, @Nullable String decided,
+                             @Nullable String decidedBy) {
     }
 
     private final JdbcClient jdbc;
@@ -105,9 +109,10 @@ public class SplitWordRepository {
                                array_agg(DISTINCT w.decision ORDER BY w.decision) AS decisions,
                                array_agg(DISTINCT w.rule ORDER BY w.rule) AS rules,
                                sum(w.occurrences) AS occurrences, sum(w.joined_count) AS joined_count,
-                               count(*) AS documents
+                               count(*) AS documents, min(s.decision) AS decided, min(s.source) AS decided_by
                         FROM gata_run_split_words w
                         JOIN gata_documents d ON d.active_run_id = w.ingestion_run_id
+                        LEFT JOIN gata_split_word_decisions s ON s.project_id = d.project_id AND s.form_key = w.form_key
                         WHERE d.project_id = :projectId
                         GROUP BY w.form_key
                         HAVING CAST(:decision AS text) IS NULL OR bool_or(w.decision = :decision)
@@ -119,7 +124,8 @@ public class SplitWordRepository {
                 .param("limit", limit)
                 .query((rs, n) -> new ProjectRow(rs.getString("form_key"), rs.getString("form"), rs.getString("joined"),
                         strings(rs.getArray("decisions")), strings(rs.getArray("rules")), rs.getLong("occurrences"),
-                        rs.getLong("joined_count"), rs.getLong("documents")))
+                        rs.getLong("joined_count"), rs.getLong("documents"), rs.getString("decided"),
+                        rs.getString("decided_by")))
                 .list();
     }
 

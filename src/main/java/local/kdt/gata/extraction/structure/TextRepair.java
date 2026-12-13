@@ -39,6 +39,10 @@ import java.util.regex.Pattern;
  * <li>Otherwise it is UNDECIDED and left as printed.</li>
  * </ol>
  *
+ * <p>A decision the project already holds for a form (the chat model's or a reviewer's, see
+ * {@code SplitWordDecisionService}) is applied before these rules, so every document of a project
+ * treats a form alike and a reviewer can overturn a vocabulary decision.
+ *
  * <p>Every decision is per form, so all occurrences of a form are treated alike, and every form
  * found is reported, kept and undecided ones included, so a reviewer sees what was and was not
  * changed. The repair only removes a hyphen and the space after it; it never changes a letter.
@@ -100,6 +104,7 @@ public final class TextRepair {
         int occurrences;
         final Set<Integer> elements = new TreeSet<>();
         Decision decision = Decision.UNDECIDED;
+        Rule rule = Rule.UNSEEN;
 
         Found(String form, String joined) {
             this.form = form;
@@ -107,16 +112,28 @@ public final class TextRepair {
         }
     }
 
-    private TextRepair() {
+    private final Map<String, Decision> decided;
+
+    private TextRepair(Map<String, Decision> decided) {
+        this.decided = decided;
     }
 
+    /** Repairs by the document's vocabulary alone. */
     public static Result repair(Section root) {
-        TextRepair r = new TextRepair();
+        return repair(root, Map.of());
+    }
+
+    /**
+     * @param decided the project's decisions by {@link #key form key}: JOIN or KEEP. They apply to
+     *                any form found, whatever the rules would say; an UNDECIDED value is ignored.
+     */
+    public static Result repair(Section root, Map<String, Decision> decided) {
+        TextRepair r = new TextRepair(decided);
         r.read(root);
         r.decide();
         Section repaired = map(root, r::join);
         List<SplitWord> report = new ArrayList<>();
-        r.found.forEach((key, f) -> report.add(new SplitWord(f.form, f.joined, f.decision, r.rule(key, f),
+        r.found.forEach((key, f) -> report.add(new SplitWord(f.form, f.joined, f.decision, f.rule,
                 f.occurrences, r.joinedCount(f), List.copyOf(f.elements))));
         report.sort((a, b) -> a.occurrences() != b.occurrences() ? Integer.compare(b.occurrences(), a.occurrences())
                 : a.key().compareTo(b.key()));
@@ -173,10 +190,20 @@ public final class TextRepair {
     // ---------------------------------------------------------------- deciding
 
     private void decide() {
-        found.forEach((key, f) -> f.decision = switch (rule(key, f)) {
-            case VOCABULARY -> Decision.JOIN;
-            case HYPHENATED_MORE_COMMON, RECURRING_COMPOUND -> Decision.KEEP;
-            case PREFIX, UNSEEN -> Decision.UNDECIDED;
+        found.forEach((key, f) -> {
+            Decision given = decided.get(key);
+            if (given == Decision.JOIN || given == Decision.KEEP) {
+                f.rule = Rule.DECIDED;
+                f.decision = given;
+                return;
+            }
+            f.rule = rule(key, f);
+            f.decision = switch (f.rule) {
+                case VOCABULARY -> Decision.JOIN;
+                case HYPHENATED_MORE_COMMON, RECURRING_COMPOUND -> Decision.KEEP;
+                case PREFIX, UNSEEN -> Decision.UNDECIDED;
+                case DECIDED -> throw new IllegalStateException("rule() never returns DECIDED");
+            };
         });
     }
 

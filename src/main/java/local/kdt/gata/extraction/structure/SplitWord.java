@@ -46,7 +46,12 @@ public record SplitWord(String form, String joined, Decision decision, Rule rule
          */
         PREFIX,
         /** Neither the joined word nor more than a few hyphenated occurrences. UNDECIDED. */
-        UNSEEN
+        UNSEEN,
+        /**
+         * The project has a decision for the form (gata_split_word_decisions), by the chat model or a
+         * reviewer; it takes precedence over the rules above. JOIN or KEEP.
+         */
+        DECIDED
     }
 
     public String key() {

@@ -1,11 +1,14 @@
 package local.kdt.gata.chunking;
 
 import local.kdt.gata.common.util.FileNames;
+import local.kdt.gata.common.util.StringCleaner;
 import local.kdt.gata.embedding.EmbeddingProperties;
 import local.kdt.gata.embedding.EmbeddingSpec;
 import local.kdt.gata.embedding.token.HuggingFaceTokenCounter;
 import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.extraction.profile.ExtractionProfileResolver;
+import local.kdt.gata.extraction.structure.Diagnostic;
+import local.kdt.gata.extraction.structure.SplitWord;
 import local.kdt.gata.extraction.structure.StructureBuilder;
 import local.kdt.gata.extraction.structure.StructuredDocument;
 import local.kdt.gata.ingestion.step.RunContext;
@@ -32,9 +35,20 @@ import java.util.concurrent.CancellationException;
  * Step 30: split the run's document into retrieval chunks and store them in gata_chunks.
  *
  * <p>The structure is built with the run's extraction profile, the one steps 26 and 27 recorded, so
- * chunks and stored tables come from the same structure. Tables come from step 27 and image
- * descriptions from step 25. Chunk sizes come from the profile's chunking rules, capped by the
- * embedding model's input limit, and tokens are counted with the model's own tokenizer.
+ * chunks and stored tables come from the same structure. Building it also:
+ * <ul>
+ * <li>rejoins words broken by a hyphen at a line end ({@code TextRepair}), with the project's
+ *     split-word decisions ahead of the vocabulary rules; the forms found and what was done with
+ *     each are stored in gata_run_split_words for review;</li>
+ * <li>names chapters and appendices whose heading is only a label ({@code SectionNamer}); the
+ *     names are listed in the step's details.</li>
+ * </ul>
+ * The references in each chunk's text (sections, tables, figures, other volumes) are stored in
+ * gata_chunk_references ({@link ReferenceFinder}), and the document's printed id on the run, so
+ * other documents' references to it resolve.
+ * Tables come from step 27 and image descriptions from step 25. Chunk sizes come from the
+ * profile's chunking rules, capped by the embedding model's input limit, and tokens are counted
+ * with the model's own tokenizer.
  *
  * <p>No model is called, so every attempt rebuilds all of the run's chunks. A missing or unreadable
  * content list fails the step (step 20 or 21 finished, retrying changes nothing); an object store
@@ -52,17 +66,24 @@ public class ChunkingStepHandler implements StepHandler {
     private final RunRepository runs;
     private final ChunkSourceRepository sources;
     private final ChunkRepository chunks;
+    private final SplitWordRepository splitWords;
+    private final SplitWordDecisionRepository splitWordDecisions;
+    private final ChunkReferenceRepository references;
     private final HuggingFaceTokenCounter tokens;
     private final EmbeddingProperties embedding;
 
     public ChunkingStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
-                               ChunkSourceRepository sources, ChunkRepository chunks, HuggingFaceTokenCounter tokens,
-                               EmbeddingProperties embedding) {
+                               ChunkSourceRepository sources, ChunkRepository chunks, SplitWordRepository splitWords,
+                               SplitWordDecisionRepository splitWordDecisions, ChunkReferenceRepository references,
+                               HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
         this.sources = sources;
         this.chunks = chunks;
+        this.splitWords = splitWords;
+        this.splitWordDecisions = splitWordDecisions;
+        this.references = references;
         this.tokens = tokens;
         this.embedding = embedding;
     }
@@ -94,7 +115,8 @@ public class ChunkingStepHandler implements StepHandler {
                 && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
             throw new CancellationException("Lease lost");
         }
-        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions());
+        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(),
+                splitWordDecisions.forDocument(ctx.documentId()));
         ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
         String documentLine = documentLine(doc, ctx.originalFilename());
 
@@ -103,6 +125,11 @@ public class ChunkingStepHandler implements StepHandler {
             throw new CancellationException("Lease lost");
         }
         int stored = chunks.replace(ctx.runId(), drafts, tokens.sha256(), Chunker.VERSION);
+        splitWords.replace(ctx.runId(), doc.splitWords());
+        // Replacing the chunks deleted their references; the new ones join the new chunks by ordinal.
+        Map<Integer, List<ReferenceFinder.Reference>> refs = findReferences(doc, drafts);
+        references.insert(ctx.runId(), refs);
+        references.setPrintedDocumentId(ctx.runId(), doc.documentId());
 
         Map<ChunkKind, Integer> kinds = new EnumMap<>(ChunkKind.class);
         drafts.forEach(d -> kinds.merge(d.kind(), 1, Integer::sum));
@@ -115,12 +142,55 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("tokensMax", drafts.isEmpty() ? 0 : sizes.getMax());
         details.put("maxTokens", settings.maxTokens());
         details.put("targetTokens", settings.targetTokens());
+        details.put("splitWords", splitWordSummary(doc.splitWords()));
+        details.put("references", referenceSummary(refs));
+        details.put("sectionsNamed", doc.diagnostics().stream()
+                .filter(d -> d.code() == Diagnostic.Code.SECTION_NAMED).map(Diagnostic::message).toList());
+        // The settings the text was cleaned with: chunk text depends on them, and the chunker version does not say.
+        details.put("textNormalization", StringCleaner.normalization());
         details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
         details.put("chunker", Chunker.VERSION);
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), profile {}", ctx.runId(), stored, kinds,
-                details.get("tokensMin"), details.get("tokensMax"), details.get("tokensAvg"), details.get("profile"));
+        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), split words {}, profile {}", ctx.runId(), stored, kinds,
+                details.get("tokensMin"), details.get("tokensMax"), details.get("tokensAvg"), details.get("splitWords"),
+                details.get("profile"));
         return StepResult.done(details);
+    }
+
+    /** Each chunk's references, by ordinal; chunks without any are left out. */
+    static Map<Integer, List<ReferenceFinder.Reference>> findReferences(StructuredDocument doc, List<ChunkDraft> drafts) {
+        ReferenceFinder finder = ReferenceFinder.of(doc);
+        Map<Integer, List<ReferenceFinder.Reference>> out = new LinkedHashMap<>();
+        for (ChunkDraft d : drafts) {
+            List<ReferenceFinder.Reference> found = finder.find(d.text(), d.sectionNo());
+            if (!found.isEmpty()) {
+                out.put(d.ordinal(), found);
+            }
+        }
+        return out;
+    }
+
+    /** Per kind: references found and how many resolve within the document (documents resolve at read time). */
+    static Map<String, Object> referenceSummary(Map<Integer, List<ReferenceFinder.Reference>> refs) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        for (ReferenceFinder.Kind kind : ReferenceFinder.Kind.values()) {
+            List<ReferenceFinder.Reference> of = refs.values().stream().flatMap(List::stream)
+                    .filter(r -> r.kind() == kind).toList();
+            summary.put(kind.name().toLowerCase(), kind == ReferenceFinder.Kind.DOCUMENT ? of.size()
+                    : Map.of("found", of.size(), "resolved", of.stream().filter(r -> r.targetSectionNo() != null).count()));
+        }
+        return summary;
+    }
+
+    /** Forms per decision, and how many occurrences were joined: "joined 412 of 37 forms". */
+    static Map<String, Object> splitWordSummary(List<SplitWord> words) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        for (SplitWord.Decision d : SplitWord.Decision.values()) {
+            summary.put(d.name().toLowerCase(), words.stream().filter(w -> w.decision() == d).count());
+        }
+        summary.put("joinedOccurrences", words.stream().filter(w -> w.decision() == SplitWord.Decision.JOIN)
+                .mapToInt(SplitWord::occurrences).sum());
+        return summary;
     }
 
     /**

@@ -71,7 +71,7 @@ $do$;
 
 INSERT INTO gata_ingestion_steps (id, code, description) VALUES
     (20, 'data_parsing',
-     'Document parsed by MinerU 4 (PDF, image, Word, PowerPoint, OpenDocument, RTF, EPUB, HTML); output and content lists stored')
+     'Document parsed by MinerU 4 (PDF, image, Word, PowerPoint, OpenDocument, RTF, EPUB, HTML) and its output stored')
 ON CONFLICT (id) DO UPDATE
     SET code        = EXCLUDED.code,
         description = EXCLUDED.description;

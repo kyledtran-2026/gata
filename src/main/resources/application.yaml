@@ -111,6 +111,11 @@ gata:
     export-prefix: _exports/
     staging-max-age: 24h
 
+  authored:
+    # Step 21 (Markdown, text, CSV, spreadsheets): largest file read, and most cells in one sheet.
+    max-bytes: ${AUTHORED_MAX_BYTES:50MB}
+    max-cells: ${AUTHORED_MAX_CELLS:1000000}
+
   mineru:
     # router: one URL that routes tasks; instances: GATA picks an instance and pins each task to it
     mode: ${MINERU_MODE:instances}
@@ -120,13 +125,14 @@ gata:
     read-timeout: 180s
     poll-interval: 5s
     task-timeout: 45m
-    # Names must match the deployed MinerU version's /tasks form fields.
+    # Polling rides out a MinerU server that does not answer (a restart) this long before the
+    # attempt fails; when it answers again, a task it lost is submitted again.
+    unreachable-grace: ${MINERU_UNREACHABLE_GRACE:10m}
+    # Sent with every POST /v1/tasks. An empty tier lets the server pick its best (standard, basic,
+    # flash); a tier the server does not offer fails the run with MinerU's message.
     parse-options:
-      lang: ${MINERU_LANG:en}
-      backend: ${MINERU_BACKEND:pipeline}
-      parse-method: auto
-      formula-enable: true
-      table-enable: true
+      tier: ${MINERU_REQUEST_TIER:}
+      ocr-mode: auto
 
   worker:
     enabled: true
@@ -252,3 +258,14 @@ gata:
     default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}
     max-tokens: ${LLM_QUESTIONS_MAX_TOKENS:4096}
     max-concurrent-calls: ${CHAT_CONCURRENCY:1}
+
+  split-words:
+    # Forms per chat call; the answer is a few tokens per form.
+    batch-size: 20
+    # Output limit of one call, reasoning included.
+    max-tokens: ${LLM_SPLIT_WORDS_MAX_TOKENS:4096}
+    # Sentences shown per form, and their length in characters.
+    contexts: 3
+    context-chars: 200
+    # Forms one POST .../split-words/decide decides at most; call again for the rest.
+    max-forms: 500

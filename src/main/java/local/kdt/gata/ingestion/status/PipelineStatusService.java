@@ -11,6 +11,7 @@ import local.kdt.gata.ingestion.status.PipelineStatus.StepQueue;
 import local.kdt.gata.ingestion.status.PipelineStatus.Summary;
 import local.kdt.gata.ingestion.worker.WorkerProperties;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -38,10 +39,17 @@ public class PipelineStatusService {
     private final WorkerProperties worker;
     private final Clock clock;
 
+    /**
+     * The constructor Spring uses. {@code @Autowired} is needed because the class has a second
+     * constructor (for tests, with a fixed clock), and Spring only picks a constructor on its own
+     * when there is exactly one.
+     */
+    @Autowired
     public PipelineStatusService(PipelineStatusRepository repository, WorkerProperties worker) {
         this(repository, worker, Clock.systemUTC());
     }
 
+    /** For tests: a fixed clock makes {@link Summary#at()} predictable. */
     PipelineStatusService(PipelineStatusRepository repository, WorkerProperties worker, Clock clock) {
         this.repository = repository;
         this.worker = worker;

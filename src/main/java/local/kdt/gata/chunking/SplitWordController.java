@@ -1,14 +1,24 @@
 package local.kdt.gata.chunking;
 
+import local.kdt.gata.chunking.SplitWordDecisionRepository.DecisionRow;
+import local.kdt.gata.chunking.SplitWordDecisionService.DecideResult;
 import local.kdt.gata.chunking.SplitWordRepository.ProjectRow;
 import local.kdt.gata.chunking.SplitWordRepository.RunRow;
 import local.kdt.gata.extraction.structure.SplitWord;
+import local.kdt.gata.llm.LlmException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -17,8 +27,11 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * What step 30 did with hyphenated words, for review: per run, and per project over the documents'
- * active runs. Read-only; the decisions are made by {@code TextRepair}.
+ * Hyphenated word forms: what step 30 did with them (per run, and per project over the documents'
+ * active runs), and the project's decisions for the forms the vocabulary could not decide.
+ *
+ * <p>Decisions take effect the next time step 30 runs for a document, for example with
+ * {@code POST /projects/{projectId}/refresh?fromStep=30&mode=STALE}.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -26,10 +39,16 @@ public class SplitWordController {
 
     static final int MAX_LIMIT = 2000;
 
-    private final SplitWordRepository repository;
+    /** @param decision JOIN or KEEP */
+    public record ReviewRequest(@Nullable String decision) {
+    }
 
-    public SplitWordController(SplitWordRepository repository) {
+    private final SplitWordRepository repository;
+    private final SplitWordDecisionService decisions;
+
+    public SplitWordController(SplitWordRepository repository, SplitWordDecisionService decisions) {
         this.repository = repository;
+        this.decisions = decisions;
     }
 
     /** {@code ?decision=JOIN|KEEP|UNDECIDED} to filter. */
@@ -48,10 +67,53 @@ public class SplitWordController {
         if (!repository.projectActive(projectId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found");
         }
+        return repository.forProject(projectId, decision(decision), limit(limit));
+    }
+
+    /**
+     * Asks the chat model about open forms (UNDECIDED in some active run, no decision yet), most
+     * printed first, up to {@code limit} and {@code gata.split-words.max-forms}. Call again while
+     * {@code remaining} is above 0.
+     */
+    @PostMapping("/projects/{projectId}/split-words/decide")
+    public DecideResult decide(@PathVariable UUID projectId, @RequestParam(defaultValue = "500") int limit) {
+        return decisions.decide(projectId, limit(limit));
+    }
+
+    @GetMapping("/projects/{projectId}/split-word-decisions")
+    public List<DecisionRow> decisions(@PathVariable UUID projectId) {
+        return decisions.decisions(projectId);
+    }
+
+    /** A reviewer's JOIN or KEEP for a form ("hydrau-lic"); replaces a model's decision. */
+    @PutMapping("/projects/{projectId}/split-word-decisions/{formKey}")
+    public DecisionRow review(@PathVariable UUID projectId, @PathVariable String formKey,
+                              @RequestBody ReviewRequest request) {
+        String value = decision(request.decision());
+        if (value == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "decision is required: JOIN or KEEP");
+        }
+        return decisions.review(projectId, formKey, SplitWord.Decision.valueOf(value));
+    }
+
+    /** Removes a decision, so the form goes back to the rules (and is asked again by the next decide). */
+    @DeleteMapping("/projects/{projectId}/split-word-decisions/{formKey}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID projectId, @PathVariable String formKey) {
+        decisions.delete(projectId, formKey);
+    }
+
+    /** The chat server is down: decisions of earlier batches are stored, call again later. */
+    @ExceptionHandler(LlmException.Unavailable.class)
+    ProblemDetail unavailable(LlmException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
+    private static int limit(int limit) {
         if (limit < 1 || limit > MAX_LIMIT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "limit must be between 1 and " + MAX_LIMIT);
         }
-        return repository.forProject(projectId, decision(decision), limit);
+        return limit;
     }
 
     private static @Nullable String decision(@Nullable String value) {

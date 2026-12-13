@@ -19,6 +19,11 @@ public record Diagnostic(Code code, String message, @Nullable ElementRef ref) {
         NUMBERING_OUT_OF_SEQUENCE,
         /** A chapter or appendix was opened from page labels because its heading was not recognized. */
         SECTION_FROM_PAGE_LABEL,
+        /**
+         * A chapter or appendix whose heading was only its label was named from the contents or its
+         * running header ({@link SectionNamer}); the message says which.
+         */
+        SECTION_NAMED,
         /** A block type this version does not know; its text was kept as body text. */
         UNKNOWN_BLOCK
     }

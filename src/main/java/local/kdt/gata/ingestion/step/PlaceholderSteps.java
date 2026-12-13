@@ -20,26 +20,6 @@ public class PlaceholderSteps {
 
     @Bean StepHandler dataEnrichmentStep() { return new NoOpStep(50); }
 
-    /**
-     * Office-to-PDF conversion (step 15) waits on the MinerU format test (work package P1-9).
-     * Until then a .doc or .docx run fails here with a clear message instead of in MinerU.
-     */
-    @Bean
-    StepHandler convertStep() {
-        return new StepHandler() {
-            @Override
-            public int stepId() {
-                return 15;
-            }
-
-            @Override
-            public StepResult execute(RunContext context) {
-                return StepResult.fail("Office conversion (step 15) is not implemented yet. If MinerU reads ."
-                        + context.fileExt() + " directly, remove step 15 from its step list.");
-            }
-        };
-    }
-
     /** Step 100. The worker marks the run complete and sets the document's active run when this returns. */
     @Bean
     StepHandler completedStep() {

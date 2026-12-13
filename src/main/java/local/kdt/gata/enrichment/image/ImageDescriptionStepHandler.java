@@ -2,6 +2,7 @@ package local.kdt.gata.enrichment.image;
 
 import local.kdt.gata.common.util.ContentTypeUtil;
 import local.kdt.gata.common.util.FileNames;
+import local.kdt.gata.extraction.profile.ContentLists;
 import local.kdt.gata.ingestion.RunRefreshRepository;
 import local.kdt.gata.ingestion.step.Refresh;
 import local.kdt.gata.ingestion.step.RunContext;
@@ -9,7 +10,9 @@ import local.kdt.gata.ingestion.step.StepHandler;
 import local.kdt.gata.ingestion.step.StepProgress;
 import local.kdt.gata.ingestion.step.StepResult;
 import local.kdt.gata.llm.LlmException;
-import local.kdt.gata.mineru.MineruContentList;
+import local.kdt.gata.mineru.content.Block;
+import local.kdt.gata.mineru.content.ContentList;
+import local.kdt.gata.mineru.content.ContentListException;
 import local.kdt.gata.objectstore.ObjectKeys;
 import local.kdt.gata.objectstore.ObjectNotFoundException;
 import local.kdt.gata.objectstore.ObjectStoreException;
@@ -18,11 +21,10 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -39,9 +41,10 @@ import java.util.concurrent.Future;
  * Step 25: describe every image of the run with the vision model and store the results in
  * gata_images.
  *
- * <p>Images come from the MinerU content list, which gives each image its caption, page, bounding
- * box and the text around it. When the upload itself is an image (png, jpg), there is no MinerU
- * output and the source file is described as element 0.
+ * <p>Images come from the run's content list ({@link ContentLists}, the same one steps 26 to 30
+ * read), which gives each image its caption, page, bounding box and the text around it, and its
+ * element index. When the upload itself is an image (png, jpg), there is no MinerU output and the
+ * source file is described as element 0.
  *
  * <p><b>Concurrency.</b> All images of the run are started at once, each on its own virtual thread.
  * The real limit is in {@link ImageDescriber}: one fair semaphore per instance
@@ -59,8 +62,9 @@ import java.util.concurrent.Future;
  * one file, described once. A warning sign printed on 120 pages is 120 crops, though, each a file
  * of its own. Small images (at most {@value #ICON_MAX_PAGE_FRACTION} of the page) are therefore
  * compared by {@link ImageFingerprint}, and each one that matches an earlier one is its twin and
- * copies that one's result. Large images are always described, because two sheets of a drawing
- * can look alike at a fingerprint's resolution.
+ * copies that one's result. Large images, and images without a box (Word, PowerPoint, and HTML
+ * files have no page layout), are always described, because two sheets of a drawing can look
+ * alike at a fingerprint's resolution.
  *
  * <p><b>Re-running.</b> Each result is saved as soon as its image is done. A later attempt keeps
  * rows that are DESCRIBED or SKIPPED for the same image file, and processes only FAILED and missing
@@ -85,23 +89,23 @@ public class ImageDescriptionStepHandler implements StepHandler {
     static final double ICON_MAX_PAGE_FRACTION = 0.025;
 
     private final ObjectStoreService store;
+    private final ContentLists contentLists;
     private final ImageDescriber describer;
     private final ImageRepository images;
     private final ImageDescriptionProperties props;
     private final StepProgress progress;
     private final RunRefreshRepository refreshes;
-    private final JsonMapper json;
 
-    public ImageDescriptionStepHandler(ObjectStoreService store, ImageDescriber describer, ImageRepository images,
-                                       ImageDescriptionProperties props, StepProgress progress,
-                                       RunRefreshRepository refreshes, JsonMapper json) {
+    public ImageDescriptionStepHandler(ObjectStoreService store, ContentLists contentLists, ImageDescriber describer,
+                                       ImageRepository images, ImageDescriptionProperties props, StepProgress progress,
+                                       RunRefreshRepository refreshes) {
         this.store = store;
+        this.contentLists = contentLists;
         this.describer = describer;
         this.images = images;
         this.props = props;
         this.progress = progress;
         this.refreshes = refreshes;
-        this.json = json;
     }
 
     @Override
@@ -114,14 +118,16 @@ public class ImageDescriptionStepHandler implements StepHandler {
         long start = System.nanoTime();
         List<ImageElement> elements;
         try {
-            elements = elements(ctx);
-        } catch (ObjectNotFoundException e) {
-            // Step 20 finished, so its output must exist. Retrying will not make it appear.
-            return StepResult.fail("MinerU content list not found: " + e.getMessage());
-        } catch (JacksonException e) {
-            return StepResult.fail("MinerU content list is not readable: " + e.getOriginalMessage());
-        } catch (ObjectStoreException | IOException e) {
-            return StepResult.retry("Reading the MinerU content list failed: " + e.getMessage());
+            Optional<List<ImageElement>> found = elements(ctx);
+            if (found.isEmpty()) {
+                // Step 20 finished, so its output must exist. Retrying will not make it appear.
+                return StepResult.fail("Content list not found under " + ctx.runPrefix());
+            }
+            elements = found.get();
+        } catch (ContentListException e) {
+            return StepResult.fail("Content list is not readable: " + e.getMessage());
+        } catch (ObjectStoreException | UncheckedIOException e) {
+            return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
         Map<Integer, ImageRepository.Saved> saved = images.existing(ctx.runId());
@@ -246,7 +252,7 @@ public class ImageDescriptionStepHandler implements StepHandler {
         }
     }
 
-    /** "element 1234, page 217": the element index and the 1-based PDF page, as the step log shows them. */
+    /** "element 1234, page 217": the element index and the 1-based page, as the step log shows them. */
     private static String item(ImageElement e) {
         return "element " + e.elementIndex() + (e.pageIdx() == null ? "" : ", page " + (e.pageIdx() + 1));
     }
@@ -313,37 +319,45 @@ public class ImageDescriptionStepHandler implements StepHandler {
 
     // ---------------------------------------------------------------- finding the images
 
-    List<ImageElement> elements(RunContext ctx) throws IOException {
+    /**
+     * The run's images; empty when the run has no content list. An uploaded image is its own
+     * element 0. Otherwise every image block with a path inside the run's MinerU output is one
+     * element, keyed by its element index in the content list.
+     */
+    Optional<List<ImageElement>> elements(RunContext ctx) {
         String title = FileNames.stem(ctx.originalFilename());
         if (ContentTypeUtil.isImage(ctx.sourceContentType())) {
-            return List.of(new ImageElement(0, ctx.sourceKey(), ctx.sourceContentType(), null, null, null, null, null,
-                    new ImageContext(title, null, null, null, null)));
+            return Optional.of(List.of(new ImageElement(0, ctx.sourceKey(), ctx.sourceContentType(), null, null, null,
+                    null, null, new ImageContext(title, null, null, null, null))));
         }
-
-        MineruContentList list;
-        try (InputStream in = store.open(MineruContentList.key(ctx.runPrefix(), ctx.documentObjectName()))) {
-            list = MineruContentList.read(in, json);
+        Optional<ContentList> loaded = contentLists.load(ctx.runPrefix());
+        if (loaded.isEmpty()) {
+            return Optional.empty();
         }
+        List<Block> blocks = loaded.get().blocks().toList();
         String mineruPrefix = ObjectKeys.mineruPrefix(ctx.runPrefix());
-        List<String> sections = list.sectionPaths();
+        List<@Nullable String> sections = ImageContexts.sectionPaths(blocks);
         int perSide = Math.max(1, props.maxContextChars() / 2);
 
         List<ImageElement> elements = new ArrayList<>();
-        for (int i = 0; i < list.blocks().size(); i++) {
-            MineruContentList.Block b = list.blocks().get(i);
-            if (!b.isImage()) {
+        for (int i = 0; i < blocks.size(); i++) {
+            if (!(blocks.get(i) instanceof Block.Image image) || image.imagePath() == null) {
                 continue;
             }
-            String imgPath = b.imgPath().strip();
-            if (imgPath.startsWith("/") || imgPath.contains("..") || imgPath.contains("\\")) {
+            String imgPath = image.imagePath().strip();
+            if (imgPath.isEmpty() || imgPath.startsWith("/") || imgPath.contains("..") || imgPath.contains("\\")
+                    || imgPath.contains("://") || imgPath.startsWith("data:")) {
                 LOG.warn("Run {}: ignoring image with unsafe path {}", ctx.runId(), imgPath);
                 continue;
             }
-            Integer page = b.pageIdx() == null ? null : b.pageIdx() + 1;
-            elements.add(new ImageElement(i, mineruPrefix + imgPath, ContentTypeUtil.fromFilename(imgPath),
-                    b.pageIdx(), b.bbox(), b.caption(), b.footnote(), sections.get(i),
-                    new ImageContext(title, sections.get(i), b.caption(), list.nearbyText(i, perSide), page)));
+            int pageIdx = image.ref().pageIdx();
+            String caption = ImageContexts.text(image.caption());
+            elements.add(new ImageElement(image.ref().elementIndex(), mineruPrefix + imgPath,
+                    ContentTypeUtil.fromFilename(imgPath), pageIdx, ImageContexts.bbox(image.ref().bbox()), caption,
+                    ImageContexts.text(image.footnote()), sections.get(i),
+                    new ImageContext(title, sections.get(i), caption, ImageContexts.nearbyText(blocks, i, perSide),
+                            pageIdx + 1)));
         }
-        return elements;
+        return Optional.of(elements);
     }
 }

@@ -18,20 +18,31 @@ import java.util.stream.Collectors;
  * @param pageLabels  printed page label per 0-based page index
  * @param paginated   whether the document has pages: true for MinerU output, false for a Markdown,
  *                    text, CSV, or spreadsheet file, which step 21 puts on page 0 because it has none
+ * @param splitWords  hyphenated word forms found by {@link TextRepair} and what was done with each;
+ *                    empty for a document without line breaks (authored files, MinerU's native
+ *                    reading of Word, HTML, and slide files)
  */
 public record StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
                                  Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics,
-                                 boolean paginated) {
+                                 boolean paginated, List<SplitWord> splitWords) {
 
     public StructuredDocument {
         pageLabels = Map.copyOf(pageLabels);
         diagnostics = List.copyOf(diagnostics);
+        splitWords = List.copyOf(splitWords);
+    }
+
+    /** A document without repaired words. */
+    public StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
+                              Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics,
+                              boolean paginated) {
+        this(title, documentId, conventions, root, pageLabels, diagnostics, paginated, List.of());
     }
 
     /** A paginated document: what MinerU produces and what tests build unless they say otherwise. */
     public StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
                               Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics) {
-        this(title, documentId, conventions, root, pageLabels, diagnostics, true);
+        this(title, documentId, conventions, root, pageLabels, diagnostics, true, List.of());
     }
 
     /** A section together with the sections above it, root excluded. */

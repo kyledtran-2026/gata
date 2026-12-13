@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -140,6 +141,29 @@ class TextRepairTest {
         assertEquals(Decision.JOIN, word(r, "in-stallation").decision());
         assertEquals(2, word(r, "in-stallation").occurrences()); // the title and the figure, not the code
         assertEquals(List.of(9), word(r, "in-stallation").elementIndexes()); // a title has no element
+    }
+
+    @Test
+    void aProjectDecisionComesBeforeTheRules() {
+        // The model judged HYDRAU-LIC broken; a reviewer overturned the vocabulary's JOIN of LOCK-NUT.
+        TextRepair.Result r = TextRepair.repair(root(
+                        prose(1, "The HYDRAU-LIC line and the LOCK-NUT."),
+                        prose(2, "Torque the LOCKNUT. Replace each LOCKNUT.")),
+                Map.of("hydrau-lic", Decision.JOIN, "lock-nut", Decision.KEEP, "sta-tor", Decision.JOIN));
+
+        assertEquals("The HYDRAULIC line and the LOCK-NUT.", text(r.root(), 0));
+        assertEquals(Rule.DECIDED, word(r, "hydrau-lic").rule());
+        assertEquals(Decision.JOIN, word(r, "hydrau-lic").decision());
+        assertEquals(Rule.DECIDED, word(r, "lock-nut").rule());
+        assertEquals(Decision.KEEP, word(r, "lock-nut").decision());
+        assertEquals(2, r.splitWords().size()); // a decision for a form the document lacks adds nothing
+    }
+
+    @Test
+    void anUndecidedDecisionIsIgnored() {
+        TextRepair.Result r = TextRepair.repair(root(prose(1, "STA-TOR STATOR")), Map.of("sta-tor", Decision.UNDECIDED));
+
+        assertEquals(Rule.VOCABULARY, word(r, "sta-tor").rule());
     }
 
     @Test

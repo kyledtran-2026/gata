@@ -2,6 +2,7 @@ package local.kdt.gata.extraction.profile;
 
 import local.kdt.gata.mineru.content.ContentList;
 import local.kdt.gata.mineru.content.ContentListReader;
+import local.kdt.gata.mineru.content.StructuredContentReader;
 import local.kdt.gata.objectstore.ObjectInfo;
 import local.kdt.gata.objectstore.ObjectKeys;
 import local.kdt.gata.objectstore.ObjectStoreService;
@@ -11,30 +12,32 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * Reads a run's {@code content_list_v2.json} from the object store, whichever step wrote it.
+ * Reads a run's content list from the object store, whichever step wrote it. Every step after
+ * parsing (25 images, 26 and 27 tables, 30 chunks) reads it here, so they all number the blocks
+ * the same way.
  *
  * <ul>
- * <li>Step 20 stores MinerU's output under the run's {@code mineru/} prefix. MinerU names the file
- *     after the submitted document ({@code <name>_content_list_v2.json}).</li>
- * <li>Step 21 writes a Markdown, text, CSV, or spreadsheet file's list under {@code text/}, with
- *     the same name and format.</li>
+ * <li>Step 20 stores MinerU's output under the run's {@code mineru/} prefix. MinerU 4 returns
+ *     {@code structured_content.json}, read by {@link StructuredContentReader}. A run parsed by
+ *     MinerU 3 has {@code <name>_content_list_v2.json} there instead, read by
+ *     {@link ContentListReader}, so runs from before the upgrade still load.</li>
+ * <li>Step 21 writes a Markdown, text, CSV, or spreadsheet file's list under {@code text/} in the
+ *     {@code content_list_v2.json} format.</li>
  * </ul>
  *
- * <p>The folder decides the {@link ContentList.Origin}, so the file itself stays exactly MinerU's
- * format. A document type's step list has step 20 or step 21, never both, so a run has at most one
- * of the two. {@code mineru/} is listed first, so loading a MinerU run costs one listing, as it
- * always has.
- *
- * <p>The suffix excludes MinerU's older {@code _content_list.json}, which has a different shape.
+ * <p>The folder decides the {@link ContentList.Origin}. A document type's step list has step 20
+ * or step 21, never both, so a run has at most one of them. {@code mineru/} is listed first, so
+ * loading a MinerU run costs one listing.
  */
 @Component
 public class ContentLists {
 
-    /** Name suffix of a content list; step 21 writes {@code <document object name>} + this. */
+    /** Name suffix of a {@code content_list_v2.json}; step 21 writes {@code <document object name>} + this. */
     public static final String SUFFIX = "_content_list_v2.json";
 
     private final ObjectStoreService store;
@@ -45,23 +48,48 @@ public class ContentLists {
         this.json = json;
     }
 
-    /** The run's content list, or empty if neither step 20 nor step 21 output is stored for the run. */
+    /** Which file a content list is read from, and how. */
+    private enum Format {
+        STRUCTURED_CONTENT, CONTENT_LIST_V2
+    }
+
+    private record Found(String key, Format format) {
+    }
+
+    /**
+     * The run's content list, or empty if neither step 20 nor step 21 output is stored for the run.
+     *
+     * @throws local.kdt.gata.mineru.content.ContentListException the file is not a content list
+     * @throws UncheckedIOException                                 the object store could not be read
+     */
     public Optional<ContentList> load(String runPrefix) {
-        return find(ObjectKeys.mineruPrefix(runPrefix)).map(key -> read(key, ContentList.Origin.MINERU))
-                .or(() -> find(ObjectKeys.textPrefix(runPrefix)).map(key -> read(key, ContentList.Origin.AUTHORED)));
+        return find(ObjectKeys.mineruPrefix(runPrefix)).map(f -> read(f, ContentList.Origin.MINERU))
+                .or(() -> find(ObjectKeys.textPrefix(runPrefix)).map(f -> read(f, ContentList.Origin.AUTHORED)));
     }
 
-    private Optional<String> find(String prefix) {
+    /**
+     * Structured Content first: a prefix holds one or the other, and MinerU 4's file is the one to
+     * use if an archive ever had both.
+     */
+    private Optional<Found> find(String prefix) {
+        List<String> keys;
         try (Stream<ObjectInfo> objects = store.list(prefix)) {
-            return objects.map(ObjectInfo::key).filter(k -> k.endsWith(SUFFIX)).findFirst();
+            keys = objects.map(ObjectInfo::key).toList();
         }
+        return keys.stream().filter(k -> k.equals(prefix + StructuredContentReader.FILE_NAME)).findFirst()
+                .map(k -> new Found(k, Format.STRUCTURED_CONTENT))
+                .or(() -> keys.stream().filter(k -> k.endsWith(SUFFIX)).findFirst()
+                        .map(k -> new Found(k, Format.CONTENT_LIST_V2)));
     }
 
-    private ContentList read(String key, ContentList.Origin origin) {
-        try (InputStream in = store.open(key)) {
-            return ContentListReader.read(in, json, origin);
+    private ContentList read(Found found, ContentList.Origin origin) {
+        try (InputStream in = store.open(found.key())) {
+            return switch (found.format()) {
+                case STRUCTURED_CONTENT -> StructuredContentReader.read(in, json);
+                case CONTENT_LIST_V2 -> ContentListReader.read(in, json, origin);
+            };
         } catch (IOException e) {
-            throw new UncheckedIOException("Cannot read " + key, e);
+            throw new UncheckedIOException("Cannot read " + found.key(), e);
         }
     }
 }

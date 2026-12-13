@@ -52,6 +52,10 @@ import java.util.stream.Collectors;
  * <li>A title right after a bare "CHAPTER 6" or "SECTION II" label completes that heading.</li>
  * <li>A chapter or appendix whose heading MinerU missed is opened where the page labels change
  *     prefix ("J-40" to "K-1"), if the new prefix recurs on the next pages and comes later in order.</li>
+ * <li>Words a PDF line break split with a hyphen ("STA-TOR") are rejoined when the document spells
+ *     them whole elsewhere, or when the project decided so ({@link TextRepair}), in documents that
+ *     have line breaks: MinerU's reading of a PDF or image, never an authored file or MinerU's
+ *     native reading of Word, HTML, or slides.</li> *
  * </ul>
  *
  * <p><b>Authored files.</b> A content list step 21 wrote from a Markdown, text, CSV, or spreadsheet
@@ -110,10 +114,38 @@ public final class StructureBuilder {
 
     /**
      * Builds the structure with the given conventions. Which conventions a document gets (its run's
-     * profile, its project's, or the best-scoring one) is decided by the caller.
+     * profile, its project's, or the best-scoring one) is decided by the caller. Split words are
+     * decided by the document's vocabulary alone.
      */
     public static StructuredDocument build(ContentList list, DocumentConventions conventions) {
-        return new Run(list, conventions, PageLabels.extract(list)).build();
+        return build(list, conventions, Map.of());
+    }
+
+    /**
+     * @param splitWordDecisions the project's JOIN or KEEP per hyphenated form key ("hydrau-lic"),
+     *                           applied ahead of the vocabulary rules; step 30 passes them
+     */
+    public static StructuredDocument build(ContentList list, DocumentConventions conventions,
+                                           Map<String, SplitWord.Decision> splitWordDecisions) {
+        return new Run(list, conventions, PageLabels.extract(list), splitWordDecisions).build();
+    }
+
+    /**
+     * Whether the document's pages are worth naming in chunks and table rows.
+     *
+     * <ul>
+     * <li>Step 21 (Markdown, text, CSV, spreadsheets) puts the whole file on page 0: no pages.</li>
+     * <li>Step 20 on a PDF or an image: real pages, and every block has a box.</li>
+     * <li>Step 20 on a deck: one page per slide, so "Page 3" is slide 3.</li>
+     * <li>Step 20 on a Word, OpenDocument text, RTF, EPUB, or HTML file: MinerU reads it natively and
+     *     puts it all on one page without boxes, so "Page 1" on every chunk would say nothing.</li>
+     * </ul>
+     * The rule is read from the list itself, so no step needs the file type: more than one page,
+     * or any block with a box.
+     */
+    static boolean paginated(ContentList list) {
+        return !list.authored()
+                && (list.pages().size() > 1 || list.blocks().anyMatch(b -> !b.ref().bbox().equals(BBox.NONE)));
     }
 
     // ---------------------------------------------------------------- build state
@@ -171,10 +203,13 @@ public final class StructureBuilder {
         private int current;
         private int lastProseX0 = -1;
         private int lastPage = -1;
+        private final Map<String, SplitWord.Decision> splitWordDecisions;
 
-        Run(ContentList list, DocumentConventions conventions, Map<Integer, String> pageLabels) {
+        Run(ContentList list, DocumentConventions conventions, Map<Integer, String> pageLabels,
+            Map<String, SplitWord.Decision> splitWordDecisions) {
             this.list = list;
             this.conventions = conventions;
+            this.splitWordDecisions = splitWordDecisions;
             this.authoredHeadings = list.authored() && list.blocks().anyMatch(Block.Title.class::isInstance);
             this.pageLabels = pageLabels;
             this.chapterStarts = chapterStarts(pageLabels, conventions);
@@ -201,10 +236,26 @@ public final class StructureBuilder {
                 i = process(i);
             }
             Section root = stack.getFirst().freeze();
+            List<SplitWord> splitWords = List.of();
+            if (hasLineBreaks(list)) {
+                // After the whole tree exists: a form is decided from the vocabulary of the whole document.
+                TextRepair.Result repaired = TextRepair.repair(root, splitWordDecisions);
+                root = repaired.root();
+                splitWords = repaired.splitWords();
+            }
             reportIncompleteTables(root);
-            // A Markdown, text, CSV, or spreadsheet file has no pages; step 21 puts it all on page 0.
             return new StructuredDocument(documentTitle(), documentId(), conventions.name(), root, pageLabels, diagnostics,
-                    !list.authored());
+                    paginated(list), splitWords);
+        }
+
+        /**
+         * Whether the text was laid out in lines that a hyphen could have broken: MinerU's reading of
+         * a PDF or an image, where every block has a box. MinerU reads Word, HTML, and slide files
+         * natively without boxes and without line breaks, and an authored file's lines are its
+         * author's, so their hyphens are all real.
+         */
+        static boolean hasLineBreaks(ContentList list) {
+            return !list.authored() && list.blocks().anyMatch(b -> !b.ref().bbox().equals(BBox.NONE));
         }
 
         /** Handles body block {@code i}; returns the index of the last block consumed. */

@@ -4,9 +4,10 @@ import local.kdt.gata.ingestion.worker.RunRepository;
 import local.kdt.gata.mineru.MineruException;
 import local.kdt.gata.mineru.MineruProperties;
 import local.kdt.gata.mineru.MineruService;
+import local.kdt.gata.mineru.MineruService.TaskState;
 import local.kdt.gata.mineru.MineruTask;
 import local.kdt.gata.mineru.ParseSource;
-import local.kdt.gata.objectstore.ObjectInfo;
+import local.kdt.gata.mineru.content.StructuredContentReader;
 import local.kdt.gata.objectstore.ObjectKeys;
 import local.kdt.gata.objectstore.ObjectStoreException;
 import local.kdt.gata.objectstore.ObjectStoreService;
@@ -18,14 +19,23 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 
 /**
- * Step 20: parse the document with MinerU and store its artifacts (Phase 1 design, section 8.3).
+ * Step 20: parse the document with MinerU 4 and store its artifacts under the run's
+ * {@code mineru/} prefix.
  *
- * <p>The task id is saved on the run as soon as MinerU accepts the document, so a worker that takes
- * over after a crash resumes polling instead of submitting again.
+ * <p>MinerU parses PDFs and images at the configured tier, and Word, PowerPoint, OpenDocument,
+ * RTF, EPUB and HTML files natively. Its result ZIP holds {@code markdown.md},
+ * {@code middle_json.json}, {@code structured_content.json} and {@code images/}; this step stores
+ * the ZIP and unpacks it. Later steps read {@code structured_content.json} through
+ * {@link local.kdt.gata.extraction.profile.ContentLists}; a result without it fails the step,
+ * since nothing after parsing could use the run.
+ *
+ * <p>The task id is saved on the run as soon as MinerU has the file, so a worker that takes over
+ * after a crash resumes polling instead of submitting again.
  */
 @Component
 public class ParseStepHandler implements StepHandler {
@@ -55,8 +65,8 @@ public class ParseStepHandler implements StepHandler {
             MineruTask task = ctx.mineruTaskId() != null
                     ? new MineruTask(ctx.mineruTaskId(), ctx.mineruBaseUrl())
                     : submit(ctx);
-            mineru.awaitCompletion(task, Instant.now().plus(mineruProps.taskTimeout()), ctx.leaseHeld());
-            return store(ctx, task);
+            TaskState state = mineru.awaitCompletion(task, Instant.now().plus(mineruProps.taskTimeout()), ctx.leaseHeld());
+            return store(ctx, task, state);
         } catch (MineruException e) {
             return switch (e) {
                 case MineruException.Unavailable u -> StepResult.retry(u.getMessage());
@@ -74,15 +84,8 @@ public class ParseStepHandler implements StepHandler {
     }
 
     private MineruTask submit(RunContext ctx) {
-        // Use the PDF from step 15 if the document was converted.
-        String convertedKey = ObjectKeys.convertedPdf(ctx.runPrefix(), ctx.documentObjectName());
-        Optional<ObjectInfo> converted = store.head(convertedKey);
-        ParseSource source = converted
-                .map(c -> new ParseSource(ctx.documentObjectName() + ".pdf", "application/pdf", c.size(),
-                        () -> store.open(convertedKey)))
-                .orElseGet(() -> new ParseSource(ctx.documentObjectName() + "." + ctx.fileExt(), ctx.sourceContentType(),
-                        ctx.sourceSize(), () -> store.open(ctx.sourceKey())));
-
+        ParseSource source = new ParseSource(ctx.documentObjectName() + "." + ctx.fileExt(), ctx.sourceContentType(),
+                ctx.sourceSize(), () -> store.open(ctx.sourceKey()));
         MineruTask task = mineru.submit(source);
         if (!runs.setMineruTask(ctx.runId(), ctx.workerId(), task.taskId(), task.baseUrl())) {
             LOG.warn("Run {} lost its lease after submitting MinerU task {}", ctx.runId(), task.taskId());
@@ -90,23 +93,34 @@ public class ParseStepHandler implements StepHandler {
         return task;
     }
 
-    private StepResult store(RunContext ctx, MineruTask task) throws IOException {
+    private StepResult store(RunContext ctx, MineruTask task, TaskState state) throws IOException {
         Path zip = MineruArchive.tempFile();
         try {
-            long zipBytes = mineru.downloadResult(task, zip);
+            long zipBytes = mineru.downloadResult(task, state, zip);
             String mineruPrefix = ObjectKeys.mineruPrefix(ctx.runPrefix());
             // Remove output of an earlier attempt so no stale files remain.
             store.deletePrefix(mineruPrefix);
             store.put(ObjectKeys.mineruZip(ctx.runPrefix()), zip, "application/zip");
             MineruArchive.Stats stats = MineruArchive.extract(zip, mineruPrefix, store);
-            LOG.info("Run {}: stored MinerU output ({} files, {} images, {} bytes)", ctx.runId(), stats.files(),
-                    stats.images(), stats.bytes());
-            return StepResult.done(Map.of(
-                    "mineruTaskId", task.taskId(),
-                    "mineruBaseUrl", task.baseUrl().toString(),
-                    "zipBytes", zipBytes,
-                    "files", stats.files(),
-                    "images", stats.images()));
+
+            if (store.head(mineruPrefix + StructuredContentReader.FILE_NAME).isEmpty()) {
+                throw new MineruException.Protocol("MinerU task " + task.taskId() + " returned no "
+                        + StructuredContentReader.FILE_NAME);
+            }
+
+            LOG.info("Run {}: stored MinerU output ({} files, {} images, {} bytes; tier {}, MinerU {})", ctx.runId(),
+                    stats.files(), stats.images(), stats.bytes(), state.tier(), state.parserVersion());
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("mineruTaskId", task.taskId());
+            details.put("mineruBaseUrl", task.baseUrl().toString());
+            details.put("tier", state.tier());
+            details.put("mineruVersion", state.parserVersion());
+            details.put("parseMs", state.durationMs());
+            details.put("zipBytes", zipBytes);
+            details.put("files", stats.files());
+            details.put("images", stats.images());
+            details.values().removeIf(Objects::isNull);
+            return StepResult.done(details);
         } finally {
             Files.deleteIfExists(zip);
         }
