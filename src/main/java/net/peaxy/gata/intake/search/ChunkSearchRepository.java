@@ -1,0 +1,275 @@
+package net.peaxy.gata.intake.search;
+
+import net.peaxy.gata.intake.embedding.Vectors;
+import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Array;
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The three retrievals over active chunks (content vectors, question vectors, keywords), and the
+ * chunk details for their results.
+ * <p>
+ * Lists of ids and patterns are bound as one Postgres array literal ({@code {"a","b"}}) and cast in
+ * SQL. A single string parameter is never expanded by the named-parameter parser the way a
+ * collection is, and as a constant the planner can match the patterns against the trigram index.
+ */
+@Repository
+public class ChunkSearchRepository {
+
+    /** A ranked id with the retrieval's own score. */
+    public record Ranked(UUID chunkId, double score) {
+    }
+
+    /**
+     * A chunk found through one of its generated questions.
+     *
+     * @param distance   cosine distance of its closest question to the query
+     * @param questionNo that question's number (most likely first)
+     * @param question   its text; null only if it was deleted between the two parts of the query
+     */
+    public record QuestionHit(UUID chunkId, double distance, int questionNo, @Nullable String question) {
+    }
+
+    /** What a result shows of its chunk. */
+    public record ChunkDetail(UUID chunkId, UUID documentId, String document, UUID projectId, int ordinal, String kind,
+                              String sectionPath, List<String> pageLabels, String header, String text) {
+    }
+
+    /** Each code found in a chunk's text adds this much to its ts_rank_cd score (which is mostly below 1). */
+    static final double CODE_WEIGHT = 1.0;
+
+    /** pgvector's upper bound for hnsw.ef_search; a larger value is rejected. */
+    static final int MAX_EF_SEARCH = 1000;
+
+    private final JdbcClient jdbc;
+    private final TransactionTemplate readOnly;
+    private final SearchProperties props;
+    /** Vector SQL per space and variant: the space id, variant, and cast are literals, so it is built once. */
+    private final Map<String, String> vectorSql = new ConcurrentHashMap<>();
+
+    public ChunkSearchRepository(JdbcClient jdbc, TransactionTemplate tx, SearchProperties props) {
+        this.jdbc = jdbc;
+        this.props = props;
+        this.readOnly = new TransactionTemplate(tx.getTransactionManager());
+        this.readOnly.setReadOnly(true);
+        this.readOnly.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /**
+     * The nearest active CONTENT vectors of the space, in the given projects, closest first.
+     * <p>
+     * The space id, the variant, and the cast are literals in the SQL: with a bound space id the
+     * planner's generic plan cannot match the partial index ({@code WHERE space_id = N AND active AND
+     * variant = 'CONTENT'}), and with a bound dimension the expression would not be the indexed
+     * {@code embedding::halfvec(1024)}. All come from the space row, never from a request.
+     * <p>
+     * It runs in its own read-only transaction so {@code SET LOCAL}-style settings (set_config with
+     * is_local) end with it and never leak to a pooled connection. ef_search is the candidate list
+     * the index walks; iterative scan lets the index keep walking when the project filter removes
+     * candidates, which needs the outer ORDER BY because relaxed_order may return them slightly out
+     * of order.
+     */
+    public List<Ranked> content(EmbeddingSpace space, float[] query, Collection<UUID> projects, int limit) {
+        String sql = vectorSql.computeIfAbsent(space.id() + "/CONTENT", key -> contentSql(space));
+        return readOnly.execute(status -> {
+            tune(limit);
+            return jdbc.sql(sql)
+                    .param("query", Vectors.literal(query))
+                    .param("projects", ids(projects))
+                    .param("limit", limit)
+                    .query((rs, n) -> new Ranked(rs.getObject("chunk_id", UUID.class), rs.getDouble("distance")))
+                    .list();
+        });
+    }
+
+    /**
+     * The chunks whose QUESTION vectors are nearest the query, each once at its closest question,
+     * closest first, at most {@code chunks} of them.
+     * <p>
+     * A chunk has up to 20 questions, and a query near one of them is usually near several, so the
+     * index is asked for {@code rows} vectors ({@code chunks × question-overfetch}) and they are
+     * reduced to one per chunk afterwards; asking for {@code chunks} rows would return far fewer
+     * chunks. Only questions numbered up to {@code maxQuestions} are searched, which is what a
+     * release carrying the first N questions per chunk would find.
+     * <p>
+     * The question text is joined after the reduction, for the few rows returned, not for every
+     * row the index walks. The same literal rules and transaction as {@link #content} apply.
+     */
+    public List<QuestionHit> questions(EmbeddingSpace space, float[] query, Collection<UUID> projects, int chunks,
+                                       int rows, int maxQuestions) {
+        String sql = vectorSql.computeIfAbsent(space.id() + "/QUESTION", key -> questionSql(space));
+        return readOnly.execute(status -> {
+            tune(rows);
+            return jdbc.sql(sql)
+                    .param("query", Vectors.literal(query))
+                    .param("projects", ids(projects))
+                    .param("maxQuestions", maxQuestions)
+                    .param("rows", rows)
+                    .param("chunks", chunks)
+                    .query((rs, n) -> new QuestionHit(rs.getObject("chunk_id", UUID.class), rs.getDouble("distance"),
+                            rs.getInt("variant_no"), rs.getString("question")))
+                    .list();
+        });
+    }
+
+    /** ef_search at least the rows asked for, within pgvector's bound; iterative scan as configured. */
+    private void tune(int rows) {
+        jdbc.sql("SELECT set_config('hnsw.ef_search', :value, true)")
+                .param("value", Integer.toString(Math.min(MAX_EF_SEARCH, Math.max(props.efSearch(), rows))))
+                .query(String.class).single();
+        if (!"off".equals(props.iterativeScan())) {
+            jdbc.sql("SELECT set_config('hnsw.iterative_scan', :value, true)")
+                    .param("value", props.iterativeScan())
+                    .query(String.class).single();
+        }
+    }
+
+    static String contentSql(EmbeddingSpace space) {
+        String cast = space.searchCast();
+        return """
+                WITH hits AS MATERIALIZED (
+                    SELECT e.chunk_id, e.embedding::%1$s <=> CAST(:query AS %1$s) AS distance
+                    FROM gata_chunk_embeddings e
+                    WHERE e.space_id = %2$d AND e.active AND e.variant = 'CONTENT'
+                      AND e.project_id = ANY (CAST(:projects AS uuid[]))
+                    ORDER BY e.embedding::%1$s <=> CAST(:query AS %1$s)
+                    LIMIT :limit
+                )
+                SELECT chunk_id, distance
+                FROM hits
+                ORDER BY distance, chunk_id
+                """.formatted(cast, space.id());
+    }
+
+    /**
+     * {@code hits} is the index scan, materialized so the planner cannot push the grouping into
+     * it; {@code best} keeps each chunk's closest question (the lower number on a tie, as the more
+     * likely question); the outer query orders by distance, which relaxed_order does not guarantee.
+     */
+    static String questionSql(EmbeddingSpace space) {
+        String cast = space.searchCast();
+        return """
+                WITH hits AS MATERIALIZED (
+                    SELECT e.chunk_id, e.variant_no, e.embedding::%1$s <=> CAST(:query AS %1$s) AS distance
+                    FROM gata_chunk_embeddings e
+                    WHERE e.space_id = %2$d AND e.active AND e.variant = 'QUESTION'
+                      AND e.project_id = ANY (CAST(:projects AS uuid[]))
+                      AND e.variant_no <= :maxQuestions
+                    ORDER BY e.embedding::%1$s <=> CAST(:query AS %1$s)
+                    LIMIT :rows
+                ), best AS (
+                    SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
+                    FROM hits
+                    ORDER BY chunk_id, distance, variant_no
+                )
+                SELECT b.chunk_id, b.variant_no, b.distance, q.question
+                FROM best b
+                LEFT JOIN gata_chunk_questions q ON q.chunk_id = b.chunk_id AND q.question_no = b.variant_no
+                ORDER BY b.distance, b.chunk_id
+                LIMIT :chunks
+                """.formatted(cast, space.id());
+    }
+
+    /**
+     * Active chunks matching the words of the query or containing one of its codes, best first.
+     * <p>
+     * Words: websearch_to_tsquery reads what people type ("quoted phrase", or, -not) without ever
+     * failing on syntax, against the tsv column (header and text, English stemming, GIN index).
+     * ts_rank_cd normalization 32 maps the rank into [0, 1) so long chunks do not win by length.
+     * <p>
+     * Codes: the English parser cuts "MS51957-28" into pieces that match other part numbers too,
+     * so each code is also looked up as a case-insensitive substring through the trigram index, and
+     * every code a chunk contains adds {@link #CODE_WEIGHT}: an exact part number outranks prose.
+     */
+    public List<Ranked> keyword(String query, List<String> codes, Collection<UUID> projects, int limit) {
+        String patterns = arrayLiteral(codes.stream().map(QueryCodes::likePattern).toList());
+        return jdbc.sql("""
+                        WITH q AS (SELECT websearch_to_tsquery('english', :query) AS tsq)
+                        SELECT c.id,
+                               ts_rank_cd(c.tsv, q.tsq, 32)
+                                 + :codeWeight * (SELECT count(*) FROM unnest(CAST(:patterns AS text[])) p
+                                                  WHERE c.text ILIKE p) AS score
+                        FROM gata_chunks c, q
+                        WHERE c.active
+                          AND c.project_id = ANY (CAST(:projects AS uuid[]))
+                          AND (c.tsv @@ q.tsq OR c.text ILIKE ANY (CAST(:patterns AS text[])))
+                        ORDER BY score DESC, c.id
+                        LIMIT :limit
+                        """)
+                .param("query", query)
+                .param("codeWeight", CODE_WEIGHT)
+                .param("patterns", patterns)
+                .param("projects", ids(projects))
+                .param("limit", limit)
+                .query((rs, n) -> new Ranked(rs.getObject("id", UUID.class), rs.getDouble("score")))
+                .list();
+    }
+
+    /** Details of the given chunks, by id; ids no longer present are absent. */
+    public Map<UUID, ChunkDetail> details(Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ChunkDetail> details = new HashMap<>();
+        jdbc.sql("""
+                        SELECT c.id, c.document_id, d.original_filename, c.project_id, c.ordinal, c.kind,
+                               c.section_path, c.page_labels, c.header, c.text
+                        FROM gata_chunks c
+                        JOIN gata_documents d ON d.id = c.document_id
+                        WHERE c.id = ANY (CAST(:ids AS uuid[]))
+                        """)
+                .param("ids", ids(chunkIds))
+                .query((rs, n) -> new ChunkDetail(rs.getObject("id", UUID.class), rs.getObject("document_id", UUID.class),
+                        rs.getString("original_filename"), rs.getObject("project_id", UUID.class), rs.getInt("ordinal"),
+                        rs.getString("kind"), rs.getString("section_path"), strings(rs.getArray("page_labels")),
+                        rs.getString("header"), rs.getString("text")))
+                .list()
+                .forEach(d -> details.put(d.chunkId(), d));
+        return details;
+    }
+
+    /** The chunker versions of the active chunks of the projects, for evaluation reports. */
+    public List<String> chunkerVersions(Collection<UUID> projects) {
+        return jdbc.sql("""
+                        SELECT DISTINCT chunker_version FROM gata_chunks
+                        WHERE active AND project_id = ANY (CAST(:projects AS uuid[]))
+                        ORDER BY chunker_version
+                        """)
+                .param("projects", ids(projects))
+                .query(String.class)
+                .list();
+    }
+
+    private static String ids(Collection<UUID> ids) {
+        return arrayLiteral(ids.stream().map(UUID::toString).toList());
+    }
+
+    /** A Postgres array literal; every element double-quoted, with backslash and quote escaped. */
+    static String arrayLiteral(Collection<String> values) {
+        StringBuilder b = new StringBuilder("{");
+        for (String v : values) {
+            if (b.length() > 1) {
+                b.append(',');
+            }
+            b.append('"').append(v.replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
+        }
+        return b.append('}').toString();
+    }
+
+    private static List<String> strings(Array array) throws SQLException {
+        return array == null ? List.of() : Arrays.asList((String[]) array.getArray());
+    }
+}
