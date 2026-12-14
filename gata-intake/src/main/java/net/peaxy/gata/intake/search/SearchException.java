@@ -4,10 +4,10 @@ import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 
 import java.util.UUID;
 
-/** Why a search or evaluation cannot run. Sealed, so the exception handler maps every case. */
+/** Why a search, an evaluation, or an image request cannot be served. Sealed, so the exception handler maps every case. */
 public sealed abstract class SearchException extends RuntimeException
         permits SearchException.Invalid, SearchException.ProjectNotFound, SearchException.NoActiveSpace,
-        SearchException.SpaceNotServed {
+        SearchException.SpaceNotServed, SearchException.ImageNotFound {
 
     private SearchException(String message) {
         super(message);
@@ -41,6 +41,13 @@ public sealed abstract class SearchException extends RuntimeException
         public SpaceNotServed(EmbeddingSpace active) {
             super("The ACTIVE embedding space " + active.id() + " (" + active.name() + ") is not the configured"
                     + " model; configure its model, or activate the configured model's space, to search by vector");
+        }
+    }
+
+    /** No image row with this id, or its file is no longer in the object store. */
+    public static final class ImageNotFound extends SearchException {
+        public ImageNotFound(UUID imageId) {
+            super("Image " + imageId + " not found");
         }
     }
 }

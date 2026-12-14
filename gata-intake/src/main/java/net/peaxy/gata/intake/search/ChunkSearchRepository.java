@@ -1,7 +1,6 @@
 package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.core.embedding.Vectors;
-import net.peaxy.gata.core.search.QueryCodes;
 import net.peaxy.gata.core.search.Ranked;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import org.jspecify.annotations.Nullable;
@@ -12,17 +11,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Array;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The three retrievals over active chunks (content vectors, question vectors, keywords), and the
- * chunk details for their results.
+ * chunk details and images for their results.
  * <p>
  * Lists of ids and patterns are bound as one Postgres array literal ({@code {"a","b"}}) and cast in
  * SQL. A single string parameter is never expanded by the named-parameter parser the way a
@@ -44,6 +46,15 @@ public class ChunkSearchRepository {
     /** What a result shows of its chunk. */
     public record ChunkDetail(UUID chunkId, UUID documentId, String document, UUID projectId, int ordinal, String kind,
                               String sectionPath, List<String> pageLabels, String header, String text) {
+    }
+
+    /**
+     * Where an image's file is, for serving it.
+     *
+     * @param updated when the row last changed; part of the ETag, since a refresh of the run can
+     *                replace the file under the same row id
+     */
+    public record ImageFile(String imageKey, Instant updated) {
     }
 
     /** Each code found in a chunk's text adds this much to its ts_rank_cd score (which is mostly below 1). */
@@ -237,6 +248,45 @@ public class ChunkSearchRepository {
                 .list()
                 .forEach(d -> details.put(d.chunkId(), d));
         return details;
+    }
+
+    /**
+     * Images of the given chunks from gata_chunk_images, by chunk id: strongest link first, then in
+     * document order. Chunks without images are absent.
+     * <p>
+     * The filter on chunk_id reaches inside the view (it is a DISTINCT ON key and every branch of
+     * the union selects it), so this reads the chunks' own rows by primary key, not the whole view.
+     */
+    public Map<UUID, List<ChunkImage>> images(Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<ChunkImage>> images = new HashMap<>();
+        jdbc.sql("""
+                        SELECT chunk_id, image_id, via, element_index, page_idx, caption, title, kind, width, height
+                        FROM gata_chunk_images
+                        WHERE chunk_id = ANY (CAST(:ids AS uuid[]))
+                        ORDER BY chunk_id, via_rank, element_index
+                        """)
+                .param("ids", ids(chunkIds))
+                .query(rs -> {
+                    UUID imageId = rs.getObject("image_id", UUID.class);
+                    images.computeIfAbsent(rs.getObject("chunk_id", UUID.class), k -> new ArrayList<>())
+                            .add(new ChunkImage(imageId, ChunkImage.Via.valueOf(rs.getString("via")),
+                                    rs.getInt("element_index"), (Integer) rs.getObject("page_idx"),
+                                    rs.getString("caption"), rs.getString("title"), rs.getString("kind"),
+                                    (Integer) rs.getObject("width"), (Integer) rs.getObject("height"),
+                                    ChunkImage.href(imageId)));
+                });
+        return images;
+    }
+
+    /** The object key and last update of an image row, if there is one. */
+    public Optional<ImageFile> imageFile(UUID imageId) {
+        return jdbc.sql("SELECT image_key, updated FROM gata_images WHERE id = :id")
+                .param("id", imageId)
+                .query((rs, n) -> new ImageFile(rs.getString("image_key"), rs.getTimestamp("updated").toInstant()))
+                .optional();
     }
 
     /** The chunker versions of the active chunks of the projects, for evaluation reports. */

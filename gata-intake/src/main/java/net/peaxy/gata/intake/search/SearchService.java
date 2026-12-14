@@ -38,6 +38,10 @@ import java.util.UUID;
  * question can enter the results, but a chunk found by its content and its questions scores from
  * both, so a question alone ranks lower than agreement. Weight 0 skips the question query, which
  * makes VECTOR exactly content distance and HYBRID exactly content plus keywords.
+ * <p>
+ * <b>Images.</b> Each hit carries the images that come with its chunk (gata_chunk_images), read
+ * once for the final hits: the view the release export reads, so a search here shows the pictures
+ * GATA-CHAT will show.
  */
 @Service
 public class SearchService {
@@ -168,9 +172,10 @@ public class SearchService {
                 query.maxQuestions());
         List<Rrf.Fused> ranked = rank(query.mode(), retrieval, query.limit(), props.rrfK(), query.questionWeight());
         Map<UUID, ChunkDetail> details = repository.details(ranked.stream().map(Rrf.Fused::chunkId).toList());
+        Map<UUID, List<ChunkImage>> images = repository.images(details.keySet());
         return new SearchResult(query.text(), query.mode(), query.limit(), query.questionWeight(), query.maxQuestions(),
                 retrieval.space() == null ? null : SpaceInfo.of(retrieval.space()), retrieval.instructions(),
-                retrieval.codes(), hits(ranked, details, matchedQuestions(retrieval)),
+                retrieval.codes(), hits(ranked, details, matchedQuestions(retrieval), images),
                 (System.nanoTime() - start) / 1_000_000);
     }
 
@@ -265,8 +270,12 @@ public class SearchService {
         return active;
     }
 
-    /** The question is shown only where the question list ranked the chunk in this result. */
-    static List<SearchHit> hits(List<Rrf.Fused> ranked, Map<UUID, ChunkDetail> details, Map<UUID, String> matched) {
+    /**
+     * The question is shown only where the question list ranked the chunk in this result. A chunk
+     * without images gets an empty list, so clients never need a null check.
+     */
+    static List<SearchHit> hits(List<Rrf.Fused> ranked, Map<UUID, ChunkDetail> details, Map<UUID, String> matched,
+                                Map<UUID, List<ChunkImage>> images) {
         List<SearchHit> hits = new ArrayList<>(ranked.size());
         for (Rrf.Fused f : ranked) {
             ChunkDetail d = details.get(f.chunkId());
@@ -275,7 +284,8 @@ public class SearchService {
             }
             hits.add(new SearchHit(hits.size() + 1, f.score(), f.contentRank(), f.questionRank(), f.keywordRank(),
                     f.questionRank() > 0 ? matched.get(f.chunkId()) : null, d.chunkId(), d.documentId(), d.document(),
-                    d.projectId(), d.ordinal(), d.kind(), d.sectionPath(), d.pageLabels(), d.header(), d.text()));
+                    d.projectId(), d.ordinal(), d.kind(), d.sectionPath(), d.pageLabels(), d.header(), d.text(),
+                    images.getOrDefault(d.chunkId(), List.of())));
         }
         return hits;
     }

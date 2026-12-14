@@ -18,13 +18,16 @@ import java.util.UUID;
  * @param keywordRank     rank in the keyword list; 0 when it was not there
  * @param matchedQuestion the chunk's generated question closest to the query, when the question list
  *                        ranked it: shows why a chunk was found through its questions
+ * @param images          images that come with the chunk, strongest link first, then in document
+ *                        order (gata_chunk_images); empty when it has none
  */
 public record SearchHit(int rank, double score, int contentRank, int questionRank, int keywordRank,
                         @Nullable String matchedQuestion, UUID chunkId, UUID documentId, String document,
                         UUID projectId, int ordinal, String kind, String sectionPath, List<String> pageLabels,
-                        String header, String text) {
+                        String header, String text, List<ChunkImage> images) {
 
     public SearchHit {
         pageLabels = List.copyOf(pageLabels);
+        images = List.copyOf(images);
     }
 }
