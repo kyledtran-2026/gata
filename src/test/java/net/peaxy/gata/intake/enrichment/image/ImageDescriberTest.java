@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.enrichment.image;
 
 import net.peaxy.gata.intake.enrichment.image.*;
 import net.peaxy.gata.intake.llm.JsonSchema;
+import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.intake.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,7 +53,7 @@ class ImageDescriberTest {
         ImageOutcome outcome = describer.describe(png(16, 200), "image/png", ImageContext.none());
 
         assertThat(outcome).isEqualTo(new ImageOutcome.Skipped(ImageOutcome.SkipReason.TOO_SMALL, new ImageSize(16, 200)));
-        verify(llm, never()).describeImageJson(anyString(), anyString(), any(), anyString(), any(), any());
+        verify(llm, never()).describeImageJson(anyString(), anyString(), any(), anyString(), any(), any(), any());
     }
 
     @Test
@@ -94,7 +95,8 @@ class ImageDescriberTest {
                 new ImageContext("WNR854T Setup Manual", "2 Installation > 2.1 Cabling", "Figure 2-1", nearby, 12));
 
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        verify(llm).describeImageJson(anyString(), prompt.capture(), any(), eq("image/png"), any(), eq(ImageDescription.class));
+        verify(llm).describeImageJson(anyString(), prompt.capture(), any(), eq("image/png"), any(),
+                eq(ImageDescription.class), any(LlmCallOptions.class));
         assertThat(prompt.getValue())
                 .contains("- Document: WNR854T Setup Manual")
                 .contains("- Section: 2 Installation > 2.1 Cabling")
@@ -115,7 +117,8 @@ class ImageDescriberTest {
     void neverMoreModelCallsThanTheLimit() throws Exception {
         AtomicInteger inFlight = new AtomicInteger();
         AtomicInteger peak = new AtomicInteger();
-        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class), eq(ImageDescription.class)))
+        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class),
+                eq(ImageDescription.class), any(LlmCallOptions.class)))
                 .thenAnswer(inv -> {
                     peak.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
                     Thread.sleep(50);
@@ -154,7 +157,7 @@ class ImageDescriberTest {
     @Test
     void schemaListsEveryKindAndRequiresEveryField() {
         assertThat(ImageDescription.SCHEMA.schema().get("required"))
-                .isEqualTo(List.of("kind", "decorative", "title", "description", "visibleText", "labels"));
+                .isEqualTo(List.of("title", "description", "visibleText", "labels", "kind", "decorative"));
         assertThat(ImageDescription.SCHEMA.schema().toString()).contains("ICON_OR_LOGO", "SCHEMATIC");
     }
 

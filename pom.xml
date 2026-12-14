@@ -25,6 +25,7 @@
 		<commons-csv.version>1.14.1</commons-csv.version>
 		<tika.version>4.1.0</tika.version>
 		<commonmark.version>0.30.0</commonmark.version>
+		<archunit.version>1.5.1</archunit.version>
 	</properties>
 
 	<dependencyManagement>
@@ -199,7 +200,13 @@
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>
 			<artifactId>junit-jupiter</artifactId>
-			<version>6.1.3</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<!-- Module boundary rules (ModuleBoundaryTest); plain library, run by ordinary JUnit tests -->
+			<groupId>com.tngtech.archunit</groupId>
+			<artifactId>archunit</artifactId>
+			<version>${archunit.version}</version>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
@@ -259,6 +266,14 @@
 							<artifactId>spring-boot-configuration-processor</artifactId>
 						</exclude>
 					</excludes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!-- Tests that need Postgres, MinIO and the model servers; run with -Dgroups=integration -->
+					<excludedGroups>integration</excludedGroups>
 				</configuration>
 			</plugin>
 		</plugins>

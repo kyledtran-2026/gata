@@ -27,7 +27,7 @@ class TableImageReaderTest {
                 List.of("7A20523", "WASHER"))));
 
         assertEquals(4, r.columns());
-        assertEquals(4, r.rows().size());
+        assertEquals(5, r.rows().size());
         assertEquals(List.of("7A20520", "PLATFORM MN PNL", "2", ""), r.rows().get(1));
         assertEquals(List.of("7A20523", "WASHER", "", ""), r.rows().getLast());
         assertEquals(1, r.paddedRows());

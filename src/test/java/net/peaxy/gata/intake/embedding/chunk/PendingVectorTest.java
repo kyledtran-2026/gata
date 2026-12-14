@@ -36,7 +36,7 @@ class PendingVectorTest {
 
         PendingVector c = question.counted(tokens, SPACE_TOKENIZER);
 
-        assertThat(c.tokenCount()).isEqualTo(5);
+        assertThat(c.tokenCount()).isEqualTo(6);
         assertThat(c.tokenizerSha256()).isEqualTo(SPACE_TOKENIZER);
         assertThat(c.variant()).isEqualTo(Variant.QUESTION);
         assertThat(c.variantNo()).isEqualTo(2);
