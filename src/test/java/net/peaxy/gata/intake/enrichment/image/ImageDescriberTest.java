@@ -146,7 +146,8 @@ class ImageDescriberTest {
 
     @Test
     void modelFailurePropagates() throws IOException {
-        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class), eq(ImageDescription.class)))
+        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class),
+                eq(ImageDescription.class), any(LlmCallOptions.class)))
                 .thenThrow(new LlmException.Unavailable("down", null));
 
         assertThatThrownBy(() -> describer.describe(png(640, 480), "image/png", ImageContext.none()))
@@ -161,7 +162,8 @@ class ImageDescriberTest {
     }
 
     private void stubModel(ImageDescription result) {
-        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class), eq(ImageDescription.class)))
+        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class),
+                eq(ImageDescription.class), any(LlmCallOptions.class)))
                 .thenReturn(result);
     }
 
