@@ -4,21 +4,15 @@ import net.peaxy.gata.core.release.ReleaseManifest.FileEntry;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Stream;
-import java.util.zip.ZipException;
 
 /**
  * Checks a package before anything is loaded from it: format version, channel, every entry's size
@@ -102,19 +96,6 @@ public final class ReleaseValidator {
     // ---------------------------------------------------------------- entries
 
     private void checkEntries() throws IOException {
-        Set<String> present = new TreeSet<>(pkg.entryNames());
-        present.remove(PackagePaths.MANIFEST);
-        present.remove(PackagePaths.SIGNATURE);
-        for (String p : present) {
-            if (!files.containsKey(p)) {
-                throw new ReleaseException.Corrupt(p, "is in the package but not listed in the manifest");
-            }
-        }
-        for (FileEntry f : manifest.files()) {
-            if (!pkg.has(f.path())) {
-                throw new ReleaseException.Corrupt(f.path(), "is listed in the manifest but missing from the package");
-            }
-        }
         for (String p : REQUIRED) {
             if (!files.containsKey(p)) {
                 throw new ReleaseException.Corrupt(p, "every release has this entry");
@@ -125,30 +106,7 @@ public final class ReleaseValidator {
                     ? "missing, but the manifest has an evaluation"
                     : "present, but the manifest has no evaluation");
         }
-        for (FileEntry f : manifest.files()) {
-            checkHash(f);
-        }
-    }
-
-    private void checkHash(FileEntry f) throws IOException {
-        MessageDigest digest = sha256();
-        long size = 0;
-        byte[] buffer = new byte[64 * 1024];
-        try (InputStream in = pkg.open(f.path())) {
-            for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) {
-                digest.update(buffer, 0, n);
-                size += n;
-            }
-        } catch (ZipException e) {
-            throw new ReleaseException.Corrupt(f.path(), "cannot be read from the zip: " + e.getMessage(), e);
-        }
-        if (size != f.size()) {
-            throw new ReleaseException.Corrupt(f.path(), size + " bytes; the manifest lists " + f.size());
-        }
-        String sha = HexFormat.of().formatHex(digest.digest());
-        if (!sha.equals(f.sha256())) {
-            throw new ReleaseException.Corrupt(f.path(), "SHA-256 is " + sha + "; the manifest lists " + f.sha256());
-        }
+        pkg.checkFiles(manifest.files());
     }
 
     // ---------------------------------------------------------------- records
@@ -425,14 +383,6 @@ public final class ReleaseValidator {
             throw new ReleaseException.Corrupt(where, field + " " + path + " is not an entry of the package");
         }
         return f;
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is required of every Java runtime", e);
-        }
     }
 
     /** Checks that records of one key come together: once a key's run ends, it does not come back. */

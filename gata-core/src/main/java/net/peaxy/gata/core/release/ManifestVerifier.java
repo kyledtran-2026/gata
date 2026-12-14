@@ -11,8 +11,9 @@ import java.util.Optional;
 /**
  * Decides whether a package's manifest may be trusted (format section 5): a signature that is
  * present must verify against a trusted key, whatever the settings; an unsigned package is
- * accepted only when signatures are not required. Run before {@link ReleaseValidator}: the
- * validator proves the package matches its manifest, and this proves who wrote the manifest.
+ * accepted only when signatures are not required. Run before {@link ReleaseValidator} (or a
+ * feedback bundle's validation): the validator proves the package matches its manifest, and this
+ * proves who wrote the manifest. Release and feedback manifests are signed the same way.
  */
 public final class ManifestVerifier {
 
@@ -42,7 +43,7 @@ public final class ManifestVerifier {
         });
     }
 
-    public Verification verify(ReleasePackage pkg) {
+    public Verification verify(PackageReader pkg) {
         return verify(pkg.manifestBytes(), pkg.signature());
     }
 

@@ -4,6 +4,7 @@ import net.peaxy.gata.core.embedding.CanaryResult;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Why a package cannot be read or loaded, grouped by what the operator does about it. Sealed, so
@@ -11,7 +12,8 @@ import java.util.Set;
  */
 public sealed abstract class ReleaseException extends RuntimeException
         permits ReleaseException.Corrupt, ReleaseException.Unsupported, ReleaseException.SignatureInvalid,
-        ReleaseException.Unsigned, ReleaseException.ChannelRefused, ReleaseException.CanaryFailed {
+        ReleaseException.Unsigned, ReleaseException.ChannelRefused, ReleaseException.CanaryFailed,
+        ReleaseException.UnknownRelease {
 
     private ReleaseException(String message, @Nullable Throwable cause) {
         super(message, cause);
@@ -92,6 +94,24 @@ public sealed abstract class ReleaseException extends RuntimeException
 
         public CanaryResult result() {
             return result;
+        }
+    }
+
+    /**
+     * A feedback bundle names a release this GATA-IN did not build, or one of another project. The
+     * bundle is refused whole: its answers were made from data this system cannot resolve.
+     */
+    public static final class UnknownRelease extends ReleaseException {
+
+        private final UUID releaseId;
+
+        public UnknownRelease(UUID releaseId, String reason) {
+            super("Release " + releaseId + " " + reason, null);
+            this.releaseId = releaseId;
+        }
+
+        public UUID releaseId() {
+            return releaseId;
         }
     }
 }
