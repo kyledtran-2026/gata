@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.search;
+package net.peaxy.gata.core.search;
 
 import org.junit.jupiter.api.Test;
 

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.search.*;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.EmbeddingService;
 import net.peaxy.gata.core.embedding.QuerySpec;
@@ -8,13 +9,11 @@ import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.ChunkDetail;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.QuestionHit;
-import net.peaxy.gata.intake.search.ChunkSearchRepository.Ranked;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -23,7 +22,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.function.Function;
 
 /**
  * Searches active chunks of one or more projects through three retrievals: the chunks' content
@@ -231,49 +229,17 @@ public class SearchService {
         });
         Map<Integer, List<QuestionHit>> merged = new LinkedHashMap<>();
         questions.forEach((n, rows) -> merged.put(n,
-                closest(rows, QuestionHit::chunkId, QuestionHit::distance, candidates)));
+                Ranking.closest(rows, QuestionHit::chunkId, QuestionHit::distance, candidates)));
         Retrieval base = new Retrieval(space, List.copyOf(used), codes,
-                closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword);
+                Ranking.closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword);
         return new Retrievals(base, merged);
     }
 
-    /**
-     * Merges the lists of the instruction groups by distance. Groups cover disjoint projects, so a
-     * chunk appears once; the de-duplication only guards the merge.
-     */
-    static <T> List<T> closest(List<T> rows, Function<T, UUID> id, Function<T, Double> distance, int limit) {
-        List<T> sorted = new ArrayList<>(rows);
-        sorted.sort(Comparator.comparing(distance));
-        Set<UUID> seen = new LinkedHashSet<>();
-        return sorted.stream().filter(r -> seen.add(id.apply(r))).limit(limit).toList();
-    }
-
-    /**
-     * Ranks for a mode from a retrieval; scores are the mode's own (see {@link SearchHit#score()}).
-     * VECTOR is content distance alone when questions are not fused (weight 0, or none found, as in
-     * a project without questions), so its score keeps one meaning per result list.
-     */
+    /** Ranks one retrieval for a mode; see {@link Ranking#rank} for what the scores mean. */
     static List<Rrf.Fused> rank(SearchMode mode, Retrieval retrieval, int limit, int rrfK, double questionWeight) {
-        List<UUID> content = retrieval.content().stream().map(Ranked::chunkId).toList();
-        List<UUID> questions = questionWeight > 0
-                ? retrieval.questions().stream().map(QuestionHit::chunkId).toList() : List.of();
-        Rrf.Weights weights = Rrf.Weights.withQuestions(questionWeight);
-        return switch (mode) {
-            case VECTOR -> questions.isEmpty() ? single(retrieval.content(), limit, true)
-                    : Rrf.fuse(content, questions, List.of(), weights, rrfK, limit);
-            case KEYWORD -> single(retrieval.keyword(), limit, false);
-            case HYBRID -> Rrf.fuse(content, questions, retrieval.keyword().stream().map(Ranked::chunkId).toList(),
-                    weights, rrfK, limit);
-        };
-    }
-
-    private static List<Rrf.Fused> single(List<Ranked> list, int limit, boolean content) {
-        List<Rrf.Fused> out = new ArrayList<>();
-        for (int i = 0; i < Math.min(limit, list.size()); i++) {
-            Ranked r = list.get(i);
-            out.add(new Rrf.Fused(r.chunkId(), r.score(), content ? i + 1 : 0, 0, content ? 0 : i + 1));
-        }
-        return out;
+        return Ranking.rank(mode, retrieval.content(),
+                retrieval.questions().stream().map(QuestionHit::chunkId).toList(),
+                retrieval.keyword(), limit, rrfK, questionWeight);
     }
 
     /** Each chunk of the question list with the text of its closest question. */

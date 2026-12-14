@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.search;
+package net.peaxy.gata.core.search;
 
 /** Which retrieval a search uses. */
 public enum SearchMode {

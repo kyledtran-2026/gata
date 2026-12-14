@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.search.SearchMode;
 import net.peaxy.gata.intake.search.EvaluationService.GroupSummary;
 import net.peaxy.gata.intake.search.EvaluationService.Setting;
 import net.peaxy.gata.intake.search.EvaluationSet.Expect;

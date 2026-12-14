@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.search.SearchMode;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;

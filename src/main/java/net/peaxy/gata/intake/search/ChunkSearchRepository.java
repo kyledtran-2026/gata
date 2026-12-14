@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.core.embedding.Vectors;
+import net.peaxy.gata.core.search.QueryCodes;
+import net.peaxy.gata.core.search.Ranked;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,10 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Repository
 public class ChunkSearchRepository {
-
-    /** A ranked id with the retrieval's own score. */
-    public record Ranked(UUID chunkId, double score) {
-    }
 
     /**
      * A chunk found through one of its generated questions.
@@ -195,7 +193,7 @@ public class ChunkSearchRepository {
      * every code a chunk contains adds {@link #CODE_WEIGHT}: an exact part number outranks prose.
      */
     public List<Ranked> keyword(String query, List<String> codes, Collection<UUID> projects, int limit) {
-        String patterns = arrayLiteral(codes.stream().map(QueryCodes::likePattern).toList());
+        String patterns = arrayLiteral(codes.stream().map(ChunkSearchRepository::likePattern).toList());
         return jdbc.sql("""
                         WITH q AS (SELECT websearch_to_tsquery('english', :query) AS tsq)
                         SELECT c.id,
@@ -267,6 +265,11 @@ public class ChunkSearchRepository {
             b.append('"').append(v.replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
         }
         return b.append('}').toString();
+    }
+
+    /** {@code %code%} for ILIKE, with the pattern characters in the code escaped. */
+    static String likePattern(String code) {
+        return "%" + code.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     private static List<String> strings(Array array) throws SQLException {

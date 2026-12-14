@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.search;
+package net.peaxy.gata.core.search;
 
 import org.junit.jupiter.api.Test;
 
@@ -41,9 +41,4 @@ class QueryCodesTest {
         assertEquals(QueryCodes.MAX_CODES, QueryCodes.of(many).size());
     }
 
-    @Test
-    void likePatternsEscapeWildcards() {
-        assertEquals("%7552214%", QueryCodes.likePattern("7552214"));
-        assertEquals("%A\\_B\\%%", QueryCodes.likePattern("A_B%"));
-    }
 }

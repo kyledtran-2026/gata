@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.search;
+package net.peaxy.gata.core.search;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -9,7 +9,8 @@ import java.util.regex.Pattern;
 /**
  * Part numbers, codes, and labels in a query ("MS51957-28", "AN960C10L", "6-4.3", "FDCS",
  * "7552214"): what full text search splits apart or cannot match on its own, but a person types
- * exactly. Keyword search also matches them as substrings of chunk text, through the trigram index.
+ * exactly. Keyword search also matches them as substrings of chunk text; how is the store's
+ * business (GATA-IN: ILIKE through a trigram index).
  * <p>
  * A code is one of:
  * <ul>
@@ -22,20 +23,24 @@ import java.util.regex.Pattern;
  *     nothing when the row says "PART NO." instead. Four digits or fewer are left out, because
  *     years, quantities, and pressures ("2024", "3000 psi") are not identifiers.</li>
  * </ul>
+ * GATA-IN's evaluation measures keyword search with these codes, so GATA-CHAT extracts them the
+ * same way.
  */
-final class QueryCodes {
+public final class QueryCodes {
 
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9./-]*[A-Za-z0-9]");
     private static final Pattern ACRONYM = Pattern.compile("[A-Z]{4,}");
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
-    static final int MIN_LENGTH = 3;
-    static final int MIN_DIGITS = 5;
-    static final int MAX_CODES = 8;
+    public static final int MIN_LENGTH = 3;
+    public static final int MIN_DIGITS = 5;
+    /** Most codes taken from one query, in the order they appear. */
+    public static final int MAX_CODES = 8;
 
     private QueryCodes() {
     }
 
-    static List<String> of(String query) {
+    /** The query's codes, each once, in order, at most {@value #MAX_CODES}. */
+    public static List<String> of(String query) {
         Set<String> codes = new LinkedHashSet<>();
         Matcher m = TOKEN.matcher(query);
         while (m.find() && codes.size() < MAX_CODES) {
@@ -47,7 +52,7 @@ final class QueryCodes {
         return List.copyOf(codes);
     }
 
-    static boolean isCode(String token) {
+    public static boolean isCode(String token) {
         if (DIGITS.matcher(token).matches()) {
             return token.length() >= MIN_DIGITS;
         }
@@ -55,10 +60,5 @@ final class QueryCodes {
         boolean letter = token.chars().anyMatch(Character::isLetter);
         boolean joiner = token.chars().anyMatch(c -> c == '-' || c == '.' || c == '/');
         return token.length() >= MIN_LENGTH && digit && (letter || joiner) || ACRONYM.matcher(token).matches();
-    }
-
-    /** {@code %code%} for ILIKE, with the pattern characters in the code escaped. */
-    static String likePattern(String code) {
-        return "%" + code.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 }

@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.search.Rrf;
+import net.peaxy.gata.core.search.SearchMode;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.ChunkDetail;
 import net.peaxy.gata.intake.search.EvaluationSet.Question;
 import net.peaxy.gata.intake.search.SearchService.ProjectInstruction;
