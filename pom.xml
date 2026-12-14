@@ -11,7 +11,7 @@
 		<relativePath/>
 	</parent>
 
-	<groupId>net.peaxy</groupId>
+	<groupId>net.peaxy.gata</groupId>
 	<artifactId>gata</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>gata</name>
