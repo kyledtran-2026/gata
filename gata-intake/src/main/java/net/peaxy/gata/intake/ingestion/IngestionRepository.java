@@ -2,11 +2,14 @@ package net.peaxy.gata.intake.ingestion;
 
 import net.peaxy.gata.intake.ingestion.model.DocType;
 import net.peaxy.gata.intake.ingestion.model.DocumentRow;
+import net.peaxy.gata.intake.ingestion.model.DocumentStatus;
 import net.peaxy.gata.intake.ingestion.model.ProjectRef;
+import net.peaxy.gata.intake.ingestion.model.RetireReason;
 import net.peaxy.gata.intake.ingestion.model.RunRow;
 import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.model.StepStatus;
 import net.peaxy.gata.intake.ingestion.model.VersionRow;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -65,6 +68,33 @@ public class IngestionRepository {
                 .optional();
     }
 
+    /** Extensions with a step list: the types GATA processes. A sync ignores items of other types. */
+    public Set<String> processableExtensions() {
+        return Set.copyOf(jdbc.sql("SELECT ext FROM gata_map_ingestion_steps")
+                .query(String.class)
+                .list());
+    }
+
+    // ---------------------------------------------------------------- sources
+
+    /**
+     * The project's upload source, created on first use. The partial unique index on
+     * (project_id) WHERE type = 'UPLOAD' makes concurrent first uploads agree on one row.
+     */
+    public UUID ensureUploadSource(UUID projectId) {
+        jdbc.sql("""
+                        INSERT INTO gata_sources (project_id, type, name)
+                        VALUES (:projectId, 'UPLOAD', 'Uploads')
+                        ON CONFLICT DO NOTHING
+                        """)
+                .param("projectId", projectId)
+                .update();
+        return jdbc.sql("SELECT id FROM gata_sources WHERE project_id = :projectId AND type = 'UPLOAD'")
+                .param("projectId", projectId)
+                .query(UUID.class)
+                .single();
+    }
+
     // ---------------------------------------------------------------- documents
 
     /** Object names already used in the project that start with {@code base} (may include extra matches). */
@@ -79,32 +109,87 @@ public class IngestionRepository {
                 .list());
     }
 
-    /** Inserts the document unless one with the same filename (case-insensitive) exists in the project. */
-    public void insertDocumentIfAbsent(UUID projectId, String originalFilename, String ext, String objectName) {
+    /** Inserts the document unless the source already has one with this external id. */
+    public void insertDocumentIfAbsent(UUID projectId, UUID sourceId, String externalId, String title, String ext,
+                                       String objectName) {
         jdbc.sql("""
-                        INSERT INTO gata_documents (project_id, original_filename, file_ext, object_name)
-                        VALUES (:projectId, :filename, :ext, :objectName)
-                        ON CONFLICT (project_id, lower(original_filename)) DO NOTHING
+                        INSERT INTO gata_documents (project_id, source_id, external_id, original_filename, file_ext, object_name)
+                        VALUES (:projectId, :sourceId, :externalId, :title, :ext, :objectName)
+                        ON CONFLICT (source_id, external_id) DO NOTHING
                         """)
                 .param("projectId", projectId)
-                .param("filename", originalFilename)
+                .param("sourceId", sourceId)
+                .param("externalId", externalId)
+                .param("title", title)
                 .param("ext", ext)
                 .param("objectName", objectName)
                 .update();
     }
 
-    /** Locks the document row until the transaction ends, so concurrent uploads of it run one at a time. */
-    public Optional<DocumentRow> lockDocument(UUID projectId, String originalFilename) {
+    /** Locks the document row until the transaction ends, so concurrent ingests of it run one at a time. */
+    public Optional<DocumentRow> lockDocument(UUID sourceId, String externalId) {
         return jdbc.sql("""
-                        SELECT id, project_id, original_filename, file_ext, object_name, active_run_id
+                        SELECT id, project_id, source_id, external_id, original_filename, file_ext, object_name,
+                               active_run_id, version_token, status, retired_reason
                         FROM gata_documents
-                        WHERE project_id = :projectId AND lower(original_filename) = lower(:filename)
+                        WHERE source_id = :sourceId AND external_id = :externalId
                         FOR UPDATE
                         """)
-                .param("projectId", projectId)
-                .param("filename", originalFilename)
+                .param("sourceId", sourceId)
+                .param("externalId", externalId)
                 .query(DOCUMENT)
                 .optional();
+    }
+
+    public Optional<UUID> documentIdByExternalId(UUID sourceId, String externalId) {
+        return jdbc.sql("SELECT id FROM gata_documents WHERE source_id = :sourceId AND external_id = :externalId")
+                .param("sourceId", sourceId)
+                .param("externalId", externalId)
+                .query(UUID.class)
+                .optional();
+    }
+
+    /**
+     * Records what the source says about the item now. The title, link, path and parent follow the
+     * source; object_name does not, so object keys stay valid when an item is renamed.
+     */
+    public void updateDocumentSource(UUID documentId, String title, @Nullable String link, @Nullable String path,
+                                     @Nullable UUID parentDocumentId, String versionToken) {
+        jdbc.sql("""
+                        UPDATE gata_documents
+                        SET original_filename = :title, source_url = :link, source_path = :path,
+                            parent_document_id = :parentId, version_token = :token
+                        WHERE id = :documentId
+                        """)
+                .param("documentId", documentId)
+                .param("title", title)
+                .param("link", link)
+                .param("path", path)
+                .param("parentId", parentDocumentId)
+                .param("token", versionToken)
+                .update();
+    }
+
+    /** The type of the latest version; set when a version of another type is stored. */
+    public void updateDocumentExt(UUID documentId, String ext) {
+        jdbc.sql("UPDATE gata_documents SET file_ext = :ext WHERE id = :documentId AND file_ext <> :ext")
+                .param("documentId", documentId)
+                .param("ext", ext)
+                .update();
+    }
+
+    /**
+     * Makes a RETIRED document ACTIVE. The status trigger makes its active run's chunks and vectors
+     * searchable again in the same transaction. Returns false if the document was not retired.
+     */
+    public boolean restoreDocument(UUID documentId) {
+        return jdbc.sql("""
+                        UPDATE gata_documents
+                        SET status = 'ACTIVE', retired_at = NULL, retired_reason = NULL
+                        WHERE id = :documentId AND status = 'RETIRED'
+                        """)
+                .param("documentId", documentId)
+                .update() == 1;
     }
 
     // ---------------------------------------------------------------- versions and runs
@@ -135,11 +220,19 @@ public class IngestionRepository {
                 .optional();
     }
 
+    /**
+     * @param versionToken     the source revision the content came from (the SHA-256 for uploads)
+     * @param sourceModifiedAt when the source says the item last changed, if it says
+     * @param metadataJson     a JSON object: what the connector reported beyond the stored fields
+     */
     public VersionRow insertVersion(UUID documentId, int versionNo, String sha256, long sizeBytes,
-                                    String contentType, String sourceKey) {
+                                    String contentType, String sourceKey, String versionToken,
+                                    @Nullable Instant sourceModifiedAt, String metadataJson) {
         return jdbc.sql("""
-                        INSERT INTO gata_document_versions (document_id, version_no, sha256, size_bytes, content_type, source_key)
-                        VALUES (:documentId, :versionNo, :sha256, :sizeBytes, :contentType, :sourceKey)
+                        INSERT INTO gata_document_versions (document_id, version_no, sha256, size_bytes, content_type, source_key,
+                                                            version_token, source_modified_at, source_metadata)
+                        VALUES (:documentId, :versionNo, :sha256, :sizeBytes, :contentType, :sourceKey,
+                                :token, :modified, CAST(:metadata AS jsonb))
                         RETURNING id, document_id, version_no, sha256, size_bytes, content_type, source_key
                         """)
                 .param("documentId", documentId)
@@ -148,6 +241,9 @@ public class IngestionRepository {
                 .param("sizeBytes", sizeBytes)
                 .param("contentType", contentType)
                 .param("sourceKey", sourceKey)
+                .param("token", versionToken)
+                .param("modified", sourceModifiedAt == null ? null : Timestamp.from(sourceModifiedAt))
+                .param("metadata", metadataJson)
                 .query(VERSION)
                 .single();
     }
@@ -249,8 +345,11 @@ public class IngestionRepository {
     // ---------------------------------------------------------------- mapping
 
     private static final RowMapper<DocumentRow> DOCUMENT = (rs, n) -> new DocumentRow(
-            rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class), rs.getString("original_filename"),
-            rs.getString("file_ext"), rs.getString("object_name"), rs.getObject("active_run_id", UUID.class));
+            rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class), rs.getObject("source_id", UUID.class),
+            rs.getString("external_id"), rs.getString("original_filename"), rs.getString("file_ext"),
+            rs.getString("object_name"), rs.getObject("active_run_id", UUID.class), rs.getString("version_token"),
+            DocumentStatus.valueOf(rs.getString("status")),
+            rs.getString("retired_reason") == null ? null : RetireReason.valueOf(rs.getString("retired_reason")));
 
     private static final RowMapper<VersionRow> VERSION = (rs, n) -> new VersionRow(
             rs.getObject("id", UUID.class), rs.getObject("document_id", UUID.class), rs.getInt("version_no"),

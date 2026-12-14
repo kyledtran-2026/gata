@@ -47,6 +47,12 @@ public record ObjectStoreProperties(
         return accessKey != null;
     }
 
+    /** The same connection and credentials for another bucket, such as the source inbox. */
+    public ObjectStoreProperties withBucket(String otherBucket) {
+        return new ObjectStoreProperties(endpoint, region, otherBucket, createBucket, accessKey, secretKey,
+                pathStyleAccess, stagingPrefix, exportPrefix, stagingMaxAge);
+    }
+
     private static String withSlash(String prefix) {
         return prefix == null || prefix.endsWith("/") ? prefix : prefix + "/";
     }

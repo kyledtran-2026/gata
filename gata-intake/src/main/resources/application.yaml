@@ -155,6 +155,26 @@ gata:
     soft-delete-retention: 30d
     schedule: "0 0 3 * * *"
 
+  sources:
+    # Start syncs on each source's interval; POST /sources/{id}/sync works either way.
+    scheduler-enabled: ${SOURCES_SCHEDULER_ENABLED:true}
+    poll-interval: 30s
+    lease-duration: 5m
+    heartbeat-interval: 1m
+    # Syncs this instance runs at once, and items one sync fetches and stores at once.
+    max-concurrent-syncs: ${SOURCES_MAX_CONCURRENT_SYNCS:2}
+    fetch-concurrency: ${SOURCES_FETCH_CONCURRENCY:4}
+    # A sync that would retire more than this share of a source's active documents (and more than
+    # retire-always-allowed) ends BLOCKED and retires nothing; allowRetire=all overrides it once.
+    max-retire-share: 0.2
+    retire-always-allowed: 2
+    max-recorded-failures: 500
+    inbox:
+      # Bucket OBJECT_STORE sources read from, on the gata.objectstore connection; must differ from
+      # gata.objectstore.bucket. Each project's files go under <customer>/<project>/ in it.
+      # Created at startup when gata.objectstore.create-bucket is true (development).
+      bucket: ${SOURCES_INBOX_BUCKET:gata-inbox}
+
   security:
     api-keys: ${GATA_API_KEYS}          # comma-separated
 

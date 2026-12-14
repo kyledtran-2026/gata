@@ -32,7 +32,8 @@ public class IngestionController {
 
     /**
      * 201 CREATED / NEW_VERSION / NEW_RUN, 200 EXISTING, 202 RETRIGGERED, 409 IN_PROGRESS.
-     * The body is the UploadResult in every case, so a client can follow the run.
+     * The body is the UploadResult in every case, so a client can follow the run. An upload has no
+     * version token and may restore a document retired by hand, so it never ends UNCHANGED or SKIPPED.
      */
     @PostMapping(value = "/projects/{projectId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<UploadResult> upload(@PathVariable UUID projectId,
@@ -41,7 +42,7 @@ public class IngestionController {
         UploadResult result = service.upload(projectId, file, incrementRun);
         HttpStatus status = switch (result.action()) {
             case CREATED, NEW_VERSION, NEW_RUN -> HttpStatus.CREATED;
-            case EXISTING -> HttpStatus.OK;
+            case EXISTING, UNCHANGED, SKIPPED -> HttpStatus.OK;
             case RETRIGGERED -> HttpStatus.ACCEPTED;
             case IN_PROGRESS -> HttpStatus.CONFLICT;
         };

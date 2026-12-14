@@ -15,7 +15,6 @@ name: gata
 volumes:
   pgvector-storage:
   minio-storage:
-  kdt-gata-data:
   # vLLM's torch.compile and FlashInfer caches, kept when the MinerU container is recreated.
   mineru-cache:
 
@@ -109,9 +108,9 @@ services:
       start_period: 120s
 
   peaxy-gata-intake:
-    profiles: ["app"]
+    profiles: [ "app" ]
     image: peaxy/gata-intake:latest
-    container_name: gata-app
+    container_name: gata-intake
     restart: unless-stopped
     depends_on:
       pgvector-gata:
@@ -125,14 +124,14 @@ services:
       - .env
     environment:
       SPRING_PROFILES_ACTIVE: dev
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USERNAME}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SPRING_DATASOURCE_URL: jdbc:postgresql://pgvector-gata:5432/${POSTGRES_DB:-gata}
       GATA_OBJECTSTORE_ENDPOINT: http://minio-gata:9000
       GATA_MINERU_INSTANCES: http://mineru-api-gata:8000
       GATA_MODELS_DIR: /opt/gata/models
-      GATA_DEV_RESET: ${GATA_DEV_RESET}
-      JAVA_OPTS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8909
+      GATA_DEV_RESET: ${GATA_DEV_RESET:-false}
+      JAVA_OPTS: --enable-native-access=ALL-UNNAMED -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8909
     volumes:
       # Read-only: the tokenizer's SHA-256 is part of the space identity, so nothing in the container may change it.
       - ./models:/opt/gata/models:ro

@@ -40,6 +40,8 @@
 		<pdfbox.version>3.0.8</pdfbox.version>
 		<jspecify.version>1.0.0</jspecify.version>
 		<archunit.version>1.5.1</archunit.version>
+		<!-- Tests that need Postgres, MinIO and the model servers; the integration profile runs them -->
+		<excludedTestGroups>integration</excludedTestGroups>
 	</properties>
 
 	<!-- Every version in one place; the modules declare dependencies without versions. -->
@@ -126,11 +128,66 @@
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-surefire-plugin</artifactId>
 					<configuration>
-						<!-- Tests that need Postgres, MinIO and the model servers; run with -Dgroups=integration -->
-						<excludedGroups>integration</excludedGroups>
+						<!-- A property, so the integration profile can clear it -->
+						<excludedGroups>${excludedTestGroups}</excludedGroups>
 					</configuration>
 				</plugin>
 			</plugins>
 		</pluginManagement>
+		<plugins>
+			<plugin>
+				<!-- Writes .flattened-pom.xml with ${revision} replaced by the real version, and installs and
+				     deploys that instead of pom.xml, so a published gata-core names a version GATA-CHAT can
+				     resolve. resolveCiFriendliesOnly changes nothing else in the POM. -->
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>flatten-maven-plugin</artifactId>
+				<configuration>
+					<updatePomFile>true</updatePomFile>
+					<flattenMode>resolveCiFriendliesOnly</flattenMode>
+				</configuration>
+				<executions>
+					<execution>
+						<id>flatten</id>
+						<phase>process-resources</phase>
+						<goals>
+							<goal>flatten</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>flatten-clean</id>
+						<phase>clean</phase>
+						<goals>
+							<goal>clean</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
 	</build>
+
+	<profiles>
+		<profile>
+			<!-- mvn test -pl gata-intake -am -Pintegration: only the tests tagged "integration",
+			     against the running stack (deploy/compose.yaml, model servers) -->
+			<id>integration</id>
+			<properties>
+				<excludedTestGroups></excludedTestGroups>
+				<groups>integration</groups>
+			</properties>
+			<build>
+				<pluginManagement>
+					<plugins>
+						<plugin>
+							<groupId>org.apache.maven.plugins</groupId>
+							<artifactId>maven-surefire-plugin</artifactId>
+							<configuration>
+								<!-- The application reads deploy/.env relative to the repository root -->
+								<workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
+							</configuration>
+						</plugin>
+					</plugins>
+				</pluginManagement>
+			</build>
+		</profile>
+	</profiles>
 </project>
