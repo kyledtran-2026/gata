@@ -2,7 +2,7 @@ package net.peaxy.gata.intake.embedding.token;
 
 import ai.djl.huggingface.tokenizers.Encoding;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
-import net.peaxy.gata.intake.common.util.Hashes;
+import net.peaxy.gata.core.util.Hashes;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

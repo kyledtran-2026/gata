@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.enrichment.image;
 
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;

@@ -3,7 +3,7 @@ package net.peaxy.gata.intake.chunking;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.common.util.StringCleaner;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
-import net.peaxy.gata.intake.embedding.EmbeddingSpec;
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.intake.embedding.token.HuggingFaceTokenCounter;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;

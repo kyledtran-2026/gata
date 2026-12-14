@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.embedding.instruction;
 
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
-import net.peaxy.gata.intake.embedding.QuerySpec;
+import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.instruction.ProjectQueryInstructionRepository.InstructionRow;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;
 import org.jspecify.annotations.Nullable;

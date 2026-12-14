@@ -2,7 +2,7 @@ package net.peaxy.gata.intake.context;
 
 import net.peaxy.gata.intake.chunking.ChunkText;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
-import net.peaxy.gata.intake.embedding.EmbeddingSpec;
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
@@ -10,7 +10,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

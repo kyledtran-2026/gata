@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.embedding.space;
 
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmStartupCheckProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

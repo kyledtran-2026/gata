@@ -2,7 +2,7 @@ package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.EmbeddingService;
-import net.peaxy.gata.intake.embedding.QuerySpec;
+import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.instruction.ProjectQueryInstructionRepository;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;

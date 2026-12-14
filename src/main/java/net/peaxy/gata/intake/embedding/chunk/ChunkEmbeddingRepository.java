@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.embedding.chunk;
 
-import net.peaxy.gata.intake.embedding.Vectors;
+import net.peaxy.gata.core.embedding.Vectors;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.Variant;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import org.springframework.jdbc.core.RowMapper;

@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.embedding.space;
 
-import net.peaxy.gata.intake.embedding.EmbeddingSpec;
-import net.peaxy.gata.intake.embedding.QuerySpec;
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
+import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import org.jspecify.annotations.Nullable;
 

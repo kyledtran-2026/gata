@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.embedding;
+package net.peaxy.gata.core.embedding;
 
 import org.junit.jupiter.api.Test;
 

@@ -1,9 +1,12 @@
 package net.peaxy.gata.intake.embedding.space;
 
+import net.peaxy.gata.core.embedding.Canary;
+import net.peaxy.gata.core.embedding.CanaryResult;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.EmbeddingService;
-import net.peaxy.gata.intake.embedding.EmbeddingSpec;
-import net.peaxy.gata.intake.embedding.QuerySpec;
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
+import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.IndexPrecision;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.SpaceStatus;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.Variant;
@@ -107,7 +110,7 @@ public class EmbeddingSpaceService {
      * no space is, otherwise BUILDING (vectors are added, searches keep using the ACTIVE one until
      * it is activated). A RETIRED space of the same model becomes BUILDING again.
      *
-     * @throws net.peaxy.gata.intake.llm.LlmException when a new space's canaries cannot be embedded
+     * @throws LlmException when a new space's canaries cannot be embedded
      */
     public Registration ensureConfigured() {
         Optional<EmbeddingSpace> existing = configuredSpace();
@@ -184,7 +187,9 @@ public class EmbeddingSpaceService {
     public CheckOutcome check(short spaceId, CheckContext context) {
         EmbeddingSpace space = requireServed(get(spaceId));
         List<Canary> canaries = repository.canaries(space.id());
-        List<float[]> vectors = embeddings.embedInputs(canaries.stream().map(c -> c.input(space)).toList());
+        EmbeddingSpec spec = space.spec();
+        QuerySpec canaryQuery = space.canaryQuerySpec();
+        List<float[]> vectors = embeddings.embedInputs(canaries.stream().map(c -> c.input(spec, canaryQuery)).toList());
         CanaryResult result = CanaryResult.compare(canaries, vectors, space.minCanaryCosine());
         CheckRow row = repository.insertCheck(space.id(), context, props.url().toString(), props.model(),
                 version.version(), result);

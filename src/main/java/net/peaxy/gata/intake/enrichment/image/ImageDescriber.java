@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.enrichment.image;
 
 import net.peaxy.gata.intake.llm.LlmCallOptions;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.PromptVersion;
 import org.jspecify.annotations.Nullable;
@@ -186,7 +186,7 @@ public class ImageDescriber {
      * @param mimeType for example image/jpeg; sent to the model in the data URL
      * @param context  what the document says around the image; {@link ImageContext#none()} if unknown
      * @return the description; {@link ImageOutcome.Failed} when the model's answer is unusable
-     * @throws net.peaxy.gata.intake.llm.LlmException.Unavailable when the model server is unavailable
+     * @throws LlmException.Unavailable when the model server is unavailable
      * @throws IllegalArgumentException when the content type is not an image or the image is empty or too large
      * @throws CancellationException    when the thread is interrupted while waiting for a permit, as step 25
      *                                  does when it stops the remaining images

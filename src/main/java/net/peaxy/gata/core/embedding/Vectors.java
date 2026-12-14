@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.embedding;
+package net.peaxy.gata.core.embedding;
 
 /**
  * Vectors in pgvector's text form ({@code [0.1,-0.2,...]}), so JdbcClient can write and read

@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.embedding.instruction;
 
-import net.peaxy.gata.intake.embedding.QuerySpec;
+import net.peaxy.gata.core.embedding.QuerySpec;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;

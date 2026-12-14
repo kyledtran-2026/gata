@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
-import net.peaxy.gata.intake.common.util.Hashes;
+import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.step.QuestionPlan.StoredSet;
 import org.jspecify.annotations.Nullable;

@@ -3,7 +3,7 @@ package net.peaxy.gata.intake.extraction.table;
 import net.peaxy.gata.intake.enrichment.image.ImageDescriber;
 import net.peaxy.gata.intake.llm.JsonSchema;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.PromptVersion;
 import net.peaxy.gata.intake.llm.VisionCallLimiter;

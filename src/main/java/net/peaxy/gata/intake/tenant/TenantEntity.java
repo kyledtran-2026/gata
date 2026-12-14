@@ -7,7 +7,7 @@ import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
 import jakarta.persistence.Transient;
 import net.peaxy.gata.intake.common.ObjectNames;
-import net.peaxy.gata.intake.common.UuidV7;
+import net.peaxy.gata.core.util.UuidV7;
 import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.generator.EventType;

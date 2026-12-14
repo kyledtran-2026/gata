@@ -5,7 +5,7 @@ import net.peaxy.gata.intake.chunking.SplitWordDecisionService.DecideResult;
 import net.peaxy.gata.intake.chunking.SplitWordRepository.ProjectRow;
 import net.peaxy.gata.intake.chunking.SplitWordRepository.RunRow;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;

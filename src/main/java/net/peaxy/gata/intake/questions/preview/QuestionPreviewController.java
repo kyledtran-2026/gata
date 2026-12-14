@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.questions.preview;
 
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.questions.preview.QuestionPreviewService.Preview;
 import net.peaxy.gata.intake.questions.preview.QuestionPreviewService.SampleChunk;
 import org.jspecify.annotations.Nullable;

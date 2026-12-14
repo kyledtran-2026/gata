@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
-import net.peaxy.gata.intake.common.util.Hashes;
+import net.peaxy.gata.core.util.Hashes;
 
 /**
  * The text a chunk is embedded as. Mirrors {@code gata_chunk_embed_text(header, text)} in V1_16:

@@ -9,7 +9,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import net.peaxy.gata.intake.mineru.content.ContentListException;

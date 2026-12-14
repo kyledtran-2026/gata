@@ -1,9 +1,8 @@
 package net.peaxy.gata.intake.enrichment.image;
 
-import net.peaxy.gata.intake.enrichment.image.*;
 import net.peaxy.gata.intake.llm.JsonSchema;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

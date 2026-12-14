@@ -1,6 +1,4 @@
-package net.peaxy.gata.intake.embedding.space;
-
-import net.peaxy.gata.intake.embedding.Vectors;
+package net.peaxy.gata.core.embedding;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.embedding.space;
 
+import net.peaxy.gata.core.embedding.Canary;
 import org.springframework.stereotype.Component;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 

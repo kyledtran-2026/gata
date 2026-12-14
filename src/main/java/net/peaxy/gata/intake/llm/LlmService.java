@@ -3,6 +3,8 @@ package net.peaxy.gata.intake.llm;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
+import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.core.llm.OpenAiCompatibleClient;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

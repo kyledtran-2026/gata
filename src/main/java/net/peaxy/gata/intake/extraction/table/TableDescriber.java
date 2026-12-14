@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.intake.llm.LlmCallOptions;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.PromptVersion;
 import org.jspecify.annotations.Nullable;
@@ -139,7 +139,7 @@ public class TableDescriber {
 
     /**
      * @return the description; a {@link Failure} when the model's answer is unusable
-     * @throws net.peaxy.gata.intake.llm.LlmException.Unavailable when the model server is unavailable
+     * @throws LlmException.Unavailable when the model server is unavailable
      * @throws IllegalArgumentException        when the table has no rows
      * @throws CancellationException           when the thread is interrupted while waiting for a permit,
      *                                         as step 27 does when it stops the remaining tables

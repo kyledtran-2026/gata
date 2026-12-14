@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.embedding;
 
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;

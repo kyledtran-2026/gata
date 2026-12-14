@@ -1,13 +1,12 @@
 package net.peaxy.gata.intake.enrichment.image;
 
-import net.peaxy.gata.intake.enrichment.image.*;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.objectstore.ObjectInfo;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreException;

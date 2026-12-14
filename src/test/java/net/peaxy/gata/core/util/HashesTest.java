@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.common.util;
+package net.peaxy.gata.core.util;
 
 import org.junit.jupiter.api.Test;
 

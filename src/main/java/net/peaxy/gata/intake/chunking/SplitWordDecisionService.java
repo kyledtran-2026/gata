@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.chunking.SplitWordDecisionRepository.DecisionRow;
 import net.peaxy.gata.intake.chunking.SplitWordDecisionRepository.OpenForm;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
@@ -69,7 +70,7 @@ public class SplitWordDecisionService {
 
     /**
      * @param limit forms to decide at most; capped by {@code gata.split-words.max-forms}
-     * @throws net.peaxy.gata.intake.llm.LlmException.Unavailable when the chat server is down; decisions of
+     * @throws LlmException.Unavailable when the chat server is down; decisions of
      *                                                      earlier batches are kept
      */
     public DecideResult decide(UUID projectId, int limit) {

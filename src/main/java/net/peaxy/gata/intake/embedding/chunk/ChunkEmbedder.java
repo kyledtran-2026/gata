@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.embedding.chunk;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.EmbeddingService;
 import net.peaxy.gata.intake.embedding.chunk.ChunkEmbeddingRepository.NewVector;
@@ -48,7 +49,7 @@ public class ChunkEmbedder {
      * @param pending   counted by the space's tokenizer ({@link PendingVector#counted})
      * @param tracker   counts one item per batch, named by its chunk range
      * @param leaseHeld checked before each batch; false stops with CancellationException
-     * @throws net.peaxy.gata.intake.llm.LlmException from the model server; stored batches stay
+     * @throws LlmException from the model server; stored batches stay
      */
     public Result embed(EmbeddingSpace space, List<PendingVector> pending, StepProgress.Tracker tracker,
                         BooleanSupplier leaseHeld) {

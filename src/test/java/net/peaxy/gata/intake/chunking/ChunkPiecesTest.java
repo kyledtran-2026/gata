@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
-import net.peaxy.gata.intake.common.util.Hashes;
+import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfile;
 import net.peaxy.gata.intake.extraction.structure.Section;
 import net.peaxy.gata.intake.extraction.structure.SectionKind;

@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.embedding.space;
 
+import net.peaxy.gata.core.embedding.CanaryResult;
+
 /**
  * Problems with embedding spaces. Sealed, so the exception handler maps every case to a status and
  * step 70 decides with an exhaustive switch whether to fail or retry.

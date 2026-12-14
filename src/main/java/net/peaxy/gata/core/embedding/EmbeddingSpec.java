@@ -1,6 +1,6 @@
-package net.peaxy.gata.intake.embedding;
+package net.peaxy.gata.core.embedding;
 
-import net.peaxy.gata.intake.common.util.Hashes;
+import net.peaxy.gata.core.util.Hashes;
 
 import java.util.Locale;
 import java.util.Objects;
@@ -40,7 +40,7 @@ public record EmbeddingSpec(int specVersion, String modelId, String modelRevisio
     public static final String TEXT = "{text}";
 
     /** Hex characters of the fingerprint shown in names and logs, the same length as a prompt version. */
-    static final int SHORT_LENGTH = 12;
+    public static final int SHORT_LENGTH = 12;
 
     private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
 

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.llm;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.common.util.PdfUtil;

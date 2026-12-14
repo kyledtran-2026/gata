@@ -1,6 +1,6 @@
-package net.peaxy.gata.intake.embedding;
+package net.peaxy.gata.core.embedding;
 
-import net.peaxy.gata.intake.common.util.Hashes;
+import net.peaxy.gata.core.util.Hashes;
 
 /**
  * How a search query becomes model input: the space's template (the model's format) filled with an

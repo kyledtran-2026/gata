@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.embedding;
 
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.intake.embedding.token.HuggingFaceTokenCounter;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import org.slf4j.Logger;

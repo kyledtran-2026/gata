@@ -1,7 +1,9 @@
 package net.peaxy.gata.intake.embedding.space;
 
-import net.peaxy.gata.intake.embedding.EmbeddingSpec;
-import net.peaxy.gata.intake.embedding.Vectors;
+import net.peaxy.gata.core.embedding.Canary;
+import net.peaxy.gata.core.embedding.CanaryResult;
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
+import net.peaxy.gata.core.embedding.Vectors;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.IndexPrecision;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.SpaceStatus;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace.Variant;

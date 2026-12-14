@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.search;
 
-import net.peaxy.gata.intake.embedding.Vectors;
+import net.peaxy.gata.core.embedding.Vectors;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;

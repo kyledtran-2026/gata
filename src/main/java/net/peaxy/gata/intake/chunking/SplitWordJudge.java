@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.chunking;
 
 import net.peaxy.gata.intake.llm.LlmCallOptions;
-import net.peaxy.gata.intake.llm.LlmException;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.LlmService.Completion;
 import org.jspecify.annotations.Nullable;

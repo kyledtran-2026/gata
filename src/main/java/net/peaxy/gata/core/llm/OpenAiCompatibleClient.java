@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.llm;
+package net.peaxy.gata.core.llm;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -137,7 +137,7 @@ public final class OpenAiCompatibleClient implements AutoCloseable {
         }
     }
 
-    static String abbreviate(String s) {
+    public static String abbreviate(String s) {
         return s == null ? "" : s.length() <= 500 ? s : s.substring(0, 500) + "...";
     }
 

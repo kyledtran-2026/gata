@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.llm;
+package net.peaxy.gata.core.llm;
 
 import org.jspecify.annotations.Nullable;
 

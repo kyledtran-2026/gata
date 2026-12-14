@@ -1,4 +1,4 @@
-package net.peaxy.gata.intake.common.util;
+package net.peaxy.gata.core.util;
 
 import java.io.IOException;
 import java.io.InputStream;
