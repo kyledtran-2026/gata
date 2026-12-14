@@ -1,6 +1,7 @@
 package net.peaxy.gata.core.release;
 
 import net.peaxy.gata.core.release.ReleaseManifest.FileEntry;
+import org.jspecify.annotations.Nullable;
 
 import java.io.BufferedOutputStream;
 import java.io.Closeable;
@@ -39,7 +40,7 @@ import java.util.zip.ZipOutputStream;
  *     long chunks = w.writeNdjson(PackagePaths.CHUNKS, chunkStream);
  *     w.writeVectors(PackagePaths.CONTENT_VECTORS, dimension, vectorIterator);
  *     ...
- *     w.writeManifest(manifestBuiltFrom(w.entries()));
+ *     w.finish(manifestBuiltFrom(w.entries()), signerOrNull);
  * }
  * }</pre>
  *
@@ -156,6 +157,17 @@ public final class ReleaseWriter implements Closeable {
         zip.closeEntry();
         manifestWritten = true;
         return json;
+    }
+
+    /**
+     * Writes the manifest and, when a signer is given, its signature: the last two entries of
+     * every package.
+     */
+    public void finish(ReleaseManifest manifest, @Nullable ManifestSigner signer) throws IOException {
+        byte[] bytes = writeManifest(manifest);
+        if (signer != null) {
+            writeSignature(signer.signatureEntry(bytes));
+        }
     }
 
     /** Writes {@code manifest.sig}, the signature document over the manifest's bytes. */
