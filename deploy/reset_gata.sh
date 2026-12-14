@@ -5,7 +5,7 @@
 # and rebuilds the database from the migrations at startup, and then recreated again with
 # GATA_DEV_RESET=false, so later restarts do not reset again.
 #
-# Place next to compose.yaml and .env. Needs the kdt-gata service to pass GATA_DEV_RESET through
+# Place next to compose.yaml and .env. Needs the peaxy-gata-intake service to pass GATA_DEV_RESET through
 # (environment: GATA_DEV_RESET: ${GATA_DEV_RESET:-false}).
 #
 # Usage: ./reset-gata.sh [--yes] [--timeout SECONDS] [--env-file FILE]
@@ -18,7 +18,7 @@ set -euo pipefail
 YES=false
 TIMEOUT=120
 ENV_FILE=.env
-SERVICE=kdt-gata
+SERVICE=peaxy-gata-intake
 STARTED='Started GataApplication in'
 RESET_DONE='gata.dev.reset: deleted'
 FAILED='APPLICATION FAILED TO START'

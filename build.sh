@@ -1,26 +1,32 @@
 #!/bin/bash
-set -e  # Exit on error
+# Builds GATA-IN and its Docker image. Run from the repository root.
+#   BUILD=1.4.0 ./build.sh      # version 1.4.0, image <name>:1.4.0
+#   ./build.sh -U               # extra arguments go to Maven
+set -euo pipefail
 
 BUILD_NUMBER=${BUILD:-latest}
+MODULE=gata-intake
+IMAGE=peaxy/gata-intake
 
-echo "Building Maven project with revision $BUILD_NUMBER..."
-mvn $1 clean package -Drevision=$BUILD_NUMBER -DskipTests  # Add -DskipTests if you want to speed it up
+# -pl builds the application, -am builds what it depends on (gata-core) first, from this checkout.
+echo "Building $MODULE with revision $BUILD_NUMBER..."
+mvn "$@" clean package -pl "$MODULE" -am -Drevision="$BUILD_NUMBER" -DskipTests
 
-# Determine the JAR file name (Spring Boot executable JAR)
-JAR_FILE=$(ls target/*.jar | grep -v "sources.jar" | grep -v "javadoc.jar" | head -n 1)
+# The Spring Boot jar; repackaging leaves the plain jar as *.jar.original, which this glob skips.
+JAR_FILE=$(ls "$MODULE"/target/*.jar 2>/dev/null | grep -v -e 'sources.jar' -e 'javadoc.jar' | head -n 1 || true)
 
 if [ -z "$JAR_FILE" ]; then
-  echo "Error: No JAR file found in target/ directory!"
+  echo "Error: No JAR file found in $MODULE/target/!"
   exit 1
 fi
 
 echo "Found JAR: $JAR_FILE"
 
-# Build the Docker image
+# JAR_FILE is relative to the Docker build context (the repository root).
 echo "Building Docker image..."
 docker build \
   --build-arg JAR_FILE="$JAR_FILE" \
-  -t kdt/gata:$BUILD_NUMBER \
-  -f Dockerfile .   # or just . if Dockerfile is in root
+  -t "$IMAGE:$BUILD_NUMBER" \
+  -f Dockerfile .
 
-echo "Build successful! Image tagged as kdt/gata:$BUILD_NUMBER"
+echo "Build successful! Image tagged as $IMAGE:$BUILD_NUMBER"

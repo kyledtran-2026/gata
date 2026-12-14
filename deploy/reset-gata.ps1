@@ -7,7 +7,7 @@
     rebuilds the database from the migrations at startup, and then recreated again with
     GATA_DEV_RESET=false, so later restarts do not reset again.
 
-    Place next to compose.yaml and .env. Needs the kdt-gata service to pass GATA_DEV_RESET through
+    Place next to compose.yaml and .env. Needs the peaxy-gata-intake service to pass GATA_DEV_RESET through
     (environment: GATA_DEV_RESET: ${GATA_DEV_RESET:-false}). Works in Windows PowerShell 5.1 and
     PowerShell 7 on Windows and Linux.
 
@@ -32,7 +32,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$Service   = 'kdt-gata'
+$Service   = 'peaxy-gata-intake'
 $Started   = 'Started GataApplication in'
 $ResetDone = 'gata.dev.reset: deleted'
 $Failed    = 'APPLICATION FAILED TO START'

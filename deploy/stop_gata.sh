@@ -1,2 +1,2 @@
 #!/bin/bash
-docker compose down kdt-gata
+docker compose down peaxy-gata-intake

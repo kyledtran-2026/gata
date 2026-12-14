@@ -1,7 +1,5 @@
 package net.peaxy.gata.core.embedding;
 
-import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
-
 /**
  * One canary: a fixed text with the vector the space's model gave it at registration.
  *
