@@ -298,3 +298,11 @@ gata:
     max-tokens: ${LLM_CONTEXT_MAX_TOKENS:2048}
     max-concurrent-calls: ${CHAT_CONCURRENCY:1}
     opening-chars: 600
+
+  release:
+    prefix: releases/
+    max-edge: 1600
+    image-quality: 0.85
+    signing-key: ${RELEASE_SIGNING_KEY:}
+    signing-public-key: ${RELEASE_SIGNING_PUBLIC_KEY:}
+    work-dir: ${RELEASE_WORK_DIR:}
