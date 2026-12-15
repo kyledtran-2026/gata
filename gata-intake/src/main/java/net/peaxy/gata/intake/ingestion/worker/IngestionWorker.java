@@ -29,6 +29,9 @@ import java.util.stream.Collectors;
  * each step on a virtual thread within that step's concurrency limit. While a step runs, a
  * heartbeat extends its lease; if the instance stops, the lease expires and another instance
  * resumes the run. All state is in the database, so nothing is lost on a crash.
+ *
+ * <p>Every attempt is closed with an {@link AttemptOutcome}, so metrics can tell a failure that
+ * was retried from one that stopped the run, and both from a worker that went away.
  */
 @Component
 @EnableConfigurationProperties(WorkerProperties.class)
@@ -144,10 +147,10 @@ public class IngestionWorker {
             try {
                 result = handler.execute(ctx);
             } catch (CancellationException e) {
-                String reason = leaseHeld.get() ? "interrupted (shutdown)" : "lease lost to another worker";
-                LOG.warn("Run {} step {} stopped: {}", claimed.runId(), claimed.step(), reason);
-                runs.finishAttempt(logId, "FAILED", reason, "{}");
-                return;
+                // Handled below with the other cancellations, so a shutdown inside the handler also
+                // gives the run back instead of leaving it to its lease. Caught here only so the
+                // catch-all next does not turn it into a retry.
+                throw e;
             } catch (Exception e) {
                 LOG.error("Run {} step {} threw; will retry", claimed.runId(), claimed.step(), e);
                 result = StepResult.retry(e.toString());
@@ -161,13 +164,13 @@ public class IngestionWorker {
             if (leaseHeld.get()) {
                 // Shutdown, not a failure. Give the run back now, so the next start claims it right away
                 // and this attempt doesn't count toward max-attempts.
-                runs.finishAttempt(logId, "FAILED", "interrupted (shutdown)", "{}");
+                LOG.warn("Run {} step {} stopped: interrupted (shutdown)", claimed.runId(), claimed.step());
+                runs.finishAttempt(logId, AttemptOutcome.INTERRUPTED, "interrupted (shutdown)", "{}");
                 runs.release(claimed.runId(), workerId);
             } else {
                 LOG.warn("Run {} step {} stopped: lease lost to another worker", claimed.runId(), claimed.step());
-                runs.finishAttempt(logId, "FAILED", "lease lost to another worker", "{}");
+                runs.finishAttempt(logId, AttemptOutcome.LEASE_LOST, "lease lost to another worker", "{}");
             }
-            return;
         } catch (RuntimeException e) {
             // Database or bookkeeping failure: leave the run RUNNING; its lease expires and it is retried.
             LOG.error("Run {} step {}: worker bookkeeping failed", claimed.runId(), claimed.step(), e);
@@ -179,20 +182,21 @@ public class IngestionWorker {
     private void apply(ClaimedRun claimed, UUID logId, StepResult result) {
         boolean owned = switch (result) {
             case StepResult.Done done -> {
-                runs.finishAttempt(logId, "DONE", null, json.writeValueAsString(done.details()));
+                runs.finishAttempt(logId, AttemptOutcome.DONE, null, json.writeValueAsString(done.details()));
                 yield runs.markDone(claimed.runId(), workerId);
             }
             case StepResult.Retry retry -> {
-                runs.finishAttempt(logId, "FAILED", retry.reason(), "{}");
                 if (claimed.attempt() >= props.maxAttempts()) {
+                    runs.finishAttempt(logId, AttemptOutcome.GAVE_UP, retry.reason(), "{}");
                     yield runs.markFailed(claimed.runId(), workerId, "Gave up after " + claimed.attempt()
                             + " attempts: " + retry.reason());
                 }
+                runs.finishAttempt(logId, AttemptOutcome.RETRY, retry.reason(), "{}");
                 Duration delay = props.retryBackoff().multipliedBy(claimed.attempt());
                 yield runs.markRetry(claimed.runId(), workerId, retry.reason(), delay);
             }
             case StepResult.Fail fail -> {
-                runs.finishAttempt(logId, "FAILED", fail.reason(), "{}");
+                runs.finishAttempt(logId, AttemptOutcome.FAIL, fail.reason(), "{}");
                 yield runs.markFailed(claimed.runId(), workerId, fail.reason());
             }
         };

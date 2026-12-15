@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.peaxy.net/gata/package/1/feedback-manifest.schema.json",
+  "title": "manifest.json of a feedback bundle",
+  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "gata-feedback"
+    },
+    "formatVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})$"
+    },
+    "bundleId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID."
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+      "description": "ISO-8601 instant in UTC."
+    },
+    "producer": {
+      "type": "object",
+      "properties": {
+        "application": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        },
+        "build": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        },
+        "installId": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        }
+      },
+      "required": [
+        "application",
+        "build",
+        "installId"
+      ]
+    },
+    "releases": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "description": "Lowercase UUID."
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "records": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^(?!/)(?!.*//)(?!(.*/)?\\.{1,2}(/|$))[^\\\\:\\u0000-\\u001f\\u007f]+(?<!/)$",
+            "description": "Relative package path: '/' separated, no empty, '.' or '..' segments, no backslash, colon, or control character."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hex SHA-256."
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ]
+      },
+      "description": "Every entry except manifest.json and manifest.sig, with its uncompressed size and SHA-256."
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "bundleId",
+    "projectId",
+    "createdAt",
+    "producer",
+    "releases",
+    "records",
+    "files"
+  ]
+}

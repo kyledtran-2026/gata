@@ -1,0 +1,178 @@
+package net.peaxy.gata.intake.metrics;
+
+import net.peaxy.gata.intake.metrics.Metrics.Bucket;
+import net.peaxy.gata.intake.metrics.Metrics.ModelUse;
+import net.peaxy.gata.intake.metrics.Metrics.ProjectCounts;
+import net.peaxy.gata.intake.metrics.Metrics.Scope;
+import net.peaxy.gata.intake.metrics.Metrics.StepMetrics;
+import net.peaxy.gata.intake.metrics.Metrics.Steps;
+import net.peaxy.gata.intake.metrics.Metrics.Tenants;
+import net.peaxy.gata.intake.metrics.MetricsRepository.TenantRow;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/** The service's own logic: scope rules, limits, shares, nesting. The SQL is checked against Postgres. */
+class MetricsServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-15T12:00:00Z");
+    private static final UUID ACME = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
+    private static final UUID BETA = UUID.fromString("00000000-0000-0000-0000-0000000000c2");
+
+    private final MetricsRepository repository = mock(MetricsRepository.class);
+    private final MetricsService service = new MetricsService(repository, Clock.fixed(NOW, ZoneOffset.UTC));
+
+    // ---------------------------------------------------------------- scope
+
+    @Test
+    void aMissingPeriodIsTheWeekBeforeNow() {
+        Scope scope = service.scope(null, null, null, null);
+
+        assertThat(scope.to()).isEqualTo(NOW);
+        assertThat(scope.from()).isEqualTo(NOW.minus(Duration.ofDays(7)));
+    }
+
+    @Test
+    void aMissingFromIsAWeekBeforeTheGivenTo() {
+        Instant to = Instant.parse("2026-11-01T00:00:00Z");
+
+        assertThat(service.scope(null, to, null, null).from()).isEqualTo(Instant.parse("2026-10-25T00:00:00Z"));
+    }
+
+    @Test
+    void aReversedOrEmptyPeriodIsABadRequest() {
+        assertThatThrownBy(() -> service.scope(NOW, NOW.minusSeconds(1), null, null))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("from must be before to");
+        assertThatThrownBy(() -> service.scope(NOW, NOW, null, null))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void aPeriodLongerThan400DaysIsABadRequest() {
+        assertThat(service.scope(NOW.minus(Duration.ofDays(400)), NOW, null, null)).isNotNull();
+        assertThatThrownBy(() -> service.scope(NOW.minus(Duration.ofDays(401)), NOW, null, null))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400 days");
+    }
+
+    // ---------------------------------------------------------------- throughput
+
+    @Test
+    void hourlyBucketsOverAYearAreRefusedBeforeAnyQuery() {
+        Scope year = service.scope(NOW.minus(Duration.ofDays(365)), NOW, null, null);
+
+        assertThatThrownBy(() -> service.throughput(year, Bucket.HOUR))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("wider bucket");
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void dailyBucketsOverAYearAreAllowed() {
+        Scope year = service.scope(NOW.minus(Duration.ofDays(365)), NOW, null, null);
+        when(repository.throughput(year, Bucket.DAY)).thenReturn(List.of());
+
+        assertThat(service.throughput(year, Bucket.DAY).bucket()).isEqualTo(Bucket.DAY);
+        assertThat(Bucket.DAY.points(year)).isLessThanOrEqualTo(Bucket.MAX_POINTS);
+    }
+
+    // ---------------------------------------------------------------- steps
+
+    @Test
+    void stepsGetTheirShareOfAllAttemptTimeAndTheirModelItems() {
+        Scope scope = service.scope(null, null, null, null);
+        when(repository.steps(scope)).thenReturn(List.of(step(20, 300), step(25, 600), step(70, 100)));
+        when(repository.models(scope)).thenReturn(List.of(
+                new ModelUse(25, "image_description", "IMAGE", "gemma", 10, 8, 2, 400, 20_000L, 45_000L, null),
+                new ModelUse(25, "image_description", "IMAGE", null, 3, 0, 0, 0, null, null, null)));
+
+        Steps steps = service.steps(scope);
+
+        assertThat(steps.attemptSeconds()).isEqualTo(1_000);
+        assertThat(steps.steps()).extracting(StepMetrics::sharePercent)
+                .containsExactly(new BigDecimal("30.0"), new BigDecimal("60.0"), new BigDecimal("10.0"));
+        StepMetrics images = steps.steps().get(1);
+        assertThat(images.items()).isNotNull();
+        assertThat(images.items().items()).isEqualTo(13);
+        assertThat(images.items().modelCalls()).isEqualTo(8);
+        assertThat(images.items().failed()).isEqualTo(2);
+        assertThat(steps.steps().getFirst().items()).isNull();
+    }
+
+    @Test
+    void noAttemptsGiveZeroSharesRatherThanAnError() {
+        Scope scope = service.scope(null, null, null, null);
+        when(repository.steps(scope)).thenReturn(List.of(step(20, 0)));
+        when(repository.models(scope)).thenReturn(List.of());
+
+        assertThat(service.steps(scope).steps().getFirst().sharePercent()).isEqualByComparingTo("0");
+    }
+
+    // ---------------------------------------------------------------- tenants
+
+    @Test
+    void projectsAreNestedUnderTheirCustomerWithTotals() {
+        Scope scope = service.scope(null, null, null, null);
+        Instant early = NOW.minus(Duration.ofDays(2));
+        when(repository.tenants(scope)).thenReturn(List.of(
+                row(ACME, "Acme", "Manuals", counts(10, 4, early)),
+                row(ACME, "Acme", "Specs", counts(5, 2, NOW)),
+                row(BETA, "Beta", "Empty", ProjectCounts.ZERO)));
+
+        Tenants tenants = service.tenants(scope);
+
+        assertThat(tenants.customers()).hasSize(2);
+        var acme = tenants.customers().getFirst();
+        assertThat(acme.projects()).hasSize(2);
+        assertThat(acme.totals().documents()).isEqualTo(15);
+        assertThat(acme.totals().runsStarted()).isEqualTo(6);
+        assertThat(acme.totals().lastRunAt()).isEqualTo(NOW);
+        assertThat(tenants.customers().get(1).totals().lastRunAt()).isNull();
+    }
+
+    // ---------------------------------------------------------------- limits
+
+    @Test
+    void aLimitOutsideOneToAHundredIsABadRequest() {
+        Scope scope = service.scope(null, null, null, null);
+
+        assertThatThrownBy(() -> service.failures(scope, null, null, false, 0))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.slowest(scope, null, Metrics.SlowSort.WALL_CLOCK, 101))
+                .isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void percentagesRoundToOneDecimalAndNullMeansNoData() {
+        assertThat(Metrics.percent(1, 3)).isEqualByComparingTo("33.3");
+        assertThat(Metrics.percent(2, 3)).isEqualByComparingTo("66.7");
+        assertThat(Metrics.percentOrNull(0, 0)).isNull();
+    }
+
+    // ---------------------------------------------------------------- fixtures
+
+    private static StepMetrics step(int step, long seconds) {
+        return new StepMetrics(step, "s" + step, 1, 1, 1, 0, 0, 0, 0, 0, 0, seconds, BigDecimal.ZERO, null, null,
+                null, null, null);
+    }
+
+    private static ProjectCounts counts(int documents, int runs, Instant last) {
+        return new ProjectCounts(documents, documents, runs, runs, 0, 0, 0, 0, 0, 0, last);
+    }
+
+    private static TenantRow row(UUID customerId, String customer, String project, ProjectCounts counts) {
+        return new TenantRow(customerId, customer, UUID.nameUUIDFromBytes(project.getBytes()), project, counts);
+    }
+}

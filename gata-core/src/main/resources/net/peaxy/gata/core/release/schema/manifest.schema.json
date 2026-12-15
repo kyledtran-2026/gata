@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.peaxy.net/gata/package/1/manifest.schema.json",
+  "title": "manifest.json of a release",
+  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "gata-release"
+    },
+    "formatVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})$"
+    },
+    "releaseId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/r[1-9][0-9]{0,8}$"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "QA",
+        "VALIDATION",
+        "PRODUCTION"
+      ]
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+      "description": "ISO-8601 instant in UTC."
+    },
+    "producer": {
+      "type": "object",
+      "properties": {
+        "application": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        },
+        "build": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        }
+      },
+      "required": [
+        "application",
+        "build"
+      ]
+    },
+    "customer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "Lowercase UUID."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        },
+        "objectName": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "objectName"
+      ]
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "Lowercase UUID."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        },
+        "objectName": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "objectName"
+      ]
+    },
+    "embeddingSpace": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Not blank."
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the spec's canonical form (EmbeddingSpec.canonical())."
+        },
+        "spec": {
+          "type": "object",
+          "properties": {
+            "specVersion": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "modelId": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "Not blank."
+            },
+            "modelRevision": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "Not blank."
+            },
+            "dimension": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16000
+            },
+            "pooling": {
+              "type": "string",
+              "enum": [
+                "LAST_TOKEN",
+                "MEAN",
+                "CLS"
+              ]
+            },
+            "normalized": {
+              "type": "boolean"
+            },
+            "distance": {
+              "type": "string",
+              "enum": [
+                "COSINE"
+              ]
+            },
+            "documentTemplate": {
+              "type": "string",
+              "pattern": "\\{text\\}"
+            },
+            "tokenizerSha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Lowercase hex SHA-256."
+            }
+          },
+          "required": [
+            "specVersion",
+            "modelId",
+            "modelRevision",
+            "dimension",
+            "pooling",
+            "normalized",
+            "distance",
+            "documentTemplate",
+            "tokenizerSha256"
+          ]
+        },
+        "queryTemplate": {
+          "type": "string",
+          "pattern": "\\{query\\}"
+        },
+        "canaryInstruction": {
+          "type": "string"
+        },
+        "vectorEncoding": {
+          "type": "string",
+          "enum": [
+            "FLOAT16_LE"
+          ]
+        },
+        "canaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "canaryNo": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "DOCUMENT",
+                  "QUERY"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Not blank."
+              },
+              "reference": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                "minLength": 4,
+                "description": "Base64 of the reference vector's float32 values, little-endian."
+              }
+            },
+            "required": [
+              "canaryNo",
+              "role",
+              "text",
+              "reference"
+            ]
+          },
+          "minItems": 1
+        },
+        "minCanaryCosine": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "name",
+        "fingerprint",
+        "spec",
+        "queryTemplate",
+        "canaryInstruction",
+        "vectorEncoding",
+        "canaries",
+        "minCanaryCosine"
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "documents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sections": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "questions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "images": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunkImages": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "documents",
+        "sections",
+        "chunks",
+        "questions",
+        "images",
+        "chunkImages"
+      ]
+    },
+    "excluded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Lowercase UUID."
+          },
+          "title": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Not blank."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "NO_ACTIVE_RUN",
+              "NOT_EMBEDDED",
+              "QUESTIONS_MISSING"
+            ]
+          }
+        },
+        "required": [
+          "documentId",
+          "title",
+          "reason"
+        ]
+      }
+    },
+    "evaluation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "baseline": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "setting": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "Not blank."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "VECTOR",
+                      "KEYWORD",
+                      "HYBRID"
+                    ]
+                  },
+                  "questionWeight": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "maxQuestions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "k": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "hitRate": {
+                    "type": "object",
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "mrr": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "missed": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "setting",
+                  "mode",
+                  "questionWeight",
+                  "maxQuestions",
+                  "k",
+                  "hitRate",
+                  "mrr",
+                  "missed"
+                ]
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "questions",
+            "baseline"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "feedback": {
+      "type": "object",
+      "properties": {
+        "ratingMin": {
+          "type": "integer"
+        },
+        "ratingMax": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ratingMin",
+        "ratingMax"
+      ]
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^(?!/)(?!.*//)(?!(.*/)?\\.{1,2}(/|$))[^\\\\:\\u0000-\\u001f\\u007f]+(?<!/)$",
+            "description": "Relative package path: '/' separated, no empty, '.' or '..' segments, no backslash, colon, or control character."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hex SHA-256."
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ]
+      },
+      "description": "Every entry except manifest.json and manifest.sig, with its uncompressed size and SHA-256."
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "releaseId",
+    "name",
+    "sequence",
+    "channel",
+    "complete",
+    "createdAt",
+    "producer",
+    "customer",
+    "project",
+    "embeddingSpace",
+    "counts",
+    "feedback",
+    "files"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "complete": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "excluded": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "complete": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "excluded"
+        ],
+        "properties": {
+          "excluded": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "channel": {
+            "const": "PRODUCTION"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "complete": {
+            "const": true
+          }
+        }
+      }
+    }
+  ]
+}

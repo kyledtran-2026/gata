@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.peaxy.net/gata/package/1/chunk.schema.json",
+  "title": "A line of data/chunks.ndjson; line i has vector i of vectors/content.f16",
+  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID."
+    },
+    "documentId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID."
+    },
+    "documentVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ordinal": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "TEXT",
+        "TABLE_DESCRIPTION",
+        "TABLE_ROWS",
+        "DRAWING",
+        "FIGURE"
+      ]
+    },
+    "sectionNo": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sectionPath": {
+      "type": "string"
+    },
+    "header": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Not blank."
+    },
+    "tokenCount": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "firstPageIdx": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lastPageIdx": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pageLabels": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "embedSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of header + \"\\n\\n\" + text (text alone when header is empty), UTF-8."
+    }
+  },
+  "required": [
+    "id",
+    "documentId",
+    "documentVersion",
+    "ordinal",
+    "kind",
+    "sectionNo",
+    "sectionPath",
+    "header",
+    "text",
+    "tokenCount",
+    "firstPageIdx",
+    "lastPageIdx",
+    "embedSha256"
+  ]
+}

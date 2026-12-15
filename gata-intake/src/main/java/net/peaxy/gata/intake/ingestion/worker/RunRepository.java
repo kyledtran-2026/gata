@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
 import net.peaxy.gata.intake.ingestion.step.RunContext;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -229,7 +230,7 @@ public class RunRepository {
     public void failStaleAttempts(UUID runId) {
         jdbc.sql("""
                         UPDATE gata_ingestion_step_log
-                        SET status = 'FAILED', finished_at = now(), error = 'lease expired'
+                        SET status = 'FAILED', outcome = 'LEASE_LOST', finished_at = now(), error = 'lease expired'
                         WHERE run_id = :runId AND status = 'RUNNING'
                         """)
                 .param("runId", runId)
@@ -250,15 +251,21 @@ public class RunRepository {
                 .single();
     }
 
-    /** @param detailsJson JSON object text */
-    public void finishAttempt(UUID logId, String status, String error, String detailsJson) {
+    /**
+     * Closes an attempt. The log status follows from the outcome ({@link AttemptOutcome#status()}).
+     *
+     * @param detailsJson JSON object text
+     */
+    public void finishAttempt(UUID logId, AttemptOutcome outcome, @Nullable String error, String detailsJson) {
         jdbc.sql("""
                         UPDATE gata_ingestion_step_log
-                        SET status = :status, finished_at = now(), error = :error, details = CAST(:details AS jsonb)
+                        SET status = :status, outcome = :outcome, finished_at = now(), error = :error,
+                            details = CAST(:details AS jsonb)
                         WHERE id = :logId
                         """)
                 .param("logId", logId)
-                .param("status", status)
+                .param("status", outcome.status())
+                .param("outcome", outcome.name())
                 .param("error", error)
                 .param("details", detailsJson)
                 .update();

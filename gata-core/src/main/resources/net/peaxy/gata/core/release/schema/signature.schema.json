@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.peaxy.net/gata/package/1/signature.schema.json",
+  "title": "manifest.sig of a release or feedback bundle",
+  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "type": "object",
+  "properties": {
+    "algorithm": {
+      "type": "string",
+      "enum": [
+        "Ed25519",
+        "SHA256withECDSA"
+      ]
+    },
+    "keyId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+      "minLength": 4
+    }
+  },
+  "required": [
+    "algorithm",
+    "keyId",
+    "signature"
+  ]
+}

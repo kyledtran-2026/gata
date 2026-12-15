@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.peaxy.net/gata/package/1/evaluation.schema.json",
+  "title": "A line of data/evaluation.ndjson",
+  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Not blank."
+    },
+    "question": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Not blank."
+    },
+    "group": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "expect": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "contains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "pages"
+          ],
+          "properties": {
+            "pages": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "sections"
+          ],
+          "properties": {
+            "sections": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "contains"
+          ],
+          "properties": {
+            "contains": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "question",
+    "expect"
+  ]
+}

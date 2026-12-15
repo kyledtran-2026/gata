@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.peaxy.net/gata/package/1/question.schema.json",
+  "title": "A line of data/questions.ndjson; line i has vector i of vectors/questions.f16",
+  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "type": "object",
+  "properties": {
+    "chunkId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Lowercase UUID."
+    },
+    "questionNo": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+    },
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Not blank."
+    },
+    "questionSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase hex SHA-256."
+    }
+  },
+  "required": [
+    "chunkId",
+    "questionNo",
+    "text",
+    "questionSha256"
+  ]
+}

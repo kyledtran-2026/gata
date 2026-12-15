@@ -1,0 +1,385 @@
+package net.peaxy.gata.intake.metrics;
+
+import org.jspecify.annotations.Nullable;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Requests and responses of the metrics endpoints ({@link MetricsController}).
+ *
+ * <p>Same conventions as {@code PipelineStatus}: durations are whole seconds ({@code ...Seconds})
+ * or milliseconds for single model calls ({@code ...Ms}), times are UTC instants, percentages are
+ * 0 to 100 with one decimal, and null means "does not apply" (a percentile of no runs).
+ *
+ * <p>Every metric is computed over a {@link Scope}: a period and, optionally, one customer or one
+ * project. Which timestamp falls in the period depends on what is counted and is stated on each
+ * record: runs by when they were created, finished runs by when they ended, attempts by when they
+ * started, model items by when their result was written.
+ */
+public final class Metrics {
+
+    private Metrics() {
+    }
+
+    // ---------------------------------------------------------------- request
+
+    /**
+     * Period and tenant of a metrics request. {@code from} is inclusive, {@code to} exclusive.
+     *
+     * @param customerId only this customer's projects; null for all
+     * @param projectId  only this project; null for all (with a customer, a project of another
+     *                   customer simply matches nothing)
+     */
+    public record Scope(Instant from, Instant to, @Nullable UUID customerId, @Nullable UUID projectId) {
+
+        /** Period when the request gives no {@code from}: the week up to {@code to}. */
+        public static final Duration DEFAULT_SPAN = Duration.ofDays(7);
+
+        /**
+         * Longest period. A year and a bit covers year-over-year questions, and keeps a request
+         * from scanning every row the database has by accident.
+         */
+        public static final Duration MAX_SPAN = Duration.ofDays(400);
+
+        public Scope {
+            Objects.requireNonNull(from, "from");
+            Objects.requireNonNull(to, "to");
+            if (!from.isBefore(to)) {
+                throw new IllegalArgumentException("from must be before to");
+            }
+            if (Duration.between(from, to).compareTo(MAX_SPAN) > 0) {
+                throw new IllegalArgumentException("The period may be at most " + MAX_SPAN.toDays() + " days");
+            }
+        }
+
+        /** The scope of a request: missing {@code to} is now, missing {@code from} is a week before {@code to}. */
+        public static Scope of(@Nullable Instant from, @Nullable Instant to, @Nullable UUID customerId,
+                               @Nullable UUID projectId, Clock clock) {
+            Instant end = to != null ? to : clock.instant();
+            Instant start = from != null ? from : end.minus(DEFAULT_SPAN);
+            return new Scope(start, end, customerId, projectId);
+        }
+
+        public Duration span() {
+            return Duration.between(from, to);
+        }
+    }
+
+    /**
+     * Width of a throughput point. The name is what PostgreSQL's {@code date_trunc} takes, so the
+     * repository passes it through without a mapping that could drift.
+     */
+    public enum Bucket {
+        HOUR(Duration.ofHours(1)),
+        DAY(Duration.ofDays(1)),
+        WEEK(Duration.ofDays(7));
+
+        /** Most points one request returns: a week of hours is 168, a year of days 366. */
+        public static final int MAX_POINTS = 1_000;
+
+        private final Duration width;
+
+        Bucket(Duration width) {
+            this.width = width;
+        }
+
+        public Duration width() {
+            return width;
+        }
+
+        /** Unit for {@code date_trunc} and {@code generate_series}: hour, day, or week. */
+        public String sqlUnit() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        /** Points a scope produces, the partial first and last buckets included. */
+        public long points(Scope scope) {
+            return scope.span().toSeconds() / width.toSeconds() + 2;
+        }
+    }
+
+    /** Where a failure was recorded. */
+    public enum FailureSource {
+        /** A step attempt that failed (gata_attempt_facts). */
+        ATTEMPT,
+        /** One item of a model step that is still failed (gata_item_facts). */
+        ITEM
+    }
+
+    /** Order of {@code GET /metrics/slowest}. */
+    public enum SlowSort {
+        /** Creation to end: what a person waiting for the document saw. */
+        WALL_CLOCK,
+        /** Time in step attempts: what workers spent, queues and holds left out. */
+        PROCESSING,
+        /** Processing per page: long documents are not slow just for being long. */
+        PER_PAGE
+    }
+
+    /** Run outcomes as gata_run_facts derives them. */
+    public enum RunOutcome {
+        COMPLETED,
+        FAILED,
+        OPEN
+    }
+
+    // ---------------------------------------------------------------- overview
+
+    /** Headline numbers of a period: the tiles at the top of both pages. */
+    public record Overview(Scope scope, Instant at, RunTotals runs, RunTimes completedRunTimes,
+                           AttemptTotals attempts, ItemTotals items) {
+    }
+
+    /**
+     * Runs created in the period and where each stands now.
+     *
+     * @param successPercent completed of completed plus failed; null when none has finished
+     * @param documents      distinct documents among the runs
+     * @param bytes          size of the versions the runs process
+     * @param pages          pages of the completed runs
+     * @param chunks         chunks of the completed runs
+     */
+    public record RunTotals(int started, int completed, int failed, int open, @Nullable BigDecimal successPercent,
+                            int documents, long bytes, long pages, long chunks) {
+    }
+
+    /**
+     * Times of the completed runs among those created in the period.
+     *
+     * @param secondsPerPage processing time per page, over completed runs that have pages
+     */
+    public record RunTimes(int runs, @Nullable Long p50Seconds, @Nullable Long p95Seconds,
+                           @Nullable Long maxSeconds, @Nullable Long avgProcessingSeconds,
+                           @Nullable Long avgWaitingSeconds, @Nullable BigDecimal secondsPerPage) {
+    }
+
+    /**
+     * Step attempts started in the period, by outcome.
+     *
+     * @param problemPercent attempts that failed because of the document or a model (RETRY,
+     *                       GAVE_UP, FAIL) of the finished attempts that were not infrastructure
+     *                       (LEASE_LOST, INTERRUPTED); null when there are none
+     */
+    public record AttemptTotals(int attempts, int done, int retry, int gaveUp, int fail, int leaseLost,
+                                int interrupted, int running, @Nullable BigDecimal problemPercent) {
+    }
+
+    /**
+     * Items of model steps whose result was written in the period.
+     *
+     * @param failed items still failed (a later success replaces the failure)
+     */
+    public record ItemTotals(int items, int modelCalls, int failed, long modelSeconds,
+                             @Nullable BigDecimal failedPercent) {
+    }
+
+    // ---------------------------------------------------------------- throughput
+
+    public record Throughput(Scope scope, Bucket bucket, List<ThroughputPoint> points) {
+
+        public Throughput {
+            points = List.copyOf(points);
+        }
+    }
+
+    /**
+     * One bucket: runs created in it, and runs that ended in it.
+     *
+     * @param start          bucket start, truncated to the hour, day, or Monday (UTC); the first
+     *                       bucket may start before the scope
+     * @param pagesCompleted pages of the runs that completed in the bucket
+     * @param p50Seconds     median wall clock of the runs that completed in the bucket
+     */
+    public record ThroughputPoint(Instant start, int started, int completed, int failed, long pagesCompleted,
+                                  @Nullable Long p50Seconds) {
+    }
+
+    // ---------------------------------------------------------------- tenants
+
+    public record Tenants(Scope scope, List<CustomerRollup> customers) {
+
+        public Tenants {
+            customers = List.copyOf(customers);
+        }
+    }
+
+    /** A customer with its projects; {@code totals} adds up the projects. */
+    public record CustomerRollup(UUID customerId, String customer, ProjectCounts totals,
+                                 List<ProjectRollup> projects) {
+
+        public CustomerRollup {
+            projects = List.copyOf(projects);
+        }
+    }
+
+    public record ProjectRollup(UUID projectId, String project, ProjectCounts counts) {
+    }
+
+    /**
+     * Inventory now, and the runs created in the period.
+     *
+     * @param documents         ACTIVE documents now, whatever the period
+     * @param searchable        ACTIVE documents with a completed run (what search sees)
+     * @param processingSeconds time in step attempts of the period's runs
+     * @param lastRunAt         newest run created in the period
+     */
+    public record ProjectCounts(int documents, int searchable, int runsStarted, int completed, int failed, int open,
+                                long pages, long chunks, long bytes, long processingSeconds,
+                                @Nullable Instant lastRunAt) {
+
+        public static final ProjectCounts ZERO = new ProjectCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
+
+        public ProjectCounts plus(ProjectCounts o) {
+            Instant last = lastRunAt == null ? o.lastRunAt
+                    : o.lastRunAt == null || lastRunAt.isAfter(o.lastRunAt) ? lastRunAt : o.lastRunAt;
+            return new ProjectCounts(documents + o.documents, searchable + o.searchable, runsStarted + o.runsStarted,
+                    completed + o.completed, failed + o.failed, open + o.open, pages + o.pages, chunks + o.chunks,
+                    bytes + o.bytes, processingSeconds + o.processingSeconds, last);
+        }
+    }
+
+    // ---------------------------------------------------------------- steps
+
+    /**
+     * @param attemptSeconds every attempt of the period, all steps together; the base of each
+     *                       step's {@code sharePercent}
+     */
+    public record Steps(Scope scope, long attemptSeconds, List<StepMetrics> steps) {
+
+        public Steps {
+            steps = List.copyOf(steps);
+        }
+    }
+
+    /**
+     * One step over the attempts started in the period.
+     *
+     * @param runs           runs with an attempt of the step
+     * @param attemptSeconds time in all attempts, failed ones included: what the step costs
+     * @param sharePercent   attemptSeconds of all steps' attempt time
+     * @param p50Seconds     median of the attempts that finished the step (DONE)
+     * @param secondsPerPage time of DONE attempts per page, over runs with pages
+     * @param items          model items of the step; null for steps without them
+     */
+    public record StepMetrics(int step, String stepCode, int runs, int attempts, int done, int retry, int gaveUp,
+                              int fail, int leaseLost, int interrupted, int running, long attemptSeconds,
+                              BigDecimal sharePercent, @Nullable Long p50Seconds, @Nullable Long p95Seconds,
+                              @Nullable Long maxSeconds, @Nullable BigDecimal secondsPerPage,
+                              @Nullable StepItems items) {
+
+        StepMetrics withShare(long totalSeconds) {
+            return new StepMetrics(step, stepCode, runs, attempts, done, retry, gaveUp, fail, leaseLost, interrupted,
+                    running, attemptSeconds, percent(attemptSeconds, totalSeconds), p50Seconds, p95Seconds,
+                    maxSeconds, secondsPerPage, items);
+        }
+
+        StepMetrics withItems(@Nullable StepItems stepItems) {
+            return new StepMetrics(step, stepCode, runs, attempts, done, retry, gaveUp, fail, leaseLost, interrupted,
+                    running, attemptSeconds, sharePercent, p50Seconds, p95Seconds, maxSeconds, secondsPerPage,
+                    stepItems);
+        }
+    }
+
+    /** Model items of one step, all kinds and models together. */
+    public record StepItems(int items, int modelCalls, int failed, long modelSeconds) {
+
+        StepItems plus(StepItems o) {
+            return new StepItems(items + o.items, modelCalls + o.modelCalls, failed + o.failed,
+                    modelSeconds + o.modelSeconds);
+        }
+    }
+
+    // ---------------------------------------------------------------- failures
+
+    /**
+     * @param occurrences every failure matching the filters, before the limit; the base of each
+     *                    group's {@code sharePercent}
+     */
+    public record Failures(Scope scope, int occurrences, List<FailureGroup> top) {
+
+        public Failures {
+            top = List.copyOf(top);
+        }
+    }
+
+    /**
+     * One distinct failure: a signature at a step.
+     *
+     * @param rank        1 for the most frequent
+     * @param itemKind    for ITEM failures, the kind of item (IMAGE, TABLE, ...)
+     * @param signature   the error with its variable parts replaced; what is grouped on
+     * @param terminal    occurrences that stopped a run (FAIL, GAVE_UP); always 0 for items
+     * @param sampleError the newest occurrence's message as written
+     * @param sampleRunId the newest occurrence's run, for GET /pipeline/runs/{runId}/attempts
+     */
+    public record FailureGroup(int rank, FailureSource source, int step, String stepCode, @Nullable String itemKind,
+                               String signature, int occurrences, BigDecimal sharePercent, int terminal, int runs,
+                               int documents, int projects, Instant firstSeen, Instant lastSeen, String sampleError,
+                               UUID sampleRunId) {
+    }
+
+    // ---------------------------------------------------------------- slowest
+
+    public record SlowRuns(Scope scope, SlowSort sort, @Nullable RunOutcome outcome, List<SlowRun> runs) {
+
+        public SlowRuns {
+            runs = List.copyOf(runs);
+        }
+    }
+
+    /**
+     * A run created in the period, with the step it spent most time in.
+     *
+     * @param pages          null before step 30 has written chunks
+     * @param secondsPerPage processing seconds per page; null without pages
+     */
+    public record SlowRun(UUID runId, String customer, String project, UUID documentId, String document,
+                          String fileExt, RunOutcome outcome, @Nullable Integer pages, long sizeBytes,
+                          long wallSeconds, long processingSeconds, long waitingSeconds,
+                          @Nullable BigDecimal secondsPerPage, @Nullable Integer slowestStep,
+                          @Nullable String slowestStepCode, @Nullable Long slowestStepSeconds, Instant created) {
+    }
+
+    // ---------------------------------------------------------------- models
+
+    /** Model use, the kinds and models that took most model time first. */
+    public record Models(Scope scope, List<ModelUse> uses) {
+
+        public Models {
+            uses = List.copyOf(uses);
+        }
+    }
+
+    /**
+     * Model use of one item kind and model, over items written in the period.
+     *
+     * @param outputTokens tokens the server reported; images and tables report them only for
+     *                     failed answers, so compare within a kind, not across kinds
+     */
+    public record ModelUse(int step, String stepCode, String itemKind, @Nullable String model, int items,
+                           int modelCalls, int failed, long modelSeconds, @Nullable Long p50Ms, @Nullable Long p95Ms,
+                           @Nullable Long outputTokens) {
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** part of whole as a percentage with one decimal; 0 when whole is 0, so tiles never show null. */
+    static BigDecimal percent(long part, long whole) {
+        if (whole <= 0) {
+            return BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP);
+        }
+        return BigDecimal.valueOf(part * 100L).divide(BigDecimal.valueOf(whole), 1, RoundingMode.HALF_UP);
+    }
+
+    /** As {@link #percent} but null when whole is 0: "no data" rather than "0 %". */
+    static @Nullable BigDecimal percentOrNull(long part, long whole) {
+        return whole <= 0 ? null : percent(part, whole);
+    }
+}
