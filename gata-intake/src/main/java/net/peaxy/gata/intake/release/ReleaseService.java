@@ -118,8 +118,8 @@ public class ReleaseService {
         return repository.list(projectId);
     }
 
-    /** The manifest as stored; absent until the release is BUILT. */
-    public String manifest(UUID releaseId) {
+    /** The manifest and signature as written to the package. */
+    public ReleaseRepository.ManifestBytes manifest(UUID releaseId) {
         get(releaseId);
         return repository.manifest(releaseId)
                 .orElseThrow(() -> new ReleaseApiException.InvalidState("Release " + releaseId + " has no manifest yet"));

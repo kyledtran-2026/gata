@@ -133,15 +133,17 @@ public class ReleaseRepository {
                 .update();
     }
 
-    public void markBuilt(UUID releaseId, String manifestJson, String packageKey, long size, String sha256,
-                          @Nullable String keyId) {
+    public void markBuilt(UUID releaseId, String manifestJson, byte[] manifestBytes, byte @Nullable [] signature,
+                          String packageKey, long size, String sha256, @Nullable String keyId) {
         jdbc.sql("""
                         UPDATE gata_releases
-                        SET status = 'BUILT', finished_at = now(), manifest = CAST(:manifest AS jsonb), package_key = :key,
+                        SET status = 'BUILT', finished_at = now(), manifest = CAST(:manifest AS jsonb),
+                            manifest_bytes = :bytes, manifest_signature = :signature, package_key = :key,
                             package_size = :size, package_sha256 = :sha, key_id = :keyId
                         WHERE id = :id AND status = 'BUILDING'
                         """)
-                .param("id", releaseId).param("manifest", manifestJson).param("key", packageKey).param("size", size)
+                .param("id", releaseId).param("manifest", manifestJson).param("bytes", manifestBytes)
+                .param("signature", signature).param("key", packageKey).param("size", size)
                 .param("sha", sha256).param("keyId", keyId)
                 .update();
     }
@@ -181,14 +183,42 @@ public class ReleaseRepository {
         return jdbc.sql("SELECT " + COLUMNS + " FROM gata_releases WHERE id = :id").param("id", releaseId).query(ROW).optional();
     }
 
-    public Optional<String> manifest(UUID releaseId) {
-        return jdbc.sql("SELECT manifest::text FROM gata_releases WHERE id = :id AND manifest IS NOT NULL")
-                .param("id", releaseId).query(String.class).optional();
+    /** manifest.json and manifest.sig as written to the package; empty until the release is BUILT. */
+    public record ManifestBytes(byte[] manifest, byte @Nullable [] signature) {
+    }
+
+    public Optional<ManifestBytes> manifest(UUID releaseId) {
+        return jdbc.sql("SELECT manifest_bytes, manifest_signature FROM gata_releases WHERE id = :id AND manifest_bytes IS NOT NULL")
+                .param("id", releaseId)
+                .query((rs, n) -> new ManifestBytes(rs.getBytes("manifest_bytes"), rs.getBytes("manifest_signature")))
+                .optional();
     }
 
     public List<ReleaseRow> list(UUID projectId) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM gata_releases WHERE project_id = :projectId ORDER BY sequence DESC")
                 .param("projectId", projectId).query(ROW).list();
+    }
+
+    /** A project's PUBLISHED releases by sequence, of the given channels (all when empty), after a sequence. */
+    public List<PublishedRelease> listPublished(UUID projectId,
+            java.util.Set<Channel> channels, int after) {
+        String[] names = (channels.isEmpty() ? java.util.EnumSet.allOf(Channel.class) : channels).stream()
+                .map(Channel::name).toArray(String[]::new);
+        return jdbc.sql("""
+                        SELECT id, name, sequence, channel, complete, created, manifest ->> 'formatVersion' AS format_version,
+                               space_fingerprint, package_size, package_sha256, key_id
+                        FROM gata_releases
+                        WHERE project_id = :projectId AND status = 'PUBLISHED' AND sequence > :after
+                          AND channel = ANY (:channels)
+                        ORDER BY sequence
+                        """)
+                .param("projectId", projectId).param("after", after).param("channels", names)
+                .query((rs, n) -> new PublishedRelease(rs.getObject("id", UUID.class),
+                        rs.getString("name"), rs.getInt("sequence"), Channel.valueOf(rs.getString("channel")),
+                        rs.getBoolean("complete"), rs.getTimestamp("created").toInstant(), rs.getString("format_version"),
+                        rs.getString("space_fingerprint"), rs.getLong("package_size"), rs.getString("package_sha256"),
+                        rs.getString("key_id")))
+                .list();
     }
 
     public boolean setReleaseRequired(UUID documentId, boolean required) {

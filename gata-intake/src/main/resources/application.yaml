@@ -306,3 +306,10 @@ gata:
     signing-key: ${RELEASE_SIGNING_KEY:}
     signing-public-key: ${RELEASE_SIGNING_PUBLIC_KEY:}
     work-dir: ${RELEASE_WORK_DIR:}
+  feedback:
+    max-size: 52428800
+    trusted-keys: ${FEEDBACK_TRUSTED_KEYS:}
+    require-signature: false
+  sync:
+    allow-insecure: ${SYNC_ALLOW_INSECURE:false}
+    last-used-resolution: 1m

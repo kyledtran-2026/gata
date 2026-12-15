@@ -50,7 +50,16 @@ import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 /**
@@ -126,16 +135,18 @@ public class ReleaseBuilder {
                 : Files.createDirectories(props.workDir()), "release-");
         try {
             Path file = dir.resolve(in.name().fileName());
-            ReleaseManifest manifest;
+            Written written;
             try (ReleaseWriter w = ReleaseWriter.create(file)) {
-                manifest = write(w, in, dir);
+                written = write(w, in, dir);
             }
+            ReleaseManifest manifest = written.manifest();
             String sha = Hashes.sha256Hex(file);
             long size = Files.size(file);
             String key = props.prefix() + in.project().customerObjectName() + "/" + in.project().objectName()
                     + "/r" + in.name().sequence() + "/" + in.name().fileName();
             store.put(key, file, "application/zip");
-            releases.markBuilt(in.releaseId(), ReleaseJson.write(manifest), key, size, sha, signingKeyId());
+            releases.markBuilt(in.releaseId(), ReleaseJson.write(manifest), written.bytes(), written.signature(), key, size,
+                    sha, signingKeyId());
             LOG.info("Release {} built: {} documents, {} chunks, {} questions, {} images, {} MB in {} s", in.name(),
                     manifest.counts().documents(), manifest.counts().chunks(), manifest.counts().questions(),
                     manifest.counts().images(), size / (1024 * 1024), (System.nanoTime() - start) / 1_000_000_000);
@@ -144,7 +155,11 @@ public class ReleaseBuilder {
         }
     }
 
-    private ReleaseManifest write(ReleaseWriter w, BuildInput in, Path dir) throws IOException {
+    /** The manifest with its bytes and signature exactly as written to the package. */
+    private record Written(ReleaseManifest manifest, byte[] bytes, byte @Nullable [] signature) {
+    }
+
+    private Written write(ReleaseWriter w, BuildInput in, Path dir) throws IOException {
         UUID release = in.releaseId();
         short spaceId = in.space().id();
         int dimension = in.space().spec().dimension();
@@ -274,8 +289,12 @@ public class ReleaseBuilder {
                 in.decision().excluded().stream().map(e -> new ReleaseManifest.Excluded(e.candidate().documentId(),
                         e.candidate().title(), e.reason())).toList(),
                 evaluation, ReleaseManifest.FeedbackScale.DEFAULT, w.entries());
-        w.finish(manifest, signer);
-        return manifest;
+        byte[] bytes = w.writeManifest(manifest);
+        byte[] signature = signer == null ? null : signer.signatureEntry(bytes);
+        if (signature != null) {
+            w.writeSignature(signature);
+        }
+        return new Written(manifest, bytes, signature);
     }
 
     // ---------------------------------------------------------------- rows

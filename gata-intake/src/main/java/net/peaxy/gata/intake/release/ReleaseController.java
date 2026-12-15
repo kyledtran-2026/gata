@@ -1,9 +1,7 @@
 package net.peaxy.gata.intake.release;
 
 import net.peaxy.gata.core.release.Channel;
-import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -14,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -64,23 +63,18 @@ public class ReleaseController {
         return releases.get(id);
     }
 
-    /** The manifest.json of a built release, as stored. */
-    @GetMapping(value = "/releases/{id}/manifest", produces = MediaType.APPLICATION_JSON_VALUE)
-    public String manifest(@PathVariable UUID id) {
-        return releases.manifest(id);
+    /** manifest.json of a built release, byte for byte, with manifest.sig base64 in X-Gata-Signature when signed. */
+    @GetMapping("/releases/{id}/manifest")
+    public ResponseEntity<byte[]> manifest(@PathVariable UUID id) {
+        return PackageResponses.manifest(releases.manifest(id));
     }
 
-    /** The package, for sideloading. Its ETag is the package's SHA-256. */
+    /** The package, for sideloading. ETag is its SHA-256; a Range request resumes a download. */
     @GetMapping("/releases/{id}/package")
-    public ResponseEntity<Resource> download(@PathVariable UUID id) {
-        ReleaseRow row = releases.get(id);
-        InputStreamResource body = new InputStreamResource(releases.openPackage(row));
-        return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType("application/zip"))
-                .contentLength(row.packageSize())
-                .eTag("\"" + row.packageSha256() + "\"")
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(row.fileName()).build().toString())
-                .body(body);
+    public ResponseEntity<Resource> download(@PathVariable UUID id,
+                                             @RequestHeader(value = HttpHeaders.RANGE, required = false) String range,
+                                             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+        return PackageResponses.download(releases, releases.get(id), range, ifNoneMatch);
     }
 
     @PostMapping("/releases/{id}/publish")
