@@ -57,7 +57,9 @@ public class DatabaseSetup implements FlywayMigrationStrategy {
         boolean exists = admin.sql("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :name)")
                 .param("name", database.name()).query(Boolean.class).single();
         if (!exists) {
-            admin.sql("CREATE DATABASE \"" + database.name() + "\"").update();
+            // template0: template1 can hold local objects, and Postgres refuses to copy it when the
+            // operating system's collation version differs from the one it was created with.
+            admin.sql("CREATE DATABASE \"" + database.name() + "\" TEMPLATE template0").update();
             LOG.info("Created database {}", database.name());
         }
     }
