@@ -21,12 +21,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
  * Imports feedback bundles, sideloaded or sent through sync. A bundle is verified (signature),
- * validated against the releases GATA-IN built, and stored in one transaction; records are keyed by
- * feedbackId, so a bundle or record sent twice is stored once and a lost confirmation is safe to retry.
+ * validated against the releases GATA-IN built, checked against the caller, and stored in one
+ * transaction; records are keyed by feedbackId, so a bundle or record sent twice is stored once and
+ * a lost confirmation is safe to retry.
  */
 @Service
 public class FeedbackImportService {
@@ -88,15 +90,41 @@ public class FeedbackImportService {
     }
 
     /**
-     * Imports a bundle file.
+     * Imports a bundle sideloaded with an admin API key.
      *
-     * @param syncKeyId the key a sync upload came with; null for a sideload
-     * @param projectId the only project the bundle may be about (the sync key's); null for a sideload
+     * @param projectCheck called with the bundle's project once the bundle is verified and validated,
+     *                     before anything is stored; it throws to refuse the bundle. The controller
+     *                     passes the caller's write check, so a key cannot store feedback for a
+     *                     release of a project it does not reach
+     * @throws ReleaseException when the bundle is refused: corrupt, unsigned while signatures are
+     *                          required, badly signed, or about releases GATA-IN did not build
+     */
+    public ImportResult sideload(Path file, Consumer<UUID> projectCheck) throws IOException {
+        return importBundle(file, Arrival.SIDELOAD, null, null, projectCheck);
+    }
+
+    /**
+     * Imports a bundle sent through sync. The sync key, not an admin key, is the caller, so the only
+     * check is that the bundle is about the sync key's project.
+     *
+     * @param syncKeyId the key the upload came with
+     * @param projectId the only project the bundle may be about (the sync key's)
      * @throws ReleaseException when the bundle is refused: corrupt, unsigned while signatures are
      *                          required, badly signed, or about releases GATA-IN did not build or of another project
      */
     public ImportResult importBundle(Path file, Arrival arrival, @Nullable UUID syncKeyId, @Nullable UUID projectId)
             throws IOException {
+        return importBundle(file, arrival, syncKeyId, projectId, bundleProject -> {
+        });
+    }
+
+    /**
+     * Verify, validate, check the project, then store in one transaction. The checks come after
+     * validation because the bundle's project is only known from its validated manifest, and
+     * before the transaction so a refused bundle stores nothing.
+     */
+    private ImportResult importBundle(Path file, Arrival arrival, @Nullable UUID syncKeyId,
+                                      @Nullable UUID projectId, Consumer<UUID> projectCheck) throws IOException {
         try (FeedbackBundle bundle = FeedbackBundle.open(file)) {
             ManifestVerifier.Verification signed = verifier.verify(bundle);
             FeedbackManifest m = FeedbackValidator.validate(bundle, repository::release);
@@ -104,6 +132,7 @@ public class FeedbackImportService {
                 throw new ReleaseException.UnknownRelease(m.releases().getFirst(),
                         "is not a release of the project this sync key opens");
             }
+            projectCheck.accept(m.projectId());
             ImportResult result = tx.execute(status -> {
                 if (!repository.insertImport(m, arrival.name(), syncKeyId, signed.keyId())) {
                     return new ImportResult(m.bundleId(), m.projectId(), m.records(), 0, m.records(), signed.keyId());

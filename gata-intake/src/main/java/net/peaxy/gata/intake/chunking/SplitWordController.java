@@ -6,6 +6,9 @@ import net.peaxy.gata.intake.chunking.SplitWordRepository.ProjectRow;
 import net.peaxy.gata.intake.chunking.SplitWordRepository.RunRow;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
 import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -52,6 +55,7 @@ public class SplitWordController {
     }
 
     /** {@code ?decision=JOIN|KEEP|UNDECIDED} to filter. */
+    @Access(type = ResourceType.RUN, param = "runId", level = Level.READ)
     @GetMapping("/runs/{runId}/split-words")
     public List<RunRow> forRun(@PathVariable UUID runId, @RequestParam(required = false) @Nullable String decision) {
         if (!repository.runExists(runId)) {
@@ -60,6 +64,7 @@ public class SplitWordController {
         return repository.forRun(runId, decision(decision));
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping("/projects/{projectId}/split-words")
     public List<ProjectRow> forProject(@PathVariable UUID projectId,
                                        @RequestParam(required = false) @Nullable String decision,
@@ -73,19 +78,22 @@ public class SplitWordController {
     /**
      * Asks the chat model about open forms (UNDECIDED in some active run, no decision yet), most
      * printed first, up to {@code limit} and {@code gata.split-words.max-forms}. Call again while
-     * {@code remaining} is above 0.
+     * {@code remaining} is above 0. WRITE: the decisions are stored.
      */
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @PostMapping("/projects/{projectId}/split-words/decide")
     public DecideResult decide(@PathVariable UUID projectId, @RequestParam(defaultValue = "500") int limit) {
         return decisions.decide(projectId, limit(limit));
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping("/projects/{projectId}/split-word-decisions")
     public List<DecisionRow> decisions(@PathVariable UUID projectId) {
         return decisions.decisions(projectId);
     }
 
     /** A reviewer's JOIN or KEEP for a form ("hydrau-lic"); replaces a model's decision. */
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @PutMapping("/projects/{projectId}/split-word-decisions/{formKey}")
     public DecisionRow review(@PathVariable UUID projectId, @PathVariable String formKey,
                               @RequestBody ReviewRequest request) {
@@ -97,6 +105,7 @@ public class SplitWordController {
     }
 
     /** Removes a decision, so the form goes back to the rules (and is asked again by the next decide). */
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @DeleteMapping("/projects/{projectId}/split-word-decisions/{formKey}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID projectId, @PathVariable String formKey) {

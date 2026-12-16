@@ -32,6 +32,9 @@ import java.util.UUID;
  *
  * <p>Intervals are turned into whole seconds in SQL ({@code extract(epoch ...)::bigint}) because
  * the JDBC driver returns them as PGInterval, which does not map to a Java type cleanly.
+ *
+ * <p>A customer filter goes through gata_projects rather than a column of the view, so the views
+ * stay as they are.
  */
 @Repository
 public class PipelineStatusRepository {
@@ -58,6 +61,10 @@ public class PipelineStatusRepository {
                         WHERE v2.document_id = s.document_id
                         ORDER BY r2.created DESC
                         LIMIT 1)""";
+
+    /** Runs of the customer's projects; an indexed subquery on gata_projects.customer_id. */
+    private static final String OF_CUSTOMER =
+            "s.project_id IN (SELECT cp.id FROM gata_projects cp WHERE cp.customer_id = :customerId)";
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
@@ -147,12 +154,19 @@ public class PipelineStatusRepository {
      * Runs a worker holds now, longest running first. Taken from gata_ingestion_runs, where the
      * lease lives, with the newest running attempt's progress joined in: a run whose worker died
      * still shows here, with a negative lease, until another instance claims it.
+     *
+     * @param customerId only runs of this customer's projects; null for every customer
+     * @param projectId  only runs of this project; null for every project
      */
-    public List<ActiveAttempt> active(@Nullable UUID projectId) {
+    public List<ActiveAttempt> active(@Nullable UUID customerId, @Nullable UUID projectId) {
         Map<String, Object> params = new HashMap<>();
-        String projectFilter = "";
+        StringBuilder filters = new StringBuilder();
+        if (customerId != null) {
+            filters.append("\n  AND p.customer_id = :customerId");
+            params.put("customerId", customerId);
+        }
         if (projectId != null) {
-            projectFilter = "\n  AND d.project_id = :projectId";
+            filters.append("\n  AND d.project_id = :projectId");
             params.put("projectId", projectId);
         }
         return jdbc.sql("""
@@ -176,7 +190,7 @@ public class PipelineStatusRepository {
                                            WHERE x.run_id = r.id AND x.step = r.current_step
                                            ORDER BY x.attempt DESC
                                            LIMIT 1) sp ON true
-                        WHERE r.step_status = 'RUNNING'""" + projectFilter + """
+                        WHERE r.step_status = 'RUNNING'""" + filters + """
 
                         ORDER BY started_at
                         """)
@@ -226,6 +240,10 @@ public class PipelineStatusRepository {
             // A collection parameter is expanded by Spring into IN (?, ?, ...).
             conditions.add("s.state IN (:states)");
             params.put("states", filter.states().stream().map(Enum::name).toList());
+        }
+        if (filter.customerId() != null) {
+            conditions.add(OF_CUSTOMER);
+            params.put("customerId", filter.customerId());
         }
         if (filter.projectId() != null) {
             conditions.add("s.project_id = :projectId");

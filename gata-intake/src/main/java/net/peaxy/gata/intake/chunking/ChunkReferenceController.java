@@ -2,6 +2,9 @@ package net.peaxy.gata.intake.chunking;
 
 import net.peaxy.gata.intake.chunking.ChunkReferenceRepository.KindSummary;
 import net.peaxy.gata.intake.chunking.ChunkReferenceRepository.TargetRow;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,6 +31,7 @@ public class ChunkReferenceController {
         this.runs = runs;
     }
 
+    @Access(type = ResourceType.CHUNK, param = "chunkId", level = Level.READ)
     @GetMapping("/chunks/{chunkId}/references")
     public List<TargetRow> forChunk(@PathVariable UUID chunkId) {
         if (!repository.chunkExists(chunkId)) {
@@ -37,6 +41,7 @@ public class ChunkReferenceController {
     }
 
     /** Counts per kind, resolved and not, with the labels most often left unresolved. */
+    @Access(type = ResourceType.RUN, param = "runId", level = Level.READ)
     @GetMapping("/runs/{runId}/references")
     public List<KindSummary> forRun(@PathVariable UUID runId, @RequestParam(defaultValue = "20") int top) {
         if (!runs.runExists(runId)) {

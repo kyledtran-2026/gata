@@ -8,6 +8,13 @@ import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StepQueue;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StepTime;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.Summary;
 import net.peaxy.gata.intake.ingestion.worker.WorkerProperties;
+import net.peaxy.gata.intake.security.ApiPrincipal;
+import net.peaxy.gata.intake.security.CurrentCaller;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.AccessException;
+import net.peaxy.gata.intake.security.access.AccessGuard;
+import net.peaxy.gata.intake.security.access.Owner;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -30,13 +37,21 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The summary pivot, step phases, and the request checks; the SQL itself is exercised against Postgres. */
+/**
+ * The summary pivot, step phases, the request checks, and how the lists are held to the caller's
+ * key; the SQL itself is exercised against Postgres.
+ */
 class PipelineStatusServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-13T12:00:00Z");
+    private static final UUID ACME = UUID.fromString("00000000-0000-0000-0000-00000000000a");
+    private static final UUID OTHER = UUID.fromString("00000000-0000-0000-0000-00000000000b");
+    private static final UUID MANUALS = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+    private static final UUID FOREIGN_DOCUMENT = UUID.fromString("00000000-0000-0000-0000-000000000b01");
 
     private PipelineStatusRepository repository;
     private PipelineStatusService service;
+    private ApiPrincipal caller = new ApiPrincipal.Platform("config[0]");
 
     @BeforeEach
     void setUp() {
@@ -44,7 +59,20 @@ class PipelineStatusServiceTest {
         WorkerProperties worker = new WorkerProperties(true, "local", Duration.ofSeconds(2), 10, Duration.ofMinutes(2),
                 Duration.ofSeconds(30), 3, Duration.ofSeconds(30), Duration.ofSeconds(30),
                 Map.of("default", 4, "20", 1, "25", 2));
-        service = new PipelineStatusService(repository, worker, Clock.fixed(NOW, ZoneOffset.UTC));
+        CurrentCaller current = new CurrentCaller() {
+            @Override
+            public ApiPrincipal get() {
+                return caller;
+            }
+        };
+        AccessGuard access = new AccessGuard(current, (type, id) -> switch (type) {
+            case PROJECT -> id.equals(MANUALS)
+                    ? Optional.<Owner>of(new Owner.OfProject(ACME, MANUALS)) : Optional.<Owner>empty();
+            case DOCUMENT -> id.equals(FOREIGN_DOCUMENT)
+                    ? Optional.<Owner>of(new Owner.OfProject(OTHER, UUID.randomUUID())) : Optional.<Owner>empty();
+            default -> Optional.<Owner>empty();
+        });
+        service = new PipelineStatusService(repository, worker, access, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -71,9 +99,42 @@ class PipelineStatusServiceTest {
 
     @Test
     void summaryScopePassesProjectAndLatest() {
-        UUID project = UUID.randomUUID();
-        service.summary(project, true);
-        verify(repository).stateCounts(RunFilter.scope(project, true));
+        service.summary(MANUALS, true);
+        verify(repository).stateCounts(RunFilter.scope(MANUALS, true));
+    }
+
+    @Test
+    void aCustomerKeySeesOnlyItsCustomersRuns() {
+        caller = new ApiPrincipal.Customer(UUID.randomUUID(), ACME, Level.READ, NOW.plus(Duration.ofDays(1)));
+
+        service.summary(null, false);
+        service.active(null);
+        service.runs(new RunFilter(List.of(), null, null, false, false, null, 100));
+
+        verify(repository).stateCounts(RunFilter.scope(ACME, null, false));
+        verify(repository).active(ACME, null);
+        verify(repository).runs(new RunFilter(List.of(), ACME, null, null, false, false, null, 100));
+    }
+
+    @Test
+    void aProjectKeySeesOnlyItsProjectsRunsWhateverItAsksFor() {
+        caller = new ApiPrincipal.Project(UUID.randomUUID(), ACME, MANUALS, Level.READ, NOW.plus(Duration.ofDays(1)));
+
+        service.active(null);
+
+        verify(repository).active(ACME, MANUALS);
+    }
+
+    @Test
+    void filtersOutsideTheCallersReachAreNotFound() {
+        caller = new ApiPrincipal.Customer(UUID.randomUUID(), ACME, Level.READ, NOW.plus(Duration.ofDays(1)));
+        UUID otherProject = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.summary(otherProject, false)).isInstanceOf(AccessException.NotFound.class);
+        assertThatThrownBy(() -> service.runs(new RunFilter(List.of(), null, FOREIGN_DOCUMENT, false, false, null, 10)))
+                .isInstanceOf(AccessException.NotFound.class)
+                .hasMessageContaining(ResourceType.DOCUMENT.label());
+        verify(repository, never()).runs(any());
     }
 
     @Test

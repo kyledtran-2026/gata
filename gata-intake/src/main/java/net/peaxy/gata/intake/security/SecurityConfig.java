@@ -20,7 +20,8 @@ import java.io.IOException;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
- * API key authentication for every endpoint except the actuator health check.
+ * API key authentication for every endpoint except the actuator health check. Which key may do what
+ * is decided after authentication, per endpoint, by {@code security.access.AccessInterceptor}.
  *
  * <p>The API is called by programs, not browsers, so there are no sessions, no login page, and no
  * CSRF protection (CSRF only matters when a browser sends credentials automatically, as with cookies).
@@ -31,7 +32,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeyProperties props) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeyAuthenticator authenticator, ApiKeyProperties props)
+            throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -49,11 +51,16 @@ public class SecurityConfig {
                 .exceptionHandling(e -> e.authenticationEntryPoint(SecurityConfig::unauthorized))
                 // Created here rather than as a @Component: a Filter bean would also be registered with the
                 // servlet container and run a second time outside the security chain.
-                .addFilterBefore(new ApiKeyAuthenticationFilter(props.apiKeys()), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new ApiKeyAuthenticationFilter(authenticator, props.keys().expiryWarning()),
+                        AnonymousAuthenticationFilter.class)
                 .build();
     }
 
-    /** RFC 9457 problem detail, matching the format of the other API errors. */
+    /**
+     * RFC 9457 problem detail, matching the format of the other API errors. The same answer for a
+     * missing, unknown, revoked or expired key, so a caller cannot tell which; the reason for a known
+     * key is in gata_api_key_events.
+     */
     private static void unauthorized(HttpServletRequest request, HttpServletResponse response,
                                      AuthenticationException e) throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

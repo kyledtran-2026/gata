@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.embedding.space;
 
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceRepository.CheckRow;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceRepository.SpaceRow;
+import net.peaxy.gata.intake.security.access.PlatformOnly;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +29,9 @@ import java.util.List;
  * POST   /api/v1/embedding-spaces/{id}/retire
  * DELETE /api/v1/embedding-spaces/{id}         a RETIRED space, with its indexes and vectors
  * </pre>
+ *
+ * <p>Spaces are shared by every customer of a deployment (claude/tenancy-readiness.md), so every
+ * endpoint is for platform keys only.
  */
 @RestController
 @RequestMapping("/api/v1/embedding-spaces")
@@ -68,17 +72,20 @@ public class EmbeddingSpaceController {
         this.spaces = spaces;
     }
 
+    @PlatformOnly
     @GetMapping
     public List<SpaceView> list() {
         String configured = spaces.configuredSpec().fingerprint();
         return spaces.list().stream().map(row -> view(row, configured)).toList();
     }
 
+    @PlatformOnly
     @GetMapping("/{id}")
     public SpaceView get(@PathVariable short id) {
         return find(id);
     }
 
+    @PlatformOnly
     @PostMapping("/register")
     public ResponseEntity<RegistrationView> register() {
         EmbeddingSpaceService.Registration r = spaces.ensureConfigured();
@@ -88,24 +95,28 @@ public class EmbeddingSpaceController {
     }
 
     /** 200 with passed=false when the server's vectors differ: the check itself succeeded. */
+    @PlatformOnly
     @PostMapping("/{id}/check")
     public CheckView check(@PathVariable short id) {
         EmbeddingSpaceService.CheckOutcome outcome = spaces.check(id, CheckContext.MANUAL);
         return CheckView.of(outcome.row(), outcome.result().cosines());
     }
 
+    @PlatformOnly
     @PostMapping("/{id}/activate")
     public SpaceView activate(@PathVariable short id) {
         spaces.activate(id);
         return find(id);
     }
 
+    @PlatformOnly
     @PostMapping("/{id}/retire")
     public SpaceView retire(@PathVariable short id) {
         spaces.retire(id);
         return find(id);
     }
 
+    @PlatformOnly
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable short id) {
         spaces.delete(id);

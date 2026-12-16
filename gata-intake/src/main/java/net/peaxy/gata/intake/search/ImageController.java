@@ -4,6 +4,9 @@ import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreService;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.ImageFile;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -37,6 +40,7 @@ public class ImageController {
         this.store = store;
     }
 
+    @Access(type = ResourceType.IMAGE, param = "id", level = Level.READ)
     @GetMapping("/{id}")
     public ResponseEntity<InputStreamResource> image(@PathVariable UUID id, WebRequest request) {
         ImageFile file = repository.imageFile(id).orElseThrow(() -> new SearchException.ImageNotFound(id));

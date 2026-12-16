@@ -1,6 +1,12 @@
 package net.peaxy.gata.intake.tenant;
 
 import jakarta.validation.Valid;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.AccessPolicy.Holder;
+import net.peaxy.gata.intake.security.access.PlatformOnly;
+import net.peaxy.gata.intake.security.access.ResourceType;
+import net.peaxy.gata.intake.security.access.Unscoped;
 import net.peaxy.gata.intake.tenant.TenantResponses.CustomerResponse;
 import net.peaxy.gata.intake.tenant.TenantResponses.ProjectResponse;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +28,9 @@ import java.util.UUID;
 /**
  * Customer endpoints, and project endpoints that are addressed through their customer
  * (Phase 1 design, section 10). Errors are rendered as RFC 9457 problem details.
+ *
+ * <p>Customers themselves are created, changed and deleted with platform keys only; a customer key
+ * reads its own customer and manages its projects.
  */
 @RestController
 @RequestMapping("/api/v1/customers")
@@ -36,34 +45,40 @@ public class CustomerController {
     }
 
     /** 201 with a Location header; 409 if an active customer already has the name. */
+    @PlatformOnly
     @PostMapping
     public ResponseEntity<CustomerResponse> create(@Valid @RequestBody TenantRequests.Create request) {
         CustomerResponse created = customers.create(request);
         return ResponseEntity.created(location("/api/v1/customers/{id}", created.id())).body(created);
     }
 
+    @Unscoped(level = Level.READ, reason = "CustomerService.list narrows a tenant key to its own customer")
     @GetMapping
     public List<CustomerResponse> list(@RequestParam(required = false) String name) {
         return customers.list(name);
     }
 
+    @Access(type = ResourceType.CUSTOMER, param = "customerId", level = Level.READ)
     @GetMapping("/{customerId}")
     public CustomerResponse get(@PathVariable UUID customerId) {
         return customers.get(customerId);
     }
 
+    @PlatformOnly
     @PutMapping("/{customerId}")
     public CustomerResponse update(@PathVariable UUID customerId, @Valid @RequestBody TenantRequests.Update request) {
         return customers.update(customerId, request);
     }
 
     /** Soft deletes the customer and its projects; 204. */
+    @PlatformOnly
     @DeleteMapping("/{customerId}")
     public ResponseEntity<Void> delete(@PathVariable UUID customerId) {
         customers.delete(customerId);
         return ResponseEntity.noContent().build();
     }
 
+    @Access(type = ResourceType.CUSTOMER, param = "customerId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)
     @PostMapping("/{customerId}/projects")
     public ResponseEntity<ProjectResponse> createProject(@PathVariable UUID customerId,
                                                          @Valid @RequestBody TenantRequests.Create request) {
@@ -71,6 +86,8 @@ public class CustomerController {
         return ResponseEntity.created(location("/api/v1/projects/{id}", created.id())).body(created);
     }
 
+    /** A project key gets its own project only (ProjectService.list). */
+    @Access(type = ResourceType.CUSTOMER, param = "customerId", level = Level.READ)
     @GetMapping("/{customerId}/projects")
     public List<ProjectResponse> listProjects(@PathVariable UUID customerId,
                                               @RequestParam(required = false) String name) {

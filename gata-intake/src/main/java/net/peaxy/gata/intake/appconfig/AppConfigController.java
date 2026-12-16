@@ -1,11 +1,13 @@
 package net.peaxy.gata.intake.appconfig;
 
 import lombok.RequiredArgsConstructor;
+import net.peaxy.gata.intake.security.access.PlatformOnly;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+/** Deployment-wide settings: platform keys only. */
 @RestController
 @RequestMapping("/api/config")
 @RequiredArgsConstructor
@@ -15,6 +17,7 @@ public class AppConfigController {
 
     // ==================== GET ====================
 
+    @PlatformOnly
     @GetMapping("/{type}")
     public ResponseEntity<AppConfig> getConfig(@PathVariable AppConfigType type) {
 
@@ -24,6 +27,7 @@ public class AppConfigController {
     }
 
     // Get only the parameters map (very common use case)
+    @PlatformOnly
     @GetMapping("/{type}/params")
     public ResponseEntity<Map<String, Object>> getParameters(@PathVariable AppConfigType type) {
 
@@ -34,6 +38,7 @@ public class AppConfigController {
 
     // ==================== Typed Value Example ====================
 
+    @PlatformOnly
     @GetMapping("/{type}/value")
     public ResponseEntity<Object> getValue(
             @PathVariable AppConfigType type,
@@ -49,6 +54,7 @@ public class AppConfigController {
 
     // ==================== POST / PUT (Create or Update) ====================
 
+    @PlatformOnly
     @PutMapping("/{type}")
     public AppConfig updateConfig(
             @PathVariable AppConfigType type,
@@ -58,6 +64,7 @@ public class AppConfigController {
         return configService.updateParameters(type, parameters);
     }
 
+    @PlatformOnly
     @PutMapping("/{type}/param")
     public AppConfig updateSingleParam(
             @PathVariable AppConfigType type,
@@ -69,6 +76,7 @@ public class AppConfigController {
 
     // ==================== Other Optional patterns ====================
 
+    @PlatformOnly
     @DeleteMapping("/{type}")
     public ResponseEntity<Void> deleteConfig(@PathVariable AppConfigType type) {
         if (configService.exists(type)) {

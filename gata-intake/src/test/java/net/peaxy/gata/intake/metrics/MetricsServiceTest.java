@@ -8,6 +8,13 @@ import net.peaxy.gata.intake.metrics.Metrics.StepMetrics;
 import net.peaxy.gata.intake.metrics.Metrics.Steps;
 import net.peaxy.gata.intake.metrics.Metrics.Tenants;
 import net.peaxy.gata.intake.metrics.MetricsRepository.TenantRow;
+import net.peaxy.gata.intake.security.ApiPrincipal;
+import net.peaxy.gata.intake.security.CurrentCaller;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.AccessException;
+import net.peaxy.gata.intake.security.access.AccessGuard;
+import net.peaxy.gata.intake.security.access.Owner;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -17,6 +24,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,9 +39,11 @@ class MetricsServiceTest {
     private static final Instant NOW = Instant.parse("2026-12-15T12:00:00Z");
     private static final UUID ACME = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
     private static final UUID BETA = UUID.fromString("00000000-0000-0000-0000-0000000000c2");
+    private static final UUID MANUALS = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
 
+    private ApiPrincipal caller = new ApiPrincipal.Platform("config[0]");
     private final MetricsRepository repository = mock(MetricsRepository.class);
-    private final MetricsService service = new MetricsService(repository, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final MetricsService service = new MetricsService(repository, guard(), Clock.fixed(NOW, ZoneOffset.UTC));
 
     // ---------------------------------------------------------------- scope
 
@@ -65,6 +75,40 @@ class MetricsServiceTest {
         assertThat(service.scope(NOW.minus(Duration.ofDays(400)), NOW, null, null)).isNotNull();
         assertThatThrownBy(() -> service.scope(NOW.minus(Duration.ofDays(401)), NOW, null, null))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400 days");
+    }
+
+    @Test
+    void aPlatformKeyGetsTheTenantFiltersItAskedFor() {
+        assertThat(service.scope(null, null, BETA, null).customerId()).isEqualTo(BETA);
+        Scope project = service.scope(null, null, null, MANUALS);
+        assertThat(project.customerId()).isNull();
+        assertThat(project.projectId()).isEqualTo(MANUALS);
+    }
+
+    @Test
+    void aCustomerKeyIsHeldToItsCustomerWhateverItAsks() {
+        caller = new ApiPrincipal.Customer(UUID.randomUUID(), ACME, Level.READ, NOW.plus(Duration.ofDays(1)));
+
+        Scope everything = service.scope(null, null, null, null);
+        assertThat(everything.customerId()).isEqualTo(ACME);
+        assertThat(everything.projectId()).isNull();
+        assertThatThrownBy(() -> service.scope(null, null, BETA, null)).isInstanceOf(AccessException.NotFound.class);
+    }
+
+    @Test
+    void aProjectKeyIsHeldToItsProject() {
+        caller = new ApiPrincipal.Project(UUID.randomUUID(), ACME, MANUALS, Level.READ, NOW.plus(Duration.ofDays(1)));
+
+        Scope scope = service.scope(null, null, null, null);
+        assertThat(scope.customerId()).isEqualTo(ACME);
+        assertThat(scope.projectId()).isEqualTo(MANUALS);
+    }
+
+    @Test
+    void aBadPeriodIsABadRequestBeforeAnyTenantCheck() {
+        caller = new ApiPrincipal.Customer(UUID.randomUUID(), ACME, Level.READ, NOW.plus(Duration.ofDays(1)));
+
+        assertThatThrownBy(() -> service.scope(NOW, NOW, BETA, null)).isInstanceOf(ResponseStatusException.class);
     }
 
     // ---------------------------------------------------------------- throughput
@@ -162,6 +206,25 @@ class MetricsServiceTest {
     }
 
     // ---------------------------------------------------------------- fixtures
+
+    /** Two customers and one project; the caller is whatever the test set last. */
+    private AccessGuard guard() {
+        CurrentCaller current = new CurrentCaller() {
+            @Override
+            public ApiPrincipal get() {
+                return caller;
+            }
+        };
+        return new AccessGuard(current, (type, id) -> {
+            if (type == ResourceType.CUSTOMER && (id.equals(ACME) || id.equals(BETA))) {
+                return Optional.of(new Owner.OfCustomer(id));
+            }
+            if (type == ResourceType.PROJECT && id.equals(MANUALS)) {
+                return Optional.of(new Owner.OfProject(ACME, MANUALS));
+            }
+            return Optional.empty();
+        });
+    }
 
     private static StepMetrics step(int step, long seconds) {
         return new StepMetrics(step, "s" + step, 1, 1, 1, 0, 0, 0, 0, 0, 0, seconds, BigDecimal.ZERO, null, null,

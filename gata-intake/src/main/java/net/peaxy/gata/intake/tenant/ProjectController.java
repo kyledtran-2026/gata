@@ -1,6 +1,10 @@
 package net.peaxy.gata.intake.tenant;
 
 import jakarta.validation.Valid;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.AccessPolicy.Holder;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import net.peaxy.gata.intake.tenant.TenantResponses.ProjectResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,17 +31,20 @@ public class ProjectController {
         this.projects = projects;
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping("/{projectId}")
     public ProjectResponse get(@PathVariable UUID projectId) {
         return projects.get(projectId);
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @PutMapping("/{projectId}")
     public ProjectResponse update(@PathVariable UUID projectId, @Valid @RequestBody TenantRequests.Update request) {
         return projects.update(projectId, request);
     }
 
-    /** Soft deletes the project; 204. */
+    /** Soft deletes the project; 204. A customer operation: a project key cannot delete its own project. */
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)
     @DeleteMapping("/{projectId}")
     public ResponseEntity<Void> delete(@PathVariable UUID projectId) {
         projects.delete(projectId);

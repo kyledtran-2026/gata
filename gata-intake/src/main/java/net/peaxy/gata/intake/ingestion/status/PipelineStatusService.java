@@ -10,6 +10,11 @@ import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StateCount;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StepQueue;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.Summary;
 import net.peaxy.gata.intake.ingestion.worker.WorkerProperties;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.AccessGuard;
+import net.peaxy.gata.intake.security.access.AccessPolicy.Holder;
+import net.peaxy.gata.intake.security.access.ResourceType;
+import net.peaxy.gata.intake.security.access.Scope;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -28,6 +33,11 @@ import java.util.UUID;
 /**
  * Pipeline status for monitoring: read-only, never changes a run. Errors are
  * ResponseStatusException like the rest of the ingestion API, rendered as problem details.
+ *
+ * <p>The lists (summary, active, runs) are held to what the caller's key can reach with
+ * {@link AccessGuard#scope}: a customer key sees its customer's runs, a project key its project's,
+ * whatever filters it asks for. A filter outside its reach is 404. Single runs are checked by
+ * their endpoints' {@code @Access}.
  */
 @Service
 public class PipelineStatusService {
@@ -37,6 +47,7 @@ public class PipelineStatusService {
 
     private final PipelineStatusRepository repository;
     private final WorkerProperties worker;
+    private final AccessGuard access;
     private final Clock clock;
 
     /**
@@ -45,14 +56,16 @@ public class PipelineStatusService {
      * when there is exactly one.
      */
     @Autowired
-    public PipelineStatusService(PipelineStatusRepository repository, WorkerProperties worker) {
-        this(repository, worker, Clock.systemUTC());
+    public PipelineStatusService(PipelineStatusRepository repository, WorkerProperties worker, AccessGuard access) {
+        this(repository, worker, access, Clock.systemUTC());
     }
 
     /** For tests: a fixed clock makes {@link Summary#at()} predictable. */
-    PipelineStatusService(PipelineStatusRepository repository, WorkerProperties worker, Clock clock) {
+    PipelineStatusService(PipelineStatusRepository repository, WorkerProperties worker, AccessGuard access,
+                          Clock clock) {
         this.repository = repository;
         this.worker = worker;
+        this.access = access;
         this.clock = clock;
     }
 
@@ -60,7 +73,11 @@ public class PipelineStatusService {
         if (filter.limit() < 1 || filter.limit() > MAX_LIMIT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "limit must be between 1 and " + MAX_LIMIT);
         }
-        return repository.runs(filter);
+        if (filter.documentId() != null) {
+            // A document of another tenant would only match no rows; 404 says so instead of an empty page.
+            access.require(ResourceType.DOCUMENT, filter.documentId(), Level.READ, Holder.ANY_KEY);
+        }
+        return repository.runs(filter.within(access.scope(null, filter.projectId())));
     }
 
     public RunDetail run(UUID runId) {
@@ -74,7 +91,8 @@ public class PipelineStatusService {
     }
 
     public List<ActiveAttempt> active(@Nullable UUID projectId) {
-        return repository.active(projectId);
+        Scope scope = access.scope(null, projectId);
+        return repository.active(scope.customerId(), scope.projectId());
     }
 
     /**
@@ -82,13 +100,14 @@ public class PipelineStatusService {
      * grouped query, so the totals and the per-step counts are from the same moment.
      */
     public Summary summary(@Nullable UUID projectId, boolean latest) {
+        Scope scope = access.scope(null, projectId);
         Map<State, Integer> states = new EnumMap<>(State.class);
         for (State state : State.values()) {
             states.put(state, 0);
         }
         Map<Integer, Counts> steps = new LinkedHashMap<>();
         int total = 0;
-        for (StateCount c : repository.stateCounts(RunFilter.scope(projectId, latest))) {
+        for (StateCount c : repository.stateCounts(RunFilter.scope(scope.customerId(), scope.projectId(), latest))) {
             states.merge(c.state(), c.runs(), Integer::sum);
             total += c.runs();
             if (c.state() != State.COMPLETED) {

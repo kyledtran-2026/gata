@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.tenant;
 
+import net.peaxy.gata.intake.security.access.AccessGuard;
 import net.peaxy.gata.intake.tenant.TenantResponses.CustomerResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +26,14 @@ public class CustomerService {
     private final CustomerRepository customers;
     private final ProjectRepository projects;
     private final TenantMetaWriter meta;
+    private final AccessGuard access;
 
-    public CustomerService(CustomerRepository customers, ProjectRepository projects, TenantMetaWriter meta) {
+    public CustomerService(CustomerRepository customers, ProjectRepository projects, TenantMetaWriter meta,
+                           AccessGuard access) {
         this.customers = customers;
         this.projects = projects;
         this.meta = meta;
+        this.access = access;
     }
 
     @Transactional
@@ -48,13 +52,21 @@ public class CustomerService {
         return CustomerResponse.of(active(customerId));
     }
 
-    /** All active customers, or the one with this name (case-insensitive) as a list of zero or one. */
+    /**
+     * Active customers the caller can reach, or the one with this name (case-insensitive) as a list
+     * of zero or one. A customer or project key sees only its own customer, so another customer's
+     * name finds nothing rather than revealing that it exists.
+     */
     @Transactional(readOnly = true)
     public List<CustomerResponse> list(String name) {
+        UUID only = access.reach().customerId();
         List<Customer> found = name == null || name.isBlank()
-                ? customers.findAllActive()
+                ? only == null ? customers.findAllActive() : customers.findActive(only).stream().toList()
                 : customers.findActiveByName(name.strip()).stream().toList();
-        return found.stream().map(CustomerResponse::of).toList();
+        return found.stream()
+                .filter(c -> only == null || only.equals(c.getId()))
+                .map(CustomerResponse::of)
+                .toList();
     }
 
     @Transactional

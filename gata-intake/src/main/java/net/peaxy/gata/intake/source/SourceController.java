@@ -1,5 +1,8 @@
 package net.peaxy.gata.intake.source;
 
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import net.peaxy.gata.intake.source.SourceApi.DocumentState;
 import net.peaxy.gata.intake.source.SourceApi.Purged;
 import net.peaxy.gata.intake.source.SourceApi.SourceRequest;
@@ -44,27 +47,32 @@ public class SourceController {
 
     // ---------------------------------------------------------------- sources
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping("/projects/{projectId}/sources")
     public List<SourceView> list(@PathVariable UUID projectId) {
         return sources.list(projectId);
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @PostMapping("/projects/{projectId}/sources")
     public ResponseEntity<SourceView> create(@PathVariable UUID projectId, @RequestBody SourceRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(sources.create(projectId, request));
     }
 
+    @Access(type = ResourceType.SOURCE, param = "sourceId", level = Level.READ)
     @GetMapping("/sources/{sourceId}")
     public SourceView get(@PathVariable UUID sourceId) {
         return sources.get(sourceId);
     }
 
+    @Access(type = ResourceType.SOURCE, param = "sourceId", level = Level.WRITE)
     @PutMapping("/sources/{sourceId}")
     public SourceView update(@PathVariable UUID sourceId, @RequestBody SourceRequest request) {
         return sources.update(sourceId, request);
     }
 
     /** 200 with the number of documents retired as MANUAL. */
+    @Access(type = ResourceType.SOURCE, param = "sourceId", level = Level.WRITE)
     @DeleteMapping("/sources/{sourceId}")
     public Map<String, Integer> delete(@PathVariable UUID sourceId) {
         return Map.of("retiredDocuments", sources.delete(sourceId));
@@ -77,6 +85,7 @@ public class SourceController {
      *
      * @param allowRetire "all" lifts the retirement limit for this sync
      */
+    @Access(type = ResourceType.SOURCE, param = "sourceId", level = Level.WRITE)
     @PostMapping("/sources/{sourceId}/sync")
     public ResponseEntity<SyncStarted> sync(@PathVariable UUID sourceId,
                                             @RequestParam(required = false) @Nullable String allowRetire) {
@@ -88,12 +97,14 @@ public class SourceController {
         return ResponseEntity.accepted().body(new SyncStarted(syncs.startNow(sourceId, all), sourceId));
     }
 
+    @Access(type = ResourceType.SOURCE, param = "sourceId", level = Level.READ)
     @GetMapping("/sources/{sourceId}/syncs")
     public List<SyncRow> syncs(@PathVariable UUID sourceId, @RequestParam(defaultValue = "20") int limit) {
         sources.require(sourceId);
         return repository.syncs(sourceId, Math.clamp(limit, 1, MAX_SYNCS));
     }
 
+    @Access(type = ResourceType.SYNC, param = "syncId", level = Level.READ)
     @GetMapping("/syncs/{syncId}")
     public SyncRow syncStatus(@PathVariable UUID syncId) {
         return repository.findSync(syncId).orElseThrow(() -> new SourceException.SyncNotFound(syncId));
@@ -101,17 +112,20 @@ public class SourceController {
 
     // ---------------------------------------------------------------- documents
 
+    @Access(type = ResourceType.DOCUMENT, param = "documentId", level = Level.WRITE)
     @PostMapping("/documents/{documentId}/retire")
     public DocumentState retire(@PathVariable UUID documentId) {
         return documents.retire(documentId);
     }
 
+    @Access(type = ResourceType.DOCUMENT, param = "documentId", level = Level.WRITE)
     @PostMapping("/documents/{documentId}/restore")
     public DocumentState restore(@PathVariable UUID documentId) {
         return documents.restore(documentId);
     }
 
     /** Deletes the document, its attachments, and their versions, runs and objects. */
+    @Access(type = ResourceType.DOCUMENT, param = "documentId", level = Level.WRITE)
     @DeleteMapping("/documents/{documentId}")
     public Purged purge(@PathVariable UUID documentId) {
         return documents.purge(documentId);

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.tenant;
 
+import net.peaxy.gata.intake.security.access.AccessGuard;
 import net.peaxy.gata.intake.tenant.TenantResponses.ProjectResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +26,14 @@ public class ProjectService {
     private final ProjectRepository projects;
     private final CustomerService customers;
     private final TenantMetaWriter meta;
+    private final AccessGuard access;
 
-    public ProjectService(ProjectRepository projects, CustomerService customers, TenantMetaWriter meta) {
+    public ProjectService(ProjectRepository projects, CustomerService customers, TenantMetaWriter meta,
+                          AccessGuard access) {
         this.projects = projects;
         this.customers = customers;
         this.meta = meta;
+        this.access = access;
     }
 
     @Transactional
@@ -52,15 +56,20 @@ public class ProjectService {
 
     /**
      * Active projects of the customer, or the one with this name (case-insensitive) as a list of zero
-     * or one. 404 if the customer does not exist, so an empty list always means "no projects".
+     * or one. 404 if the customer does not exist, so an empty list always means "no projects". A
+     * project key sees only its own project; the endpoint has already checked the customer.
      */
     @Transactional(readOnly = true)
     public List<ProjectResponse> list(UUID customerId, String name) {
         customers.active(customerId);
+        UUID only = access.reach().projectId();
         List<Project> found = name == null || name.isBlank()
                 ? projects.findAllActive(customerId)
                 : projects.findActiveByName(customerId, name.strip()).stream().toList();
-        return found.stream().map(ProjectResponse::of).toList();
+        return found.stream()
+                .filter(p -> only == null || only.equals(p.getId()))
+                .map(ProjectResponse::of)
+                .toList();
     }
 
     @Transactional

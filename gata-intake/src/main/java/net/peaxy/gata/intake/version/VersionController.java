@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.version;
 
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Unscoped;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,6 +27,7 @@ public class VersionController {
         this.version = version;
     }
 
+    @Unscoped(level = Level.READ, reason = "build and model names of the deployment; no tenant data")
     @GetMapping
     public AppVersion.Info get() {
         return version.info();

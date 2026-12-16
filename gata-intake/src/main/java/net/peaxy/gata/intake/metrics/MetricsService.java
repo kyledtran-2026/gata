@@ -21,6 +21,7 @@ import net.peaxy.gata.intake.metrics.Metrics.Throughput;
 import net.peaxy.gata.intake.metrics.MetricsRepository.RankedFailures;
 import net.peaxy.gata.intake.metrics.MetricsRepository.RunTotalsAndTimes;
 import net.peaxy.gata.intake.metrics.MetricsRepository.TenantRow;
+import net.peaxy.gata.intake.security.access.AccessGuard;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -39,6 +40,9 @@ import java.util.UUID;
 /**
  * Metrics for the dashboard and the improvement page: read-only, never changes anything. Errors
  * are ResponseStatusException like the pipeline status API, rendered as problem details.
+ *
+ * <p>Every metric is computed over the {@link Scope} that {@link #scope} builds, and that is where
+ * the caller's key is applied: every endpoint goes through it, so no query can see past it.
  */
 @Service
 public class MetricsService {
@@ -47,28 +51,38 @@ public class MetricsService {
     static final int MAX_LIMIT = 100;
 
     private final MetricsRepository repository;
+    private final AccessGuard access;
     private final Clock clock;
 
     /** The constructor Spring uses; {@code @Autowired} because a second one exists for tests. */
     @Autowired
-    public MetricsService(MetricsRepository repository) {
-        this(repository, Clock.systemUTC());
+    public MetricsService(MetricsRepository repository, AccessGuard access) {
+        this(repository, access, Clock.systemUTC());
     }
 
     /** For tests: a fixed clock makes default periods and {@code at} predictable. */
-    MetricsService(MetricsRepository repository, Clock clock) {
+    MetricsService(MetricsRepository repository, AccessGuard access, Clock clock) {
         this.repository = repository;
+        this.access = access;
         this.clock = clock;
     }
 
-    /** The request's scope, with defaults applied; 400 for a reversed or too long period. */
+    /**
+     * The request's scope, with defaults applied and held to the caller's key: a customer key gets
+     * its customer, a project key its project, whatever {@code customerId} and {@code projectId} say.
+     * 400 for a reversed or too long period, checked first so it does not depend on the ids; 404 for
+     * an id the key cannot reach.
+     */
     public Scope scope(@Nullable Instant from, @Nullable Instant to, @Nullable UUID customerId,
                        @Nullable UUID projectId) {
+        Scope period;
         try {
-            return Scope.of(from, to, customerId, projectId, clock);
+            period = Scope.of(from, to, null, null, clock);
         } catch (IllegalArgumentException e) {
             throw bad(e.getMessage());
         }
+        var reach = access.scope(customerId, projectId);
+        return new Scope(period.from(), period.to(), reach.customerId(), reach.projectId());
     }
 
     public Overview overview(Scope scope) {

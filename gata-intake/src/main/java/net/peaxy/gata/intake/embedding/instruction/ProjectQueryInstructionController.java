@@ -4,6 +4,9 @@ import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.instruction.ProjectQueryInstructionRepository.InstructionRow;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -67,12 +70,14 @@ public class ProjectQueryInstructionController {
         this.spaces = spaces;
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping
     public InstructionView get(@PathVariable UUID projectId) {
         requireProject(projectId);
         return view(projectId, repository.current(projectId).orElse(null));
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @PutMapping
     public InstructionView put(@PathVariable UUID projectId, @RequestBody InstructionRequest request) {
         requireProject(projectId);
@@ -85,6 +90,7 @@ public class ProjectQueryInstructionController {
         return view(projectId, repository.replace(projectId, request.instruction()));
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @DeleteMapping
     public ResponseEntity<Void> delete(@PathVariable UUID projectId) {
         requireProject(projectId);
@@ -92,6 +98,7 @@ public class ProjectQueryInstructionController {
         return ResponseEntity.noContent().build();
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping("/history")
     public List<HistoryEntry> history(@PathVariable UUID projectId) {
         requireProject(projectId);

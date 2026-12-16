@@ -2,6 +2,9 @@ package net.peaxy.gata.intake.chunking;
 
 import net.peaxy.gata.intake.chunking.SectionRepository.ChunkPlace;
 import net.peaxy.gata.intake.chunking.SectionRows.Row;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,6 +38,7 @@ public class SectionController {
         this.runs = runs;
     }
 
+    @Access(type = ResourceType.RUN, param = "runId", level = Level.READ)
     @GetMapping("/runs/{runId}/sections")
     public List<Row> forRun(@PathVariable UUID runId) {
         if (!runs.runExists(runId)) {
@@ -43,6 +47,7 @@ public class SectionController {
         return repository.forRun(runId);
     }
 
+    @Access(type = ResourceType.CHUNK, param = "chunkId", level = Level.READ)
     @GetMapping("/chunks/{chunkId}/section")
     public ChunkSection forChunk(@PathVariable UUID chunkId) {
         ChunkPlace place = repository.chunkPlace(chunkId)

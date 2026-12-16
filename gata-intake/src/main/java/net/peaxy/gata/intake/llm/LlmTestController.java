@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.common.util.PdfUtil;
 import net.peaxy.gata.intake.embedding.EmbeddingService;
+import net.peaxy.gata.intake.security.access.PlatformOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -31,6 +32,7 @@ import java.util.List;
 /**
  * Development endpoints for seeing what the model servers return for a prompt, an image, a PDF, or
  * text to embed. Only created when gata.llm.test-endpoints=true, so they never exist in production.
+ * Platform keys only.
  *
  * <p>Each endpoint calls the same {@link LlmService} and {@link EmbeddingService} methods the
  * pipeline uses, so what you see here is what ingestion gets.
@@ -84,6 +86,7 @@ public class LlmTestController {
         this.embeddings = embeddings;
     }
 
+    @PlatformOnly
     @PostMapping("/chat")
     public TextResult chat(@RequestBody ChatRequest request) {
         long start = System.nanoTime();
@@ -92,6 +95,7 @@ public class LlmTestController {
         return new TextResult(llm.chat(request.systemPrompt(), user), elapsedMs(start));
     }
 
+    @PlatformOnly
     @PostMapping(value = "/describe-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ImageResult describeImage(@RequestPart("file") MultipartFile file,
                                      @RequestParam(defaultValue = "") String systemPrompt,
@@ -108,6 +112,7 @@ public class LlmTestController {
      * Renders the PDF's pages to PNG and sends each to the vision model separately, which is how a
      * page-image approach to ingestion would see the document.
      */
+    @PlatformOnly
     @PostMapping(value = "/analyze-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public PdfResult analyzePdf(@RequestPart("file") MultipartFile file,
                                 @RequestParam(defaultValue = "") String systemPrompt,
@@ -142,6 +147,7 @@ public class LlmTestController {
         }
     }
 
+    @PlatformOnly
     @PostMapping("/embed")
     public EmbedResult embed(@RequestBody EmbedRequest request) {
         if (request.texts() == null || request.texts().isEmpty()) {
@@ -164,6 +170,7 @@ public class LlmTestController {
         return new EmbedResult(embeddings.model(), embeddings.dimension(), summaries, elapsedMs(start));
     }
 
+    @PlatformOnly
     @GetMapping("/health")
     public String health() {
         return "LLM test endpoints enabled: POST /chat, /describe-image, /analyze-pdf, /embed";

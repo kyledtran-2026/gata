@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.status;
 
+import net.peaxy.gata.intake.security.access.Scope;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
@@ -149,24 +150,42 @@ public final class PipelineStatus {
     }
 
     /**
-     * Filters of {@code GET /pipeline/runs}; {@code GET /pipeline/summary} uses only
-     * {@code projectId} and {@code latest}.
+     * Filters of {@code GET /pipeline/runs}; {@code GET /pipeline/summary} uses only the tenant
+     * filters and {@code latest}.
      *
-     * @param open   leave out COMPLETED runs
-     * @param latest only the newest run of each document, so older runs of a re-uploaded or
-     *               re-run document do not count twice
-     * @param before only runs created before this instant: the {@code created} of the last row of
-     *               the previous page
+     * @param customerId only runs of this customer's projects. Not a request parameter: set from the
+     *                   caller's key by {@link #within}, so a customer key sees its customer only
+     * @param open       leave out COMPLETED runs
+     * @param latest     only the newest run of each document, so older runs of a re-uploaded or
+     *                   re-run document do not count twice
+     * @param before     only runs created before this instant: the {@code created} of the last row of
+     *                   the previous page
      */
-    public record RunFilter(List<State> states, @Nullable UUID projectId, @Nullable UUID documentId, boolean open,
-                            boolean latest, @Nullable Instant before, int limit) {
+    public record RunFilter(List<State> states, @Nullable UUID customerId, @Nullable UUID projectId,
+                            @Nullable UUID documentId, boolean open, boolean latest, @Nullable Instant before,
+                            int limit) {
 
         public RunFilter {
             states = List.copyOf(states);
         }
 
+        /** The filter as a request gives it: no customer, which only the caller's key decides. */
+        public RunFilter(List<State> states, @Nullable UUID projectId, @Nullable UUID documentId, boolean open,
+                         boolean latest, @Nullable Instant before, int limit) {
+            this(states, null, projectId, documentId, open, latest, before, limit);
+        }
+
         public static RunFilter scope(@Nullable UUID projectId, boolean latest) {
-            return new RunFilter(List.of(), projectId, null, false, latest, null, Integer.MAX_VALUE);
+            return scope(null, projectId, latest);
+        }
+
+        public static RunFilter scope(@Nullable UUID customerId, @Nullable UUID projectId, boolean latest) {
+            return new RunFilter(List.of(), customerId, projectId, null, false, latest, null, Integer.MAX_VALUE);
+        }
+
+        /** The same filter held to what the caller can reach ({@code AccessGuard.scope}). */
+        public RunFilter within(Scope scope) {
+            return new RunFilter(states, scope.customerId(), scope.projectId(), documentId, open, latest, before, limit);
         }
     }
 

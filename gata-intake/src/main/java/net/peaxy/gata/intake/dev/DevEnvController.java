@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.dev;
 
 import net.peaxy.gata.intake.dev.DevEnvService.OrphanResult;
 import net.peaxy.gata.intake.dev.DevEnvService.PurgeResult;
+import net.peaxy.gata.intake.security.access.PlatformOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -21,8 +22,8 @@ import java.util.UUID;
  *
  * <p>The controller, its service, and its repository exist only with {@code gata.dev.api-enabled=true}
  * (environment variable {@code GATA_DEV_API_ENABLED}). Without it these paths are not mapped at all
- * and answer 404, so a deployment cannot reach them by mistake. When enabled they still need the API
- * key, like every other endpoint.
+ * and answer 404, so a deployment cannot reach them by mistake. When enabled they still need a
+ * platform key.
  */
 @RestController
 @RequestMapping("/api/v1/dev")
@@ -39,24 +40,28 @@ public class DevEnvController {
     }
 
     /** Deletes the customer with everything below it, soft deleted or not, and its objects. */
+    @PlatformOnly
     @DeleteMapping("/customers/{customerId}")
     public PurgeResult purgeCustomer(@PathVariable UUID customerId) {
         return service.purgeCustomer(customerId);
     }
 
     /** Deletes the project with everything below it, soft deleted or not, and its objects. */
+    @PlatformOnly
     @DeleteMapping("/projects/{projectId}")
     public PurgeResult purgeProject(@PathVariable UUID projectId) {
         return service.purgeProject(projectId);
     }
 
     /** Folders in the bucket that no customer or project owns, for review before deleting them. */
+    @PlatformOnly
     @GetMapping("/orphan-objects")
     public OrphanResult orphans() {
         return service.orphans(false);
     }
 
     /** Deletes the folders {@code GET /orphan-objects} lists. */
+    @PlatformOnly
     @DeleteMapping("/orphan-objects")
     public OrphanResult deleteOrphans() {
         return service.orphans(true);

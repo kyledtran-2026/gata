@@ -3,6 +3,9 @@ package net.peaxy.gata.intake.ingestion;
 import net.peaxy.gata.intake.ingestion.RunRefreshService.ProjectRefresh;
 import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -42,6 +45,7 @@ public class RunRefreshController {
         this.service = service;
     }
 
+    @Access(type = ResourceType.RUN, param = "runId", level = Level.WRITE)
     @PostMapping("/runs/{runId}/refresh")
     public ResponseEntity<RunStatus> refresh(@PathVariable UUID runId,
                                              @RequestParam(defaultValue = "25") int fromStep,
@@ -49,6 +53,7 @@ public class RunRefreshController {
         return ResponseEntity.accepted().body(service.refresh(runId, fromStep, mode));
     }
 
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE)
     @PostMapping("/projects/{projectId}/refresh")
     public ResponseEntity<ProjectRefresh> refreshProject(@PathVariable UUID projectId,
                                                          @RequestParam int fromStep,

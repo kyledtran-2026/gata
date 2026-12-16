@@ -7,6 +7,10 @@ import net.peaxy.gata.intake.ingestion.status.PipelineStatus.RunDetail;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.RunFilter;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.State;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.Summary;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.ResourceType;
+import net.peaxy.gata.intake.security.access.Unscoped;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -42,23 +46,28 @@ import java.util.UUID;
 @RequestMapping("/api/v1/pipeline")
 public class PipelineStatusController {
 
+    private static final String SCOPED_LIST = "PipelineStatusService narrows the rows with AccessGuard.scope";
+
     private final PipelineStatusService service;
 
     public PipelineStatusController(PipelineStatusService service) {
         this.service = service;
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED_LIST)
     @GetMapping("/summary")
     public Summary summary(@RequestParam(required = false) @Nullable UUID projectId,
                            @RequestParam(defaultValue = "false") boolean latest) {
         return service.summary(projectId, latest);
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED_LIST)
     @GetMapping("/active")
     public List<ActiveAttempt> active(@RequestParam(required = false) @Nullable UUID projectId) {
         return service.active(projectId);
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED_LIST + "; a documentId is resolved to its project first")
     @GetMapping("/runs")
     public List<Run> runs(@RequestParam(name = "state", required = false) @Nullable List<State> states,
                           @RequestParam(required = false) @Nullable UUID projectId,
@@ -71,11 +80,13 @@ public class PipelineStatusController {
                 before, limit));
     }
 
+    @Access(type = ResourceType.RUN, param = "runId", level = Level.READ)
     @GetMapping("/runs/{runId}")
     public RunDetail run(@PathVariable UUID runId) {
         return service.run(runId);
     }
 
+    @Access(type = ResourceType.RUN, param = "runId", level = Level.READ)
     @GetMapping("/runs/{runId}/attempts")
     public List<Attempt> attempts(@PathVariable UUID runId) {
         return service.attempts(runId);

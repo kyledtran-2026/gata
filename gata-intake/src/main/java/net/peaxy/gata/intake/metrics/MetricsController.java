@@ -12,6 +12,8 @@ import net.peaxy.gata.intake.metrics.Metrics.SlowSort;
 import net.peaxy.gata.intake.metrics.Metrics.Steps;
 import net.peaxy.gata.intake.metrics.Metrics.Tenants;
 import net.peaxy.gata.intake.metrics.Metrics.Throughput;
+import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.access.Unscoped;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,10 +44,16 @@ import java.util.UUID;
  *
  * <p>Each call is one to three aggregate reads of the fact views, cheap enough to refresh a page
  * every minute; it is not meant for polling every few seconds as the pipeline endpoints are.
+ *
+ * <p>Every endpoint is {@link Unscoped}: {@code MetricsService.scope} narrows the requested
+ * {@code customerId} and {@code projectId} to the caller's reach with AccessGuard, so a customer key
+ * sees its customer and a project key its project whatever it asks for.
  */
 @RestController
 @RequestMapping("/api/v1/metrics")
 public class MetricsController {
+
+    private static final String SCOPED = "MetricsService.scope narrows customerId and projectId with AccessGuard.scope";
 
     private final MetricsService service;
 
@@ -62,26 +70,31 @@ public class MetricsController {
                               @Nullable UUID projectId) {
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/overview")
     public Overview overview(ScopeParams params) {
         return service.overview(scope(params));
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/throughput")
     public Throughput throughput(ScopeParams params, @RequestParam(defaultValue = "DAY") Bucket bucket) {
         return service.throughput(scope(params), bucket);
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/tenants")
     public Tenants tenants(ScopeParams params) {
         return service.tenants(scope(params));
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/steps")
     public Steps steps(ScopeParams params) {
         return service.steps(scope(params));
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/failures")
     public Failures failures(ScopeParams params,
                              @RequestParam(required = false) @Nullable FailureSource source,
@@ -91,6 +104,7 @@ public class MetricsController {
         return service.failures(scope(params), source, step, infrastructure, limit);
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/slowest")
     public SlowRuns slowest(ScopeParams params,
                             @RequestParam(required = false) @Nullable RunOutcome outcome,
@@ -99,6 +113,7 @@ public class MetricsController {
         return service.slowest(scope(params), outcome, sort, limit);
     }
 
+    @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/models")
     public Models models(ScopeParams params) {
         return service.models(scope(params));
