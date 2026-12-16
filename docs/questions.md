@@ -1,6 +1,6 @@
 # Hypothetical questions (HyPE)
 
-How GATA generates the questions a technician would ask of each chunk (step 60, `q_and_a`), embeds them next to the chunk (step 70), and uses them in search. Package `net.peaxy.gata.intake.questions`; search changes in `net.peaxy.gata.intake.search`.
+How GATA generates the questions a technician would ask of each chunk (step 60, `q_and_a`), embeds them next to the chunk (step 70), and uses them in search. Package `net.peaxy.gata.intake.questions`; search in `net.peaxy.gata.intake.search`, with fusion in `net.peaxy.gata.core.search`.
 
 A user's question and a passage from a manual are written differently, and embedding models cluster text by form as well as meaning. A question therefore lands closer to other questions than to the passage that answers it. Step 60 has the chat model write questions that each chunk answers. Step 70 embeds them as `QUESTION` variants of the chunk, so a query is also matched question to question. All the work happens at intake: GATA-CHAT still embeds one query and makes no LLM call.
 
@@ -10,7 +10,8 @@ Background: HyPE (Vake, Vičič, Tošić, IEEE Access 2025) indexes only generat
 
 | Where | Setting | Meaning |
 |---|---|---|
-| Extraction profile `questions` | `perChunk` (10) | Questions generated per chunk, most likely first. 0 turns the step off for the document family. At most 20 |
+| Question settings (family, project, default; see *Counts*) | `perChunk` (10) | Questions for a chunk of a selected kind without a count of its own, most likely first. 0 turns the step off. At most 20 |
+| | `perKind` (`FIGURE` 5, `TABLE_DESCRIPTION` 4) | Counts for single kinds, overriding `perChunk`; 0 gives a kind none. At most 20 each |
 | | `kinds` (`TEXT`, `FIGURE`, `TABLE_DESCRIPTION`) | Chunk kinds that get questions |
 | | `minTokens` (40) | Chunks whose text (header excluded) is shorter get none |
 | Project | `question-profile` | The question profile version the project's questions are written with; see *Question profiles* |
@@ -20,72 +21,61 @@ Background: HyPE (Vake, Vičič, Tošić, IEEE Access 2025) indexes only generat
 | `gata.search.*` | `question-weight` (0.9) | Weight of the question list in fusion. 0: question vectors are not searched |
 | | `question-overfetch` (5) | Question rows fetched per candidate chunk before grouping by chunk |
 | Search request | `questionWeight` | Overrides `question-weight` for one request |
-| | `maxQuestions` | Only questions with `question_no ≤ N` are searched; for evaluation |
+| | `maxQuestions` | Only questions with `question_no ≤ N` are searched, 1 to 20 (default all); shows what a release with N questions per chunk finds |
 | Release export | `maxQuestionsPerChunk` | Questions per chunk the release carries (`question_no ≤ N`) |
 
-**Why the count is split.** Intake runs once; its releases may go to a tablet and to a cloud deployment. Step 60 generates the larger number and each release carries the first N: 5 for a tablet, where the index must stay small, 10 elsewhere. The prompt asks for the most likely questions first, so the first 5 are the best 5. Raising the count later regenerates every set; lowering it trims.
+**Why the count is split.** Intake runs once; its releases may go to a tablet and to a cloud deployment. Step 60 generates the larger number and each release carries the first N: 5 for a tablet, where the index must stay small, 10 elsewhere. The prompt asks for the most likely questions first, so the first 5 are the best 5. Raising a count later regenerates the sets it applies to; lowering it trims them.
 
-**Why `perChunk` is in the profile.** What remains for intake to decide depends on the content: a procedures manual answers more questions per chunk than a parts catalog. The profile already holds the chunking settings of each document family.
+### Counts
 
-```java
-/**
- * Read by hypothetical question generation (step 60).
- *
- * @param perChunk  questions generated per chunk, most likely first; 0 turns the step off for this
- *                  family. At most 20: recall falls when questions grow past about 15 per chunk.
- * @param kinds     chunk kinds that get questions. TABLE_ROWS is left out by default: row lookups
- *                  are part numbers and values, which keyword and trigram search find.
- * @param minTokens chunks whose text has fewer tokens get none; a caption fragment yields
- *                  questions it cannot answer
- */
-public record Questions(int perChunk, Set<ChunkKind> kinds, int minTokens) {
+**Per kind.** A passage of procedure text answers many distinct questions. A figure's description answers fewer (what a callout is, where a part sits, what a label reads), and a table description mostly "which table lists X", since the values are in row chunks that keyword search finds. Asking every kind for the same count pads the thinner ones with near-duplicates, which crowd the question index, and spends chat time for nothing. So each kind has its own count: `perKind`, falling back to `perChunk`. The defaults give text 10, figures 5, and table descriptions 4, so a release carrying 5 questions per chunk loses nothing on figures or tables.
 
-    public static final Questions DEFAULT = new Questions(10,
-            EnumSet.of(ChunkKind.TEXT, ChunkKind.FIGURE, ChunkKind.TABLE_DESCRIPTION), 40);
-    public static final Questions OFF = new Questions(0, Set.of(), 0);
+**Three layers.** Each value comes from the first layer that sets it:
 
-    public Questions {
-        if (perChunk < 0 || perChunk > 20) {
-            throw new IllegalArgumentException("questions.perChunk must be between 0 and 20");
-        }
-        if (minTokens < 0) {
-            throw new IllegalArgumentException("questions.minTokens must not be negative");
-        }
-        kinds = Set.copyOf(kinds);
-    }
+1. **Document family**: the `questions` section of the extraction profile the run recorded. A family sets only what really differs for its documents, for example a parts catalog with `perKind: {TABLE_DESCRIPTION: 2}`.
+2. **Project**: `gata_project_question_settings`, through `PUT /api/v1/projects/{projectId}/question-settings`.
+3. **Defaults**: `QuestionSettings.DEFAULT`.
 
-    public boolean enabled() {
-        return perChunk > 0 && !kinds.isEmpty();
-    }
-}
-```
+Values are resolved one by one (`QuestionSettings.resolve`), and per-kind counts kind by kind, so a family that sets only its table-description count keeps the project's figure count. `kinds` comes whole from one layer. `perChunk: 0` in any layer that wins turns questions off, whatever `perKind` says; an empty `kinds` list is refused, because it would turn them off without saying so.
 
-`ExtractionProfile` has a `Questions questions` component; a profile that does not set it gets `Questions.DEFAULT`.
+Built-in profiles (`generic`, `mil-std`) have no `questions` section, so each project's settings decide for them. A family's settings apply in every project of the customer that uses the profile, and a project cannot override them: a project that needs other counts for those documents uses a profile that leaves them unset.
 
 ```yaml
+# In an extraction profile; every key is optional.
 questions:
-  perChunk: 10
+  perChunk: 8
+  perKind: {FIGURE: 3, TABLE_DESCRIPTION: 2}
   kinds: [TEXT, FIGURE, TABLE_DESCRIPTION]
   minTokens: 40
 ```
 
+```
+GET    /api/v1/projects/{projectId}/question-settings   the project's settings, the defaults, and what a family that sets nothing gets
+PUT    /api/v1/projects/{projectId}/question-settings   {"perChunk": 8, "perKind": {"FIGURE": 3}, "kinds": null, "minTokens": null}
+DELETE /api/v1/projects/{projectId}/question-settings   back to the defaults
+```
+
+The PUT replaces every field: a field left out or null is not set and falls back to the default. Every problem in a request is listed in one 400. The settings are a resource of their own, not fields of the ingestion settings PUT, for the same reason as the question profile below.
+
+**Recorded on the run.** Step 60 records the resolved settings in `gata_ingestion_runs.question_settings` on its first execution and keeps them through retries and `FAILED` refreshes, so a run's counts do not change under it. A `STALE` or `ALL` refresh from step 60 resolves them again: changing a project's counts and refreshing the project from step 60 applies them, trimming sets that are now too long without a model call and regenerating those that are too short.
+
 ## Generation (step 60)
 
-`QuestionStepHandler` reads the run's chunks from step 30 and the `questions` settings of the extraction profile the run recorded. What to delete, trim, keep, and make is decided by `QuestionPlan`, without the database or the model; the handler carries it out.
+`QuestionStepHandler` reads the run's chunks from step 30 and its question settings (see *Counts*). What to delete, trim, keep, and make is decided by `QuestionPlan`, without the database or the model; the handler carries it out. A chunk's count is its kind's count, and every rule below compares a chunk with its own count.
 
-1. **Off.** With `perChunk` 0 or no `kinds`, it deletes the run's question sets and returns done. The step stays in every step list; turning it on is a profile change.
+1. **Off.** With `perChunk` 0, or no selected kind with a count above 0, it deletes the run's question sets and returns done. The step stays in every step list; turning it on is a settings change.
 2. **Audience.** The run records its question profile in `gata_ingestion_runs.question_profile_id` on its first execution and keeps it through retries and `FAILED` refreshes, so one document is written for one audience. A `STALE` or `ALL` refresh takes the project's current profile: selecting another profile and refreshing from step 60 is how a run changes audience.
-3. **Selection.** Chunks of the profile's kinds whose text has at least `minTokens` tokens. Sets of chunks no longer selected are deleted.
-4. **Redo.** A selected chunk's set is deleted and made again when it `FAILED` (failed sets are retried on every execution, as image and table descriptions are), when the refresh says so (`STALE`: another model or prompt version; `ALL`: written before the refresh was requested), or when it was asked for fewer questions than `perChunk`.
-5. **Trim.** A `DONE` set asked for more than `perChunk` keeps its first `perChunk` questions, and records `perChunk` as asked for, so raising the count later regenerates it.
-6. **Reuse.** A chunk without a set gets a copy of the set of an earlier chunk of the same document with the same `embed_sha256`, model, and prompt version, when that set is `DONE` and was asked for at least `perChunk` questions. The first `perChunk` questions are copied, and `reused_from` names the source. A re-run of an unchanged document makes no chat calls. Chunks are rewritten by every step 30 attempt, so a refresh from step 30 or earlier finds sets only in earlier runs of the document, not in its own.
-7. **Generate.** The remaining chunks, on virtual threads behind the generator's fair semaphore of `max-concurrent-calls` permits. Each set is written in one transaction as it returns: the set row and its questions, replacing any earlier set of the chunk.
+3. **Selection.** Chunks whose kind has a count above 0 and whose text has at least `minTokens` tokens. Sets of chunks no longer selected are deleted.
+4. **Redo.** A selected chunk's set is deleted and made again when it `FAILED` (failed sets are retried on every execution, as image and table descriptions are), when the refresh says so (`STALE`: another model or prompt version; `ALL`: written before the refresh was requested), or when it was asked for fewer questions than its count.
+5. **Trim.** A `DONE` set asked for more than its count keeps its first that-many questions, and records the count as asked for, so raising the count later regenerates it.
+6. **Reuse.** A chunk without a set gets a copy of the set of an earlier chunk of the same document with the same `embed_sha256`, model, and prompt version, when that set is `DONE` and was asked for at least the chunk's count. That many questions are copied, and `reused_from` names the source. A re-run of an unchanged document makes no chat calls. Chunks are rewritten by every step 30 attempt, so a refresh from step 30 or earlier finds sets only in earlier runs of the document, not in its own.
+7. **Generate.** The remaining chunks, each asking for its count, on virtual threads behind the generator's fair semaphore of `max-concurrent-calls` permits. Each set is written in one transaction as it returns: the set row and its questions, replacing any earlier set of the chunk.
 
 Deleting a question, by any of these paths or by deleting its chunk, deletes its `QUESTION` vectors in every space through the trigger `gata_chunk_questions_drop_vector`, so no vector outlives the question it was made from.
 
 **Errors.** A chat server that is down stops the step with Retry; finished sets stay. An unusable answer (cut off twice, invalid JSON, no usable question) is stored as a `FAILED` set with its time and tokens, and the step continues: the chunk is still found by its content. A run without a recorded extraction profile fails.
 
-**Progress and details.** One progress item per generated chunk. Details: extraction and question profile, model, prompt version, `perChunk`, chunks, selected, skipped by kind and by length, generated, failed, reused, kept, trimmed, redone (failed, refresh, too few), deleted unselected, questions stored, output tokens, model time, duration.
+**Progress and details.** One progress item per generated chunk. Details: extraction and question profile, model, prompt version, the count per kind, `minTokens`, where each setting came from (family, project, default, or recorded on the run), chunks, selected, skipped by kind and by length, generated, failed, reused, kept, trimmed, redone (failed, refresh, too few), deleted unselected, questions stored, output tokens, model time, duration.
 
 ### Prompt
 
@@ -158,7 +148,7 @@ Schema, built per call because `maxItems` is the requested count:
 }
 ```
 
-The prompt version is `PromptVersion.of(SYSTEM_PROMPT, EXAMPLES, USER_PROMPT, schemaWithoutCount, audience, examples)`. Selecting another question profile, or another version of it, changes the prompt version, so a `STALE` refresh from step 60 regenerates exactly the sets written with a different audience. The count is stored on the set, so changing `perChunk` is not a prompt change.
+The prompt version is `PromptVersion.of(SYSTEM_PROMPT, EXAMPLES, USER_PROMPT, schemaWithoutCount, audience, examples)`. Selecting another question profile, or another version of it, changes the prompt version, so a `STALE` refresh from step 60 regenerates exactly the sets written with a different audience. The count is stored on the set, so changing a count is not a prompt change.
 
 ### Question profiles
 
@@ -266,7 +256,7 @@ One row per chunk that was given questions.
 | `chunk_id` | `gata_chunks.id`, primary key, `ON DELETE CASCADE` |
 | `ingestion_run_id` | Copied from the chunk, for the step's queries |
 | `status` | `DONE` or `FAILED` |
-| `requested` | `perChunk` when the set was made |
+| `requested` | The chunk's count when the set was made |
 | `generated` | Questions stored |
 | `question_profile_id` | Question profile version whose audience the set was written for |
 | `model`, `prompt_version` | What made the set |
@@ -298,7 +288,7 @@ POST /api/v1/chunks/{chunkId}/question-preview?perChunk=10     YAML body: an uns
 GET  /api/v1/projects/{projectId}/question-preview/sample?perKind=6
 ```
 
-The first two return the questions the current model writes for the chunk, with the model, prompt version, time, prompt and output tokens, and the length of the model's reasoning, and store nothing. Without `profileId` the GET uses the project's selected profile; without `perChunk`, the count of the extraction profile the chunk's run recorded. Each response also says whether step 60 would generate for the chunk under that extraction profile and, if not, why (questions off, kind not selected, text below `minTokens`). The sample returns up to `perKind` random active chunks of each kind, because a plain random sample of a manual is mostly text and table rows.
+The first two return the questions the current model writes for the chunk, with the model, prompt version, time, prompt and output tokens, and the length of the model's reasoning, and store nothing. Without `profileId` the GET uses the project's selected profile; without `perChunk`, the count step 60 would ask for the chunk's kind, resolved from the run's extraction profile and the project's current settings. Each response also says whether step 60 would generate for the chunk and, if not, why (questions off, kind not selected or counted 0, text below `minTokens`), with the settings and where each comes from. The sample returns up to `perKind` random active chunks of each kind, because a plain random sample of a manual is mostly text and table rows.
 
 `scripts/preview-questions.ps1` previews a sample and writes the chunks, their passages, and their questions to a Markdown file with a checkbox per question, and the average time and output tokens per chunk. This is how a profile is tuned and a model judged before a collection is processed: try a draft on a few chunks with the POST, save the one that reads right, and select it.
 
@@ -310,7 +300,7 @@ A run that finished with step 60 off is caught up with a refresh:
 POST /api/v1/runs/{runId}/refresh?fromStep=60&mode=STALE
 ```
 
-The refresh runs steps 60, 70, and 100 again. Step 60 generates sets only for chunks that have none. Step 70 keeps every content vector and embeds only the new questions. The run stays the document's active run throughout, so its chunks stay searchable, and each question vector is searchable as soon as it is stored. The profile must have `perChunk` above 0 when the refresh runs.
+The refresh runs steps 60, 70, and 100 again. Step 60 generates sets only for chunks that have none. Step 70 keeps every content vector and embeds only the new questions. The run stays the document's active run throughout, so its chunks stay searchable, and each question vector is searchable as soon as it is stored. The resolved settings must have a count above 0 for some kind when the refresh runs.
 
 `POST /api/v1/projects/{projectId}/refresh?fromStep=60&mode=STALE` requests the refresh for the active run of every document in the project, so a collection gets its questions without a call per run. Each run is requested on its own, with the same checks as the single-run refresh. A document is skipped, with its reason, when it has no completed run yet, when its run is not `DONE` or `FAILED`, or when its document type's step list lacks `fromStep`; the other runs go ahead. The call answers 202 with the project, step, mode, the number of documents, the runs requested (run, document, file name) and the documents skipped (document, file name, run or null, reason). It answers 404 for an unknown or deleted project and 400 for `mode=NONE` or a step at or before parsing; `fromStep` has no default. Repeating the call later picks up the runs that were skipped as busy. The worker then processes the requested runs like any pending run, so a large project takes as long as its question generation does (hours per manual with a 31B model on one GPU).
 
@@ -353,7 +343,7 @@ score(chunk) = 1 / (k + contentRank) + w_question / (k + questionRank) + 1 / (k 
 
 A chunk absent from a list gets nothing from it. A chunk found by its content and its questions scores from both, so a question the chunk does not really answer cannot promote it alone.
 
-**Question retrieval.** One chunk has several questions, so the question list fetches `candidates × question-overfetch` rows and keeps each chunk once, at its best distance, before ranking:
+**Question retrieval.** One chunk has several questions, and a query near one of them is usually near several, so `ChunkSearchRepository.questions` fetches `candidates × question-overfetch` rows and keeps each chunk once, at its closest question, before ranking:
 
 ```sql
 WITH hits AS MATERIALIZED (
@@ -365,13 +355,23 @@ WITH hits AS MATERIALIZED (
       AND e.variant_no <= :maxQuestions
     ORDER BY e.embedding::halfvec(1024) <=> CAST(:query AS halfvec(1024))
     LIMIT :rows
+), best AS (
+    SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
+    FROM hits
+    ORDER BY chunk_id, distance, variant_no
 )
-SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
-FROM hits
-ORDER BY chunk_id, distance
+SELECT b.chunk_id, b.variant_no, b.distance, q.question
+FROM best b
+LEFT JOIN gata_chunk_questions q ON q.chunk_id = b.chunk_id AND q.question_no = b.variant_no
+ORDER BY b.distance, b.chunk_id
+LIMIT :chunks
 ```
 
-The caller orders by distance and keeps `candidates` chunks. The content query is the same with `variant = 'CONTENT'` and no grouping. `variant` is a literal in both, so each matches its own index.
+`hits` is materialized so the grouping cannot be pushed into the index scan. The question text is joined after the reduction, for the rows returned only. `ChunkSearchRepository.content` is the same scan with `variant = 'CONTENT'` and no grouping. `variant` is a literal in both, so each matches its own index. `hnsw.ef_search` is raised to the rows asked for, up to pgvector's limit of 1000.
+
+One query vector serves both retrievals: questions are embedded as documents, so the query meets them as it meets chunk text. With several query instructions among the searched projects, each instruction group is searched with its own vector and the groups' lists are merged by distance.
+
+**Candidates.** Each list contributes `k × candidates` chunks when it is fused (HYBRID, and VECTOR with questions) and `k` otherwise.
 
 **The weight.** With `rrfK` 60, a chunk found only through a question at rank 1 scores like content rank:
 
@@ -383,20 +383,38 @@ The caller orders by distance and keeps `candidates` chunks. The content query i
 | 0.5 | ~62 | Questions only reorder chunks that content search found |
 | 0 | — | The question scan does not run |
 
-**Modes.** `VECTOR` fuses the content and question lists; with weight 0 it is content distance alone. `KEYWORD` is unchanged. `HYBRID` fuses all three.
+**Modes.**
 
-**Results.** `SearchHit` carries `contentRank`, `questionRank`, `keywordRank`, and `matchedQuestion`, the text of the closest question, so a result shows how it was found.
+| Mode | Lists | `score` |
+|---|---|---|
+| `VECTOR` | Content and questions, fused | Fused reciprocal rank, higher is better |
+| `VECTOR`, weight 0 or no question found | Content | Cosine distance, lower is closer |
+| `KEYWORD` | Keywords | `ts_rank_cd` plus code matches |
+| `HYBRID` | Content, questions, keywords, fused (questions left out at weight 0) | Fused reciprocal rank |
+
+A project without questions therefore searches exactly as it did without them: no question is found, and `VECTOR` stays content distance.
+
+**Request.** `POST /api/v1/search` takes `questionWeight` (0 to 1, default `gata.search.question-weight`) and `maxQuestions` (1 to 20, default all) next to `query`, `projectIds`, `mode`, and `k`. The response states the `questionWeight` and `maxQuestions` it used.
+
+**Results.** `SearchHit` carries `contentRank`, `questionRank`, `keywordRank` (0 where the list did not rank the chunk), and `matchedQuestion`: the text of the chunk's closest question when the question list ranked it, so a result shows how it was found.
 
 ## Evaluation
 
-`POST /api/v1/search/evaluate` accepts `questionWeights` and `maxQuestions` lists and scores every combination from one retrieval per question:
+`POST /api/v1/search/evaluate` takes `questionWeights` and `maxQuestions` lists next to `modes`, and scores every setting of the grid they form:
 
 ```yaml
-questionWeights: [0, 0.8, 0.9, 1.0]
-maxQuestions: [5, 10]
+modes: [VECTOR, KEYWORD, HYBRID]
+questionWeights: [0, 0.8, 0.9, 1.0]   # default gata.search.question-weight; at most 8
+maxQuestions: [5, 10]                 # default 20, every stored question; at most 4
 ```
 
-Weight 0 is the content-only baseline. `maxQuestions: 5` measures what a tablet release with 5 questions per chunk would retrieve.
+A setting is named by its mode, weight, and count: `HYBRID w0.9 q10`. Weight 0 searches no questions, so it is one setting per mode (`VECTOR w0`, `HYBRID w0`) and is the content-only baseline; `KEYWORD` is one setting. The grid above has 15 settings.
+
+Each question of the set is retrieved once. The query is embedded once, content and keywords are read once at the hybrid candidate depth, and questions once per count, because a chunk's closest question among its first 5 is not its closest among all of them. Every setting is ranked from those lists, so all settings are compared on the same candidates. `maxQuestions: 5` measures what a tablet release with 5 questions per chunk would retrieve.
+
+The report has one summary per setting (hit rate at 1, 3, 5, 10 and k, MRR, questions missed), and for each question the rank of its first relevant chunk and the top 3 hits per setting, each with the generated question that matched it. The context records the grid, k, `rrfK`, the space, the query instruction hashes, and the chunker versions.
+
+`scripts/evaluate-search.ps1 -Set <file>` posts a set and saves `<date>-<name>.json` with the full report and `<date>-<name>.md` with a table of settings by MRR, each against its mode's weight 0, and the questions whose rank differs between the best question setting and content only, with the question that matched.
 
 ## Releases to GATA-CHAT
 

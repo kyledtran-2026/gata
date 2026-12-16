@@ -1,15 +1,17 @@
 package net.peaxy.gata.intake.extraction.profile;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.questions.settings.QuestionOverrides;
 import org.junit.jupiter.api.Test;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.util.EnumSet;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The {@code questions} section of extraction profiles. */
+/** The {@code questions} section of extraction profiles: the family layer of the question settings. */
 class ProfileParserQuestionsTest {
 
     private static final YAMLMapper YAML = new YAMLMapper();
@@ -22,11 +24,8 @@ class ProfileParserQuestionsTest {
             """;
 
     @Test
-    void aProfileWithoutTheSectionGetsTheDefaults() {
-        ExtractionProfile p = parse(BASE);
-
-        assertThat(p.questions()).isEqualTo(ExtractionProfile.Questions.DEFAULT);
-        assertThat(p.questions().enabled()).isTrue();
+    void aProfileWithoutTheSectionSetsNothing() {
+        assertThat(parse(BASE).questions()).isEqualTo(QuestionOverrides.NONE);
     }
 
     @Test
@@ -34,40 +33,39 @@ class ProfileParserQuestionsTest {
         ExtractionProfile p = parse(BASE + """
                 questions:
                   perChunk: 5
+                  perKind: {figure: 3, TABLE_DESCRIPTION: 0}
                   kinds: [text, table_rows]
                   minTokens: 60
                 """);
 
-        assertThat(p.questions()).isEqualTo(
-                new ExtractionProfile.Questions(5, EnumSet.of(ChunkKind.TEXT, ChunkKind.TABLE_ROWS), 60));
+        assertThat(p.questions()).isEqualTo(new QuestionOverrides(5,
+                Map.of(ChunkKind.FIGURE, 3, ChunkKind.TABLE_DESCRIPTION, 0),
+                EnumSet.of(ChunkKind.TEXT, ChunkKind.TABLE_ROWS), 60));
     }
 
     @Test
-    void keysLeftOutTakeTheirDefaults() {
-        ExtractionProfile p = parse(BASE + """
+    void keysLeftOutAreNotSet() {
+        QuestionOverrides q = parse(BASE + """
                 questions:
-                  perChunk: 15
-                """);
+                  perKind: {TABLE_DESCRIPTION: 2}
+                """).questions();
 
-        assertThat(p.questions().perChunk()).isEqualTo(15);
-        assertThat(p.questions().kinds()).isEqualTo(ExtractionProfile.Questions.DEFAULT.kinds());
-        assertThat(p.questions().minTokens()).isEqualTo(ExtractionProfile.Questions.DEFAULT.minTokens());
+        assertThat(q.perChunk()).isNull();
+        assertThat(q.kinds()).isNull();
+        assertThat(q.minTokens()).isNull();
+        assertThat(q.perKind()).containsExactly(Map.entry(ChunkKind.TABLE_DESCRIPTION, 2));
     }
 
     @Test
-    void perChunkZeroTurnsQuestionsOff() {
-        ExtractionProfile p = parse(BASE + """
+    void perChunkZeroIsKeptAsSet() {
+        assertThat(parse(BASE + """
                 questions:
                   perChunk: 0
-                  kinds: [TEXT]
-                """);
-
-        assertThat(p.questions()).isEqualTo(ExtractionProfile.Questions.OFF);
-        assertThat(p.questions().enabled()).isFalse();
+                """).questions().perChunk()).isZero();
     }
 
     @Test
-    void refusesAnEmptyKindListWithACount() {
+    void refusesAnEmptyKindList() {
         assertThatThrownBy(() -> parse(BASE + """
                 questions:
                   perChunk: 10
@@ -82,39 +80,37 @@ class ProfileParserQuestionsTest {
         assertThatThrownBy(() -> parse(BASE + """
                 questions:
                   perChunk: 21
+                  perKind: {PICTURE: 3, FIGURE: 30, TEXT: null}
                   kinds: [TEXT, PARAGRAPH]
                   minTokens: -1
                   count: 3
                 """))
                 .isInstanceOfSatisfying(ExtractionProfileException.Invalid.class, e -> assertThat(e.problems())
                         .containsExactlyInAnyOrder(
-                                "questions.count: unknown key; allowed: [kinds, minTokens, perChunk]",
+                                "questions.count: unknown key; allowed: [kinds, minTokens, perChunk, perKind]",
                                 "questions.perChunk: must be between 0 and 20",
+                                "questions.perKind.PICTURE: 'PICTURE' is not one of "
+                                        + "[TEXT, TABLE_DESCRIPTION, TABLE_ROWS, DRAWING, FIGURE]",
+                                "questions.perKind.FIGURE: must be between 0 and 20",
+                                "questions.perKind.TEXT: must be a whole number",
                                 "questions.kinds[1]: 'PARAGRAPH' is not one of "
                                         + "[TEXT, TABLE_DESCRIPTION, TABLE_ROWS, DRAWING, FIGURE]",
                                 "questions.minTokens: must be between 0 and 8192"));
     }
 
     @Test
-    void theRecordRefusesValuesTheParserWouldRefuse() {
-        assertThatThrownBy(() -> new ExtractionProfile.Questions(21, EnumSet.of(ChunkKind.TEXT), 0))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ExtractionProfile.Questions(5, EnumSet.of(ChunkKind.TEXT), -1))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void theBuiltinsStateTheDefaults() {
+    void theBuiltinsSetNoQuestionSettings() {
+        // A built-in that set counts would win over every project's settings, since a family comes first.
         BuiltinProfiles.load(YAML).values().forEach(b ->
-                assertThat(b.profile().questions()).as(b.name()).isEqualTo(ExtractionProfile.Questions.DEFAULT));
+                assertThat(b.profile().questions()).as(b.name()).isEqualTo(QuestionOverrides.NONE));
     }
 
     @Test
-    void theShorterConstructorsUseTheDefaults() {
+    void theShorterConstructorsSetNothing() {
         ExtractionProfile p = parse(BASE);
         ExtractionProfile withoutTables = new ExtractionProfile(p.name(), p.description(), p.structure(), p.chunking());
 
-        assertThat(withoutTables.questions()).isEqualTo(ExtractionProfile.Questions.DEFAULT);
+        assertThat(withoutTables.questions()).isEqualTo(QuestionOverrides.NONE);
     }
 
     private static ExtractionProfile parse(String yaml) {

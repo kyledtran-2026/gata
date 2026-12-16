@@ -3,13 +3,16 @@ package net.peaxy.gata.intake.questions.step;
 import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
+import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import net.peaxy.gata.intake.questions.step.QuestionPlan.StoredSet;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,8 +23,8 @@ import java.util.stream.Collectors;
 
 /**
  * SQL for step 60: gata_chunk_question_sets, gata_chunk_questions, and the run's recorded question
- * profile. Deleting a set deletes its questions (foreign key) and their vectors (trigger
- * gata_chunk_questions_drop_vector), so no method here has to remember the vectors.
+ * profile and settings. Deleting a set deletes its questions (foreign key) and their vectors
+ * (trigger gata_chunk_questions_drop_vector), so no method here has to remember the vectors.
  *
  * <p>Lists of ids are bound as one Postgres array literal and cast in SQL, as in
  * ChunkSearchRepository: a collection parameter would be expanded into one placeholder per id.
@@ -29,8 +32,13 @@ import java.util.stream.Collectors;
 @Repository
 public class QuestionRepository {
 
-    /** What step 60 needs about its run. */
-    public record RunInfo(UUID projectId, @Nullable UUID extractionProfileId, @Nullable UUID questionProfileId) {
+    /**
+     * What step 60 needs about its run.
+     *
+     * @param questionSettings the settings an earlier execution recorded; null before the first
+     */
+    public record RunInfo(UUID projectId, @Nullable UUID extractionProfileId, @Nullable UUID questionProfileId,
+                          @Nullable QuestionSettings questionSettings) {
     }
 
     /** A chunk of the run, before its tokens are counted. */
@@ -42,22 +50,29 @@ public class QuestionRepository {
     }
 
     private final JdbcClient jdbc;
+    private final JsonMapper json;
 
-    public QuestionRepository(JdbcClient jdbc) {
+    public QuestionRepository(JdbcClient jdbc, JsonMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
     }
 
     public Optional<RunInfo> run(UUID runId) {
         return jdbc.sql("""
-                        SELECT d.project_id, r.extraction_profile_id, r.question_profile_id
+                        SELECT d.project_id, r.extraction_profile_id, r.question_profile_id,
+                               r.question_settings::text AS question_settings
                         FROM gata_ingestion_runs r
                         JOIN gata_document_versions v ON v.id = r.version_id
                         JOIN gata_documents d ON d.id = v.document_id
                         WHERE r.id = :runId
                         """)
                 .param("runId", runId)
-                .query((rs, n) -> new RunInfo(rs.getObject("project_id", UUID.class),
-                        rs.getObject("extraction_profile_id", UUID.class), rs.getObject("question_profile_id", UUID.class)))
+                .query((rs, n) -> {
+                    String settings = rs.getString("question_settings");
+                    return new RunInfo(rs.getObject("project_id", UUID.class),
+                            rs.getObject("extraction_profile_id", UUID.class), rs.getObject("question_profile_id", UUID.class),
+                            settings == null ? null : json.readValue(settings, QuestionSettings.class));
+                })
                 .optional();
     }
 
@@ -71,6 +86,23 @@ public class QuestionRepository {
                 .param("runId", runId)
                 .param("workerId", workerId)
                 .param("profileId", profileId)
+                .update() == 1;
+    }
+
+    /**
+     * Records the resolved question settings the run's sets are made with, so a retry or a FAILED
+     * refresh uses the same counts even if the project's settings change in between; false if the
+     * lease is lost.
+     */
+    public boolean setRunQuestionSettings(UUID runId, String workerId, QuestionSettings settings) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET question_settings = CAST(:settings AS jsonb)
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("settings", json.writeValueAsString(settings))
                 .update() == 1;
     }
 
@@ -126,40 +158,46 @@ public class QuestionRepository {
     }
 
     /**
-     * Cuts the given DONE sets to their first {@code perChunk} questions, the most likely ones, and
-     * records the new count as asked for, so raising perChunk later regenerates them instead of
-     * taking them as complete.
+     * Cuts DONE sets to their first questions, the most likely ones: each to the count given for its
+     * chunk. The new count is recorded as asked for, so raising it later regenerates the set instead
+     * of taking it as complete. One pair of statements per distinct count, so a run with three kinds
+     * costs six statements, whatever the number of sets.
      */
     @Transactional
-    public int trim(Collection<UUID> chunkIds, int perChunk) {
-        if (chunkIds.isEmpty()) {
-            return 0;
+    public int trim(Map<UUID, Integer> counts) {
+        int trimmed = 0;
+        Map<Integer, List<UUID>> byCount = counts.entrySet().stream().collect(Collectors.groupingBy(Map.Entry::getValue,
+                Collectors.mapping(Map.Entry::getKey, Collectors.toList())));
+        for (Map.Entry<Integer, List<UUID>> group : byCount.entrySet()) {
+            String ids = ids(group.getValue());
+            int keep = group.getKey();
+            jdbc.sql("DELETE FROM gata_chunk_questions WHERE chunk_id = ANY (CAST(:ids AS uuid[])) AND question_no > :keep")
+                    .param("ids", ids)
+                    .param("keep", keep)
+                    .update();
+            trimmed += jdbc.sql("""
+                            UPDATE gata_chunk_question_sets
+                            SET requested = :keep, generated = least(generated, :keep)
+                            WHERE chunk_id = ANY (CAST(:ids AS uuid[])) AND status = 'DONE'
+                            """)
+                    .param("ids", ids)
+                    .param("keep", keep)
+                    .update();
         }
-        String ids = ids(chunkIds);
-        jdbc.sql("DELETE FROM gata_chunk_questions WHERE chunk_id = ANY (CAST(:ids AS uuid[])) AND question_no > :perChunk")
-                .param("ids", ids)
-                .param("perChunk", perChunk)
-                .update();
-        return jdbc.sql("""
-                        UPDATE gata_chunk_question_sets
-                        SET requested = :perChunk, generated = least(generated, :perChunk)
-                        WHERE chunk_id = ANY (CAST(:ids AS uuid[])) AND status = 'DONE'
-                        """)
-                .param("ids", ids)
-                .param("perChunk", perChunk)
-                .update();
+        return trimmed;
     }
 
     /**
      * Copies sets to the given chunks from an earlier chunk of the same document with the same text
      * (embed_sha256), written by the same model and prompt version and asked for at least
-     * {@code perChunk} questions; the newest when there are several. The copy keeps the first
-     * {@code perChunk} questions. Two statements in one transaction: the sets, then their questions.
+     * {@code count} questions; the newest when there are several. The copy keeps the first
+     * {@code count} questions. Two statements in one transaction: the sets, then their questions.
+     * Called once per count, since chunks of different kinds ask for different counts.
      *
      * @return chunks that received a set
      */
     @Transactional
-    public List<UUID> copyReusable(UUID runId, Collection<UUID> chunkIds, int perChunk, String model,
+    public List<UUID> copyReusable(UUID runId, Collection<UUID> chunkIds, int count, String model,
                                    String promptVersion, UUID profileId) {
         if (chunkIds.isEmpty()) {
             return List.of();
@@ -167,8 +205,8 @@ public class QuestionRepository {
         List<UUID> copied = jdbc.sql("""
                         INSERT INTO gata_chunk_question_sets (chunk_id, ingestion_run_id, status, question_profile_id,
                             requested, generated, model, prompt_version, reused_from)
-                        SELECT DISTINCT ON (c.id) c.id, :runId, 'DONE', :profileId, :perChunk,
-                               least(s.generated, :perChunk), s.model, s.prompt_version, s.chunk_id
+                        SELECT DISTINCT ON (c.id) c.id, :runId, 'DONE', :profileId, :count,
+                               least(s.generated, :count), s.model, s.prompt_version, s.chunk_id
                         FROM gata_chunks c
                         JOIN gata_chunks earlier
                           ON earlier.document_id = c.document_id
@@ -177,14 +215,14 @@ public class QuestionRepository {
                         JOIN gata_chunk_question_sets s ON s.chunk_id = earlier.id
                         WHERE c.id = ANY (CAST(:ids AS uuid[]))
                           AND s.status = 'DONE' AND s.model = :model AND s.prompt_version = :promptVersion
-                          AND s.requested >= :perChunk
+                          AND s.requested >= :count
                           AND NOT EXISTS (SELECT 1 FROM gata_chunk_question_sets x WHERE x.chunk_id = c.id)
                         ORDER BY c.id, s.created DESC
                         RETURNING chunk_id
                         """)
                 .param("runId", runId)
                 .param("ids", ids(chunkIds))
-                .param("perChunk", perChunk)
+                .param("count", count)
                 .param("model", model)
                 .param("promptVersion", promptVersion)
                 .param("profileId", profileId)
@@ -195,22 +233,24 @@ public class QuestionRepository {
                             INSERT INTO gata_chunk_questions (chunk_id, question_no, question, question_sha256)
                             SELECT s.chunk_id, q.question_no, q.question, q.question_sha256
                             FROM gata_chunk_question_sets s
-                            JOIN gata_chunk_questions q ON q.chunk_id = s.reused_from AND q.question_no <= :perChunk
+                            JOIN gata_chunk_questions q ON q.chunk_id = s.reused_from AND q.question_no <= :count
                             WHERE s.chunk_id = ANY (CAST(:ids AS uuid[]))
                             """)
                     .param("ids", ids(copied))
-                    .param("perChunk", perChunk)
+                    .param("count", count)
                     .update();
         }
-        return copied;
+        return new ArrayList<>(copied);
     }
 
     /**
      * Stores what the model gave for one chunk, replacing any set it has. One transaction, so a
      * set is never visible without its questions.
+     *
+     * @param requested the count asked of the model for this chunk's kind
      */
     @Transactional
-    public void store(UUID runId, UUID chunkId, UUID profileId, int perChunk, QuestionGenerator.Outcome outcome) {
+    public void store(UUID runId, UUID chunkId, UUID profileId, int requested, QuestionGenerator.Outcome outcome) {
         deleteSets(List.of(chunkId));
         switch (outcome) {
             case QuestionGenerator.Result r -> {
@@ -224,7 +264,7 @@ public class QuestionRepository {
                         .param("chunkId", chunkId)
                         .param("runId", runId)
                         .param("profileId", profileId)
-                        .param("requested", perChunk)
+                        .param("requested", requested)
                         .param("generated", r.questions().size())
                         .param("model", r.model())
                         .param("promptVersion", r.promptVersion())
@@ -256,7 +296,7 @@ public class QuestionRepository {
                     .param("chunkId", chunkId)
                     .param("runId", runId)
                     .param("profileId", profileId)
-                    .param("requested", perChunk)
+                    .param("requested", requested)
                     .param("model", f.model())
                     .param("promptVersion", f.promptVersion())
                     .param("durationMs", (int) Math.min(Integer.MAX_VALUE, f.durationMs()))

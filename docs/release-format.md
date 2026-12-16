@@ -52,7 +52,7 @@ files/images/<sha256>.<ext>
 
 - **Zip.** Zip64 where needed. `.ndjson` and `.json` entries are deflated. Vectors, images and source files do not compress, so they are deflated at level 0: their bytes are carried unchanged in stored blocks, and the entry can be written while it is streamed, without knowing its CRC beforehand. Readers open the package with random access, so entry order carries no meaning. Every entry carries the same fixed time, so equal content gives an identical package.
 - **Order of records.** Sections, chunks and images are grouped by document; sections are numbered from 0 and chunks from ordinal 1 without gaps; questions and chunk-image links follow the order of `chunks.ndjson`, numbered from 1 per chunk.
-- **NDJSON.** UTF-8, one JSON object per line, `\n` line ends, no blank lines. Field names are camelCase. Unknown fields are ignored (section 9).
+- **NDJSON.** UTF-8, one JSON object per line, `\n` line ends, no blank lines. Field names are camelCase. Unknown fields are ignored (section 10).
 - **Ids** are lowercase UUID strings. **Times** are ISO-8601 instants in UTC. **Page indexes** are 0-based.
 - **Paths** inside the package use `/`, are relative, and contain no `..` segment. A reader refuses any other path.
 
@@ -221,7 +221,7 @@ GATA-IN refuses a whole bundle that names a release it did not build, or a relea
 GATA-CHAT takes these steps in order and stops at the first failure:
 
 1. Verify `manifest.sig`, or accept an unsigned package as section 5 allows.
-2. Check `format` and `formatVersion` (section 9), and that `channel` is one the install accepts.
+2. Check `format` and `formatVersion` (section 10), and that `channel` is one the install accepts.
 3. Check every entry against `files`, and every count against the records and vector file sizes.
 4. Run the canaries against the local embedding server, built from `querySpec`; every cosine must be at least `minCanaryCosine`.
 5. Build a new store from the package. The loaded release stays in service meanwhile.

@@ -1,6 +1,6 @@
 # API key management and tenant access
 
-Plan for customer and project API keys, and for the checks that limit every admin endpoint to what the calling key may reach. It completes the access model in `claude/tenancy-readiness.md`. Sync keys (`claude/release-plan.md`) stay a separate credential with their own filter chain, and nothing here changes them.
+Customer and project API keys, and the checks that limit every admin endpoint to what the calling key may reach. Together with `claude/tenancy-readiness.md` this is GATA-IN's access model. Sync keys (`release-format.md`, section 9, and `claude/release-operations.md`) are a separate credential with their own filter chain.
 
 ## Decisions
 
@@ -27,7 +27,7 @@ Plan for customer and project API keys, and for the checks that limit every admi
 | `Project` `READ` | `READ` only, else 403 | `READ` only, else 403 | 404 | `READ` only; customer operations 403 | 404 |
 | `Project` `WRITE` | `READ` only, else 403 | `READ` only, else 403 | 404 | allow; customer operations 403 | 404 |
 
-## Step 1. Schema: `V1_34__api-keys.sql`
+## Schema: `V1_34__api-keys.sql`
 
 Idempotent, with a COMMENT on every table and column, as every migration.
 
@@ -78,11 +78,11 @@ Constraints and indexes:
 | `details` | `JSONB NOT NULL DEFAULT '{}'` | For example the fields an update changed, or the method and path of a refused request |
 | `created` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | |
 
-`REFUSED_*` and `PLATFORM_USED` are written at most once per key per `event-resolution`, so a client retrying with a revoked key, or a script using the platform key in a loop, does not flood the table. Request logs carry every call (step 3).
+`REFUSED_*` and `PLATFORM_USED` are written at most once per key per `event-resolution`, so a client retrying with a revoked key, or a script using the platform key in a loop, does not flood the table. Request logs carry every call (see *Authentication*).
 
 *Why a table and not only logs:* after a compromise, the first questions are when the key was created, by whom, when it was revoked and whether it was tried afterwards. Those answers should survive log retention and be queryable by `key_id`.
 
-## Step 2. Keys, principals and the policy
+## Keys, principals and the policy
 
 Package `net.peaxy.gata.intake.security`.
 
@@ -163,7 +163,7 @@ public final class AccessPolicy {
 
 *Why nested exhaustive switches:* a new scope or owner kind fails to compile here until every combination has a decision.
 
-## Step 3. Authentication
+## Authentication
 
 ### Configured platform keys
 
@@ -176,7 +176,7 @@ public final class AccessPolicy {
 `ApiKeyAuthenticator` holds the rules and depends only on the `ApiKeyStore` interface (implemented by `ApiKeyRepository`), so it is unit-tested with an in-memory store. The filter only moves its result into the security context. For each request with an `X-API-Key` header:
 
 1. Hash the presented value once.
-2. Compare it in constant time with every configured hash, without stopping at the first match, as now. A match sets `Platform(ref)` and records `PLATFORM_USED` (throttled).
+2. Compare it in constant time with every configured hash, without stopping at the first match. A match sets `Platform(ref)` and records `PLATFORM_USED` (throttled).
 3. Otherwise, if the value starts with `gak_`, look the hash up in one query:
 
    ```sql
@@ -196,7 +196,7 @@ public final class AccessPolicy {
    - Otherwise set `Customer` or `Project` and update `last_used_at` if the last write is older than `last-used-resolution`.
 4. Put `keyRef` in the MDC for the request and remove it in `finally`, so every log line of the request names the key.
 
-Every refusal gets the same 401 problem document as today. The response doesn't say whether the key was unknown, revoked or expired. The event table says it for operators.
+Every refusal gets the same 401 problem document. The response doesn't say whether the key was unknown, revoked or expired. The event table says it for operators.
 
 When the caller's key expires within `expiry-warning`, the response carries `Gata-Key-Expires: <ISO instant>`, so tools can warn before they break.
 
@@ -230,7 +230,7 @@ public class CurrentCaller {
 | `last-used-resolution` | `PT1M` | Smallest interval between `last_used_at` writes for one key |
 | `event-resolution` | `PT1M` | Smallest interval between throttled events for one key |
 
-## Step 4. Authorization framework
+## Authorization framework
 
 ### Annotations
 
@@ -322,7 +322,7 @@ For services and `@Unscoped` handlers:
 - `scope(@Nullable UUID customerId, @Nullable UUID projectId)` returns a `Scope(@Nullable UUID customerId, @Nullable UUID projectId)` for list queries, where a null field does not restrict. Requested ids are checked first. For a `Customer` key the customer is fixed to its own; for a `Project` key the project is fixed to its own. A platform key gets what it asked for, or no restriction.
 - `reach()` returns the caller's own `Scope` without a database call, for lists that take no filters.
 
-## Step 5. Annotate every endpoint
+## Endpoint annotations
 
 `AccessRegistryTest` walks `RequestMappingHandlerMapping`. It fails when a handler under `/api/` has no access annotation or more than one, and when an `@Access.param` names a path variable the mapping doesn't have. `/api/v1/sync/**` is excluded, because its own filter chain decides it.
 
@@ -381,7 +381,7 @@ For services and `@Unscoped` handlers:
 | `ReleaseController` | `GET /projects/{projectId}/releases` | `@Access(PROJECT, projectId, READ)` |
 | | `POST /projects/{projectId}/releases`, `PUT …/evaluation-set` | `@Access(PROJECT, projectId, WRITE)` |
 | | `GET /releases/{id}`, `…/manifest`, `…/package` | `@Access(RELEASE, id, READ)` |
-| | `POST /releases/{id}/publish`, `/retire`, `/recall`, `DELETE /releases/{id}` | `@Access(RELEASE, id, WRITE)` |
+| | `POST /releases/{id}/publish`, `/retire`, `DELETE /releases/{id}` | `@Access(RELEASE, id, WRITE)` |
 | | `PUT /documents/{documentId}/release-required` | `@Access(DOCUMENT, documentId, WRITE)` |
 | `FeedbackController` | `POST /feedback` | `@Unscoped(WRITE)`: the bundle's release decides the project; checked before anything is stored |
 | | `GET /releases/{id}/feedback/summary` | `@Access(RELEASE, id, READ)` |
@@ -399,11 +399,11 @@ For services and `@Unscoped` handlers:
 
 A new controller gets its row in this table in the same change. The registry test makes that unavoidable.
 
-## Step 6. Lists, bodies and uploads
+## Lists, bodies and uploads
 
 What the path can't carry, `AccessGuard` handles in the service or handler:
 
-| Where | Change |
+| Where | How |
 |---|---|
 | `CustomerService.list` | A tenant key gets a list of one, its own customer, from `AccessGuard.reach()`, which makes no database call. A name filter finds another customer's name as nothing |
 | `ProjectService.list` | A project key gets its project only, from `reach().projectId()` |
@@ -414,7 +414,7 @@ What the path can't carry, `AccessGuard` handles in the service or handler:
 | `FeedbackImportService.sideload` | Takes a `Consumer<UUID>` that receives the bundle's project after the bundle is verified and validated, and before the transaction, so a refused bundle stores nothing. The controller passes `projectId -> guard.requireProject(projectId, WRITE)`. The sync path keeps `importBundle` with its sync-key project check |
 | Profile ids in bodies and parameters | Ingestion settings candidates, document profile, question profile selection, question and extraction preview `profileId`: all go through the existing `requireVisible(profileId, customerId)`. Each call site gets a MockMvc case with another customer's profile id |
 
-## Step 7. Key administration API
+## Key administration API
 
 Package `net.peaxy.gata.intake.security.keys`. `ApiKeyController` serves `/api/v1/customers/{customerId}/api-keys`. `ApiKeyService` enforces D4–D7 and depends only on the `ApiKeyAdminStore` interface, which `ApiKeyAdminRepository` implements, so its rules are unit-tested against an in-memory store.
 
@@ -455,7 +455,7 @@ Keys of a soft-deleted customer or project are left out of every read, as their 
 
 Scope, level, expiry and project can't be changed after creation. A key with different power is a new key, so a key's history always describes one set of permissions.
 
-## Step 8. Tests
+## Tests
 
 | Test | What it proves |
 |---|---|
@@ -476,32 +476,14 @@ The `@WebMvcTest` classes share `AccessTestConfig`, which imports the security c
 
 Not covered by a test of its own: a foreign `profileId` in the bodies that take one (ingestion settings candidates, document profile, question profile selection, question and extraction preview). Each call site goes through `requireVisible(profileId, customerId)`; a test needs those services with their repositories, so it belongs with their integration tests.
 
-## Step 9. Documentation and tools
+## Related documents and tools
 
-- `claude/tenancy-readiness.md`: R5 describes the implemented principal; API keys and their events are tenant tables; the access tests are among the checks; the shared-tenancy work is fairness and the single-customer setting.
-- `claude/dev-runbook.md`: section 2 uses a platform key and points to `scripts/new-api-key.ps1`. Section 12 calls `whoami`, creates a customer key with the platform key and a read-only project key with the customer key, shows what the project key may do and what 401, 403 and 404 mean, lists keys and those about to expire, revokes a key and reads its events, rotates stored and platform keys, and lists the platform keys.
-- `env.example`: `GATA_API_KEYS` with both entry forms explained, and `GATA_KEYS_DEFAULT_LIFETIME` and `GATA_KEYS_MAX_LIFETIME`.
+- `claude/dev-runbook.md`: section 2 uses a platform key; section 12 covers `whoami`, creating customer and project keys, what 401, 403 and 404 mean, keys about to expire, revocation and events, and rotating stored and platform keys.
+- `env.example`: `GATA_API_KEYS` with both entry forms, `GATA_KEYS_DEFAULT_LIFETIME` and `GATA_KEYS_MAX_LIFETIME`.
 - `scripts/new-api-key.ps1`: prints a new `gpk_` platform key and its `sha256:` line, and explains rotation. Runs on Windows PowerShell 5.1.
-- `claude/release-operations.md`: release endpoints take a key that reaches the project, `WRITE` for changes; creating and revoking sync keys needs a customer key or a platform key; a sideloaded feedback bundle needs a `WRITE` key that reaches its project.
+- `claude/release-operations.md`: which keys the release, sync-key and feedback endpoints need.
 
-## Order and size
-
-Each step is deployable alone. Configured keys reach everything throughout, so the scripts and runbook keep working. No stored key can exist until step 7 adds the create endpoint, by which time every endpoint is annotated and tested.
-
-| Order | Work | Days |
-|---|---|---|
-| 1 | Step 1: migration | 0.5 |
-| 2 | Step 2: `ApiKeys`, `ApiPrincipal`, `Owner`, `AccessPolicy` and their unit tests | 0.5 |
-| 3 | Step 3: filter, configured key hashes, `CurrentCaller`, MDC, events | 1 |
-| 4 | Step 4: annotations, `TenantResolver`, interceptor, exceptions, `AccessGuard` | 1 |
-| 5 | Step 5: annotate every controller, `AccessRegistryTest` | 1 |
-| 6 | Step 6: lists, bodies, feedback upload | 1 |
-| 7 | Step 7: key administration, `whoami`, platform key inventory | 1 |
-| 8 | Step 8: MockMvc matrix and the remaining integration tests | 1 |
-| 9 | Step 9: documentation and script | 0.5 |
-| | **Total** | **7.5** |
-
-## Done when
+## Guarantees
 
 - A customer key manages its projects, uploads, syncs, searches and releases them, creates and revokes keys within D4–D6, and gets 404 for every id of another customer through every endpoint.
 - A project key reaches only its project, never creates a key or a sync key, and gets 404 for sibling projects.

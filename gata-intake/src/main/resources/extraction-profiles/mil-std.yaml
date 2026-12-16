@@ -75,10 +75,7 @@ chunking:
   exclude: [NAVIGATION, DECORATIVE_IMAGES]
   tableInlineMaxRows: 30
 
-# Hypothetical questions (step 60). Who asks is the project's question profile; this says how
-# many questions each chunk gets. Parts-list rows (TABLE_ROWS) and drawing title blocks (DRAWING)
-# get none: they are found by part number through keyword search. perChunk: 0 turns questions off.
-questions:
-  perChunk: 10
-  kinds: [TEXT, FIGURE, TABLE_DESCRIPTION]
-  minTokens: 40
+# Hypothetical questions (step 60): no questions section, so each project's question settings,
+# then the defaults, decide the counts. The defaults already leave out parts-list rows
+# (TABLE_ROWS) and drawing title blocks (DRAWING), which are found by part number through keyword
+# search. A family that needs other counts states only those in its own profile.

@@ -30,6 +30,8 @@
 		<revision>0.0.1-SNAPSHOT</revision>
 		<java.version>25</java.version>
 		<!-- Not managed by Spring Boot. Check Maven Central for newer releases. -->
+		<springdoc.version>3.1.1</springdoc.version>
+		<therapi.version>0.15.0</therapi.version>
 		<aws-sdk.version>2.54.2</aws-sdk.version>
 		<poi.version>6.0.0</poi.version>
 		<commons-csv.version>1.14.1</commons-csv.version>
@@ -117,6 +119,22 @@
 				<groupId>com.tngtech.archunit</groupId>
 				<artifactId>archunit</artifactId>
 				<version>${archunit.version}</version>
+			</dependency>
+
+			<dependency>
+				<groupId>org.springdoc</groupId>
+				<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+				<version>${springdoc.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.github.therapi</groupId>
+				<artifactId>therapi-runtime-javadoc</artifactId>
+				<version>${therapi.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.github.therapi</groupId>
+				<artifactId>therapi-runtime-javadoc-scribe</artifactId>
+				<version>${therapi.version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>

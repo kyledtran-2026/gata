@@ -3,11 +3,14 @@ package net.peaxy.gata.intake.extraction.profile;
 import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.intake.extraction.structure.AdmonitionKind;
 import net.peaxy.gata.intake.extraction.structure.SectionKind;
+import net.peaxy.gata.intake.questions.settings.QuestionOverrides;
+import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -76,7 +79,7 @@ public final class ProfileParser {
             ExtractionProfile.Structure structure = structure(root.get("structure"));
             ExtractionProfile.Tables tables = tables(root.get("tables"));
             ExtractionProfile.Chunking chunking = chunking(root.get("chunking"));
-            ExtractionProfile.Questions questions = questions(root.get("questions"));
+            QuestionOverrides questions = questions(root.get("questions"));
             return new ExtractionProfile(name, description, structure, tables, chunking, questions);
         }
 
@@ -210,29 +213,51 @@ public final class ProfileParser {
         }
 
         /**
-         * The section and each of its keys are optional; whatever is left out takes the value of
-         * {@link ExtractionProfile.Questions#DEFAULT}, so a profile written before questions
-         * existed gets the defaults. {@code perChunk: 0} turns questions off; an empty kind list
-         * with a count above 0 is refused, because it would also turn them off without saying so.
+         * The family's own question settings. The section and each key are optional, and nothing
+         * left out gets a value here: the project's settings and then the defaults fill it in at
+         * step 60 ({@code QuestionSettings.resolve}), so a family states only where it really
+         * differs. {@code perChunk: 0} turns questions off for the family; an empty kind list is
+         * refused, because it would also turn them off without saying so.
          */
-        ExtractionProfile.Questions questions(@Nullable Object node) {
+        QuestionOverrides questions(@Nullable Object node) {
             String p = "questions";
-            ExtractionProfile.Questions d = ExtractionProfile.Questions.DEFAULT;
             if (node == null) {
-                return d;
+                return QuestionOverrides.NONE;
             }
-            Map<String, Object> m = object(node, p, Set.of("perChunk", "kinds", "minTokens"));
-            int perChunk = orDefault(integer(m.get("perChunk"), p + ".perChunk", 0,
-                    ExtractionProfile.Questions.MAX_PER_CHUNK), d.perChunk());
-            Set<ChunkKind> kinds = m.containsKey("kinds")
-                    ? enumSet(m.get("kinds"), p + ".kinds", ChunkKind.class)
-                    : d.kinds();
-            int minTokens = orDefault(integer(m.get("minTokens"), p + ".minTokens", 0, 8192), d.minTokens());
+            Map<String, Object> m = object(node, p, Set.of("perChunk", "perKind", "kinds", "minTokens"));
+            Integer perChunk = integer(m.get("perChunk"), p + ".perChunk", 0, QuestionSettings.MAX_PER_CHUNK);
+            Map<ChunkKind, Integer> perKind = perKind(m.get("perKind"), p + ".perKind");
+            Set<ChunkKind> kinds = m.containsKey("kinds") ? enumSet(m.get("kinds"), p + ".kinds", ChunkKind.class) : null;
+            Integer minTokens = integer(m.get("minTokens"), p + ".minTokens", 0, QuestionSettings.MAX_MIN_TOKENS);
             // Only an empty list: a list of unknown kinds already has a problem for each entry.
-            if (perChunk > 0 && m.get("kinds") instanceof List<?> listed && listed.isEmpty()) {
+            if (m.get("kinds") instanceof List<?> listed && listed.isEmpty()) {
                 problem(p + ".kinds", "must name at least one chunk kind; set perChunk: 0 to turn questions off");
+                kinds = null;
+            } else if (kinds != null && kinds.isEmpty()) {
+                kinds = null; // every entry was unknown and has its problem; the record refuses an empty set
             }
-            return perChunk == 0 ? ExtractionProfile.Questions.OFF : new ExtractionProfile.Questions(perChunk, kinds, minTokens);
+            return new QuestionOverrides(perChunk, perKind, kinds, minTokens);
+        }
+
+        /** "perKind: {FIGURE: 5, TABLE_DESCRIPTION: 4}": kind names as in {@code kinds}, counts 0 to 20. */
+        Map<ChunkKind, Integer> perKind(@Nullable Object node, String p) {
+            if (node == null) {
+                return Map.of();
+            }
+            Map<ChunkKind, Integer> out = new EnumMap<>(ChunkKind.class);
+            objectAnyKeys(node, p).forEach((key, value) -> {
+                String at = p + "." + key;
+                ChunkKind kind = parseEnum(key, at, ChunkKind.class);
+                if (value == null) {
+                    problem(at, "must be a whole number");
+                    return;
+                }
+                Integer n = integer(value, at, 0, QuestionSettings.MAX_PER_CHUNK);
+                if (kind != null && n != null) {
+                    out.put(kind, n);
+                }
+            });
+            return out;
         }
 
         // ------------------------------------------------------------ primitives

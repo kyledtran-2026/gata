@@ -1,12 +1,12 @@
 package net.peaxy.gata.intake.questions;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
-import net.peaxy.gata.intake.extraction.profile.ExtractionProfile;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.LlmService.Completion;
 import net.peaxy.gata.intake.questions.profile.QuestionProfile;
+import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -106,14 +106,14 @@ public class QuestionGenerator {
     }
 
     /**
-     * @param perChunk questions asked for, 1 to {@link ExtractionProfile.Questions#MAX_PER_CHUNK}
+     * @param perChunk questions asked for, 1 to {@link QuestionSettings#MAX_PER_CHUNK}
      * @return the questions; a {@link Failure} when the model's answer is unusable
      * @throws LlmException.Unavailable when the chat server is unavailable
      * @throws CancellationException    when the thread is interrupted while waiting for a permit
      */
     public Outcome generate(Input input, QuestionProfile profile, int perChunk) {
-        if (perChunk < 1 || perChunk > ExtractionProfile.Questions.MAX_PER_CHUNK) {
-            throw new IllegalArgumentException("perChunk must be between 1 and " + ExtractionProfile.Questions.MAX_PER_CHUNK);
+        if (perChunk < 1 || perChunk > QuestionSettings.MAX_PER_CHUNK) {
+            throw new IllegalArgumentException("perChunk must be between 1 and " + QuestionSettings.MAX_PER_CHUNK);
         }
         if (input.text() == null || input.text().isBlank()) {
             throw new IllegalArgumentException("The chunk has no text to ask about");

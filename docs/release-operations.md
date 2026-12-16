@@ -1,6 +1,6 @@
 # Releases: operating GATA-IN
 
-How to build, publish and ship releases to GATA-CHAT installs, and how feedback comes back. The format itself is `claude/release-format.md`; the code is described in `claude/modules.md`.
+How to build, publish and ship releases to GATA-CHAT installs, and how feedback comes back. The format itself is `release-format.md`; the code is described in `claude/modules.md`.
 
 ## Setup
 

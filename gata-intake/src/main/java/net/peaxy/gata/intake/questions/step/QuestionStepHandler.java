@@ -1,7 +1,6 @@
 package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
-import net.peaxy.gata.intake.extraction.profile.ExtractionProfile;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
@@ -15,6 +14,8 @@ import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.QuestionPrompt;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService.Resolved;
+import net.peaxy.gata.intake.questions.settings.ProjectQuestionSettingsRepository;
+import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import net.peaxy.gata.intake.questions.step.QuestionPlan.Candidate;
 import net.peaxy.gata.intake.questions.step.QuestionRepository.RunInfo;
 import net.peaxy.gata.intake.questions.step.QuestionRepository.Totals;
@@ -29,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -36,25 +38,29 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 /**
  * Step 60: write the questions each chunk of the run answers, for the project's audience.
  *
  * <ol>
- * <li><b>Settings.</b> How many questions and for which chunks come from the extraction profile
- *     the run recorded (step 27 or 30). {@code perChunk: 0} deletes the run's sets and their
- *     vectors and finishes: the step stays in every step list, and turning questions on or off is
- *     a profile change.</li>
+ * <li><b>Settings.</b> How many questions each kind of chunk gets, which kinds, and the shortest
+ *     chunk: each value from the extraction profile the run recorded (step 27 or 30), else the
+ *     project's question settings, else the defaults ({@link QuestionSettings#resolve}). The run
+ *     records the result on its first execution and keeps it through retries and FAILED refreshes;
+ *     a STALE or ALL refresh resolves again, as it does for the audience. With every count 0
+ *     ({@code perChunk: 0}) the run's sets and their vectors are deleted and the step finishes.</li>
  * <li><b>Audience.</b> The run records its question profile on its first execution and keeps it
  *     through retries and FAILED refreshes, so one document is written for one audience. A STALE
  *     or ALL refresh takes the project's current profile: selecting another profile and refreshing
  *     from step 60 is how a run changes audience.</li>
- * <li><b>Plan.</b> {@link QuestionPlan} decides which sets to delete, trim, and make.</li>
+ * <li><b>Plan.</b> {@link QuestionPlan} decides which sets to delete, trim, and make, comparing each
+ *     chunk with its own kind's count.</li>
  * <li><b>Reuse.</b> A chunk whose text, model, and prompt version match a chunk of an earlier run
  *     of the document gets a copy of its set: a re-run of an unchanged document calls no model.</li>
  * <li><b>Generate.</b> The rest, on virtual threads; the generator's semaphore keeps the chat
- *     server's load at {@code gata.questions.max-concurrent-calls}. Each set is stored as it
- *     returns, so a step stopped part way keeps what it finished.</li>
+ *     server's load at {@code gata.questions.max-concurrent-calls}. Each chunk asks for its kind's
+ *     count, and each set is stored as it returns, so a step stopped part way keeps what it finished.</li>
  * </ol>
  *
  * <p><b>Errors.</b> A chat server that is down stops the step with Retry; finished sets stay. An
@@ -71,6 +77,7 @@ public class QuestionStepHandler implements StepHandler {
 
     private final QuestionRepository repository;
     private final ExtractionProfileService extractionProfiles;
+    private final ProjectQuestionSettingsRepository projectSettings;
     private final QuestionProfileService questionProfiles;
     private final QuestionGenerator generator;
     private final RunRefreshRepository refreshes;
@@ -78,10 +85,12 @@ public class QuestionStepHandler implements StepHandler {
     private final StepProgress progress;
 
     public QuestionStepHandler(QuestionRepository repository, ExtractionProfileService extractionProfiles,
-                               QuestionProfileService questionProfiles, QuestionGenerator generator,
-                               RunRefreshRepository refreshes, TokenCounter tokens, StepProgress progress) {
+                               ProjectQuestionSettingsRepository projectSettings, QuestionProfileService questionProfiles,
+                               QuestionGenerator generator, RunRefreshRepository refreshes, TokenCounter tokens,
+                               StepProgress progress) {
         this.repository = repository;
         this.extractionProfiles = extractionProfiles;
+        this.projectSettings = projectSettings;
         this.questionProfiles = questionProfiles;
         this.generator = generator;
         this.refreshes = refreshes;
@@ -94,6 +103,19 @@ public class QuestionStepHandler implements StepHandler {
         return STEP_ID;
     }
 
+    /**
+     * The settings of this execution.
+     *
+     * @param sources where each value came from when resolved now; null when they were recorded by
+     *                an earlier execution
+     */
+    private record Chosen(QuestionSettings settings, @Nullable Map<String, QuestionSettings.Layer> sources) {
+
+        Object sourcesDetail() {
+            return sources == null ? "recorded on the run by an earlier execution" : new TreeMap<>(sources);
+        }
+    }
+
     @Override
     public StepResult execute(RunContext ctx) {
         long start = System.nanoTime();
@@ -104,21 +126,23 @@ public class QuestionStepHandler implements StepHandler {
                     + " chunks, so run the refresh from step 30");
         }
         ProfileRow extraction = extractionProfiles.row(run.extractionProfileId());
-        ExtractionProfile.Questions settings = extractionProfiles.conventions(extraction).profile().questions();
         String extractionName = extraction.name() + " v" + extraction.version();
+        Refresh refresh = refreshes.forRun(ctx.runId());
+        Chosen chosen = settings(ctx, run, refresh, extraction);
+        QuestionSettings settings = chosen.settings();
 
         if (!settings.enabled()) {
             int deleted = repository.deleteRunSets(ctx.runId());
-            LOG.info("Run {}: questions are off in extraction profile {}; {} sets deleted", ctx.runId(),
+            LOG.info("Run {}: questions are off (extraction profile {}); {} sets deleted", ctx.runId(),
                     extractionName, deleted);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("questions", "off");
             details.put("extractionProfile", extractionName);
+            details.put("settingsSources", chosen.sourcesDetail());
             details.put("deletedSets", deleted);
             return StepResult.done(details);
         }
 
-        Refresh refresh = refreshes.forRun(ctx.runId());
         Resolved audience = audience(ctx, run, refresh);
         String model = generator.model();
         String promptVersion = QuestionPrompt.version(audience.profile());
@@ -128,18 +152,20 @@ public class QuestionStepHandler implements StepHandler {
                 .toList();
         QuestionPlan plan = QuestionPlan.of(candidates, repository.sets(ctx.runId()), settings, refresh, model,
                 promptVersion);
-        int perChunk = settings.perChunk();
 
         repository.deleteSets(plan.delete());
-        repository.trim(plan.trim(), perChunk);
-        List<UUID> reused = repository.copyReusable(ctx.runId(), plan.missing().stream().map(Candidate::chunkId).toList(),
-                perChunk, model, promptVersion, audience.row().id());
-        Set<UUID> reusedIds = new HashSet<>(reused);
+        repository.trim(plan.trim());
+        Set<UUID> reusedIds = new HashSet<>();
+        // Reuse needs a set asked for at least the chunk's count, so chunks are matched one count at a time.
+        Map<Integer, List<UUID>> missingByCount = plan.missing().stream().collect(Collectors.groupingBy(
+                c -> settings.countFor(c.kind()), TreeMap::new, Collectors.mapping(Candidate::chunkId, Collectors.toList())));
+        missingByCount.forEach((count, ids) -> reusedIds.addAll(
+                repository.copyReusable(ctx.runId(), ids, count, model, promptVersion, audience.row().id())));
         List<Candidate> todo = plan.missing().stream().filter(c -> !reusedIds.contains(c.chunkId())).toList();
 
         StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
         Generation generation = new Generation();
-        StepResult stopped = generateAll(ctx, todo, audience, perChunk, tracker, generation);
+        StepResult stopped = generateAll(ctx, todo, audience, settings, tracker, generation);
         if (stopped != null) {
             return stopped;
         }
@@ -151,14 +177,16 @@ public class QuestionStepHandler implements StepHandler {
         details.put("questionProfile", audience.row().name() + " v" + audience.row().version());
         details.put("model", model);
         details.put("promptVersion", promptVersion);
-        details.put("perChunk", perChunk);
+        details.put("countsPerKind", settings.counts());
+        details.put("minTokens", settings.minTokens());
+        details.put("settingsSources", chosen.sourcesDetail());
         details.put("chunks", counts.chunks());
         details.put("selected", counts.selected());
         details.put("skippedKind", counts.skippedKind());
         details.put("skippedShort", counts.skippedShort());
         details.put("generated", generation.done.get());
         details.put("failed", generation.failed.get());
-        details.put("reused", reused.size());
+        details.put("reused", reusedIds.size());
         details.put("kept", counts.kept());
         details.put("trimmed", counts.trimmed());
         details.put("redoneFailed", counts.failedRedone());
@@ -171,10 +199,29 @@ public class QuestionStepHandler implements StepHandler {
         details.put("modelMs", generation.modelMs.get());
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
         LOG.info("Run {}: questions for {} of {} chunks ({} generated, {} reused, {} kept, {} failed), {} questions, "
-                        + "profile {}, {} per chunk", ctx.runId(), counts.selected(), counts.chunks(), generation.done.get(),
-                reused.size(), counts.kept() + counts.trimmed(), generation.failed.get(), totals.questions(),
-                details.get("questionProfile"), perChunk);
+                        + "profile {}, counts {}", ctx.runId(), counts.selected(), counts.chunks(), generation.done.get(),
+                reusedIds.size(), counts.kept() + counts.trimmed(), generation.failed.get(), totals.questions(),
+                details.get("questionProfile"), settings.counts());
         return StepResult.done(details);
+    }
+
+    /**
+     * The question settings of this execution: the ones the run recorded, unless a STALE or ALL
+     * refresh asks for current ones or none are recorded yet. New settings are resolved from the
+     * run's extraction profile and the project's settings and recorded before any set is written.
+     */
+    private Chosen settings(RunContext ctx, RunInfo run, Refresh refresh, ProfileRow extraction) {
+        boolean takeCurrent = refresh.mode() == Refresh.Mode.STALE || refresh.mode() == Refresh.Mode.ALL;
+        if (run.questionSettings() != null && !takeCurrent) {
+            return new Chosen(run.questionSettings(), null);
+        }
+        QuestionSettings.Resolution resolved = QuestionSettings.resolve(
+                extractionProfiles.conventions(extraction).profile().questions(), projectSettings.find(run.projectId()));
+        if (!resolved.settings().equals(run.questionSettings())
+                && !repository.setRunQuestionSettings(ctx.runId(), ctx.workerId(), resolved.settings())) {
+            throw new CancellationException("Lease lost");
+        }
+        return new Chosen(resolved.settings(), resolved.sources());
     }
 
     /**
@@ -203,13 +250,15 @@ public class QuestionStepHandler implements StepHandler {
     }
 
     /** @return null when every chunk has a stored set; otherwise the Retry that stops the step */
-    private @Nullable StepResult generateAll(RunContext ctx, List<Candidate> todo, Resolved audience, int perChunk,
-                                             StepProgress.Tracker tracker, Generation generation) {
+    private @Nullable StepResult generateAll(RunContext ctx, List<Candidate> todo, Resolved audience,
+                                             QuestionSettings settings, StepProgress.Tracker tracker,
+                                             Generation generation) {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>(todo.size());
             for (Candidate c : todo) {
+                int count = settings.countFor(c.kind());
                 futures.add(pool.submit(() -> {
-                    generateOne(ctx, c, audience, perChunk, tracker, generation);
+                    generateOne(ctx, c, audience, count, tracker, generation);
                     return null;
                 }));
             }
@@ -236,17 +285,17 @@ public class QuestionStepHandler implements StepHandler {
         return null;
     }
 
-    private void generateOne(RunContext ctx, Candidate c, Resolved audience, int perChunk,
+    private void generateOne(RunContext ctx, Candidate c, Resolved audience, int count,
                              StepProgress.Tracker tracker, Generation generation) {
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
         QuestionGenerator.Outcome outcome = generator.generate(
-                new QuestionGenerator.Input(c.header(), c.kind(), c.text()), audience.profile(), perChunk);
+                new QuestionGenerator.Input(c.header(), c.kind(), c.text()), audience.profile(), count);
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
-        repository.store(ctx.runId(), c.chunkId(), audience.row().id(), perChunk, outcome);
+        repository.store(ctx.runId(), c.chunkId(), audience.row().id(), count, outcome);
         generation.modelMs.addAndGet(outcome.durationMs());
         String item = "chunk " + c.ordinal();
         switch (outcome) {

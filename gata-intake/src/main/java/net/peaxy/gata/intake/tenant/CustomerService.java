@@ -4,6 +4,7 @@ import net.peaxy.gata.intake.security.access.AccessGuard;
 import net.peaxy.gata.intake.tenant.TenantResponses.CustomerResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -17,8 +18,12 @@ import java.util.UUID;
 /**
  * Customers (Phase 1 design, section 9). Soft-deleted customers behave as if they did not exist:
  * every lookup returns 404 and their names can be reused. The purge job removes them later.
+ *
+ * <p>With {@code gata.tenancy.single-customer} on, a second active customer is refused
+ * (claude/tenancy-readiness.md, "Single-customer guard").
  */
 @Service
+@EnableConfigurationProperties(TenancyProperties.class)
 public class CustomerService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CustomerService.class);
@@ -27,17 +32,23 @@ public class CustomerService {
     private final ProjectRepository projects;
     private final TenantMetaWriter meta;
     private final AccessGuard access;
+    private final TenancyProperties tenancy;
 
     public CustomerService(CustomerRepository customers, ProjectRepository projects, TenantMetaWriter meta,
-                           AccessGuard access) {
+                           AccessGuard access, TenancyProperties tenancy) {
         this.customers = customers;
         this.projects = projects;
         this.meta = meta;
         this.access = access;
+        this.tenancy = tenancy;
+        if (tenancy.singleCustomer()) {
+            LOG.info("Single-customer guard on (gata.tenancy.single-customer): a second active customer is refused");
+        }
     }
 
     @Transactional
     public CustomerResponse create(TenantRequests.Create request) {
+        requireRoomForCustomer();
         String name = request.name().strip();
         requireNameFree(name, null);
         Customer customer = new Customer(name, request.description(), request.metadata());
@@ -107,6 +118,23 @@ public class CustomerService {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * The single-customer guard. Checked before the name, so a second customer is refused for what
+     * it is, not because its name happens to be taken. The advisory lock is taken only when the
+     * guard is on, so shared deployments create customers without waiting on each other.
+     */
+    private void requireRoomForCustomer() {
+        if (!tenancy.singleCustomer()) {
+            return;
+        }
+        customers.lockCustomerCreation();
+        if (customers.countActive() > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This deployment serves one customer (gata.tenancy.single-customer=true); "
+                            + "a second active customer cannot be created");
+        }
+    }
 
     /** Checked first so the usual case gets a clear message; the unique index still decides races. */
     private void requireNameFree(String name, UUID self) {

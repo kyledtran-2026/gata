@@ -183,6 +183,16 @@
 			<artifactId>archunit</artifactId>
 			<scope>test</scope>
 		</dependency>
+
+		<!-- OpenAPI description from the controllers, plus Swagger UI; off unless GATA_API_DOCS_ENABLED=true -->
+		<dependency>
+			<groupId>org.springdoc</groupId>
+			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.github.therapi</groupId>
+			<artifactId>therapi-runtime-javadoc</artifactId>
+		</dependency>
 	</dependencies>
 
 	<build>
@@ -203,6 +213,12 @@
 						<path>
 							<groupId>org.springframework.boot</groupId>
 							<artifactId>spring-boot-configuration-processor</artifactId>
+						</path>
+						<path>
+							<!-- Writes each class's Javadoc next to it as a resource, so springdoc can use it
+                                 as operation and schema descriptions -->
+							<groupId>com.github.therapi</groupId>
+							<artifactId>therapi-runtime-javadoc-scribe</artifactId>
 						</path>
 					</annotationProcessorPaths>
 					<!-- Keeps parameter names, needed for constructor binding and @PathVariable without names -->

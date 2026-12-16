@@ -66,6 +66,17 @@ spring:
       # Errors are returned as RFC 9457 problem details (application/problem+json).
       enabled: true
 
+
+springdoc:
+  api-docs:
+    # The OpenAPI description at /v3/api-docs/{group}. Off unless set; deploy/.env turns it on for development.
+    enabled: ${GATA_API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${springdoc.api-docs.enabled}
+    path: /swagger-ui.html
+    tags-sorter: alpha
+  default-produces-media-type: application/json
+
 server:
   port: ${GATA_PORT:8908}
 
@@ -185,6 +196,11 @@ gata:
       expiry-warning: P14D
       last-used-resolution: 1m
       event-resolution: 1m
+
+  tenancy:
+    # true: refuse to create a second active customer (409). Per-customer production deployments
+    # set it; a deployment shared by several customers leaves it false (claude/tenancy-readiness.md).
+    single-customer: ${GATA_TENANCY_SINGLE_CUSTOMER:false}
 
   models-dir: ${GATA_MODELS_DIR:deploy/models}     # tokenizers, one directory per served model name
 
@@ -321,3 +337,4 @@ gata:
   sync:
     allow-insecure: ${SYNC_ALLOW_INSECURE:false}
     last-used-resolution: 1m
+

@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.security;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,8 +21,9 @@ import java.io.IOException;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
- * API key authentication for every endpoint except the actuator health check. Which key may do what
- * is decided after authentication, per endpoint, by {@code security.access.AccessInterceptor}.
+ * API key authentication for every endpoint except the actuator health check and, when enabled,
+ * the API documentation. Which key may do what is decided after authentication, per endpoint, by
+ * {@code security.access.AccessInterceptor}.
  *
  * <p>The API is called by programs, not browsers, so there are no sessions, no login page, and no
  * CSRF protection (CSRF only matters when a browser sends credentials automatically, as with cookies).
@@ -31,9 +33,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 @EnableConfigurationProperties(ApiKeyProperties.class)
 public class SecurityConfig {
 
+    /**
+     * The OpenAPI description and Swagger UI. A browser cannot send X-API-Key when it loads a page,
+     * so these paths have no key; the calls made from Swagger UI's "Try it out" carry the key entered
+     * in its Authorize dialog and are checked like any other request.
+     */
+    static final String[] API_DOCS = {"/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**"};
+
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeyAuthenticator authenticator, ApiKeyProperties props)
-            throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeyAuthenticator authenticator, ApiKeyProperties props,
+                                    @Value("${springdoc.api-docs.enabled:false}") boolean apiDocs) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -41,13 +50,19 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
-                        // Container and load balancer health checks have no key.
-                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                        // Errors are forwarded to /error; permitting it keeps the real status (404, 400, ...)
-                        // instead of turning every error into a 401.
-                        .requestMatchers("/error").permitAll()
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(auth -> {
+                    // Container and load balancer health checks have no key.
+                    auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
+                    // Opened only when the documentation is on, so a deployment with it off answers
+                    // 401 there like for any other unknown path, rather than revealing it exists.
+                    if (apiDocs) {
+                        auth.requestMatchers(API_DOCS).permitAll();
+                    }
+                    // Errors are forwarded to /error; permitting it keeps the real status (404, 400, ...)
+                    // instead of turning every error into a 401.
+                    auth.requestMatchers("/error").permitAll();
+                    auth.anyRequest().authenticated();
+                })
                 .exceptionHandling(e -> e.authenticationEntryPoint(SecurityConfig::unauthorized))
                 // Created here rather than as a @Component: a Filter bean would also be registered with the
                 // servlet container and run a second time outside the security chain.

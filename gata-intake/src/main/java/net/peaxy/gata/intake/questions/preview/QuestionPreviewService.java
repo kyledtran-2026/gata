@@ -1,7 +1,6 @@
 package net.peaxy.gata.intake.questions.preview;
 
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
-import net.peaxy.gata.intake.extraction.profile.ExtractionProfile;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.QuestionGenerator.Failure;
@@ -13,12 +12,17 @@ import net.peaxy.gata.intake.questions.profile.QuestionProfile;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService.Resolved;
+import net.peaxy.gata.intake.questions.settings.ProjectQuestionSettingsRepository;
+import net.peaxy.gata.intake.questions.settings.QuestionOverrides;
+import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -26,9 +30,10 @@ import java.util.UUID;
  * can be judged on real chunks before a collection is processed.
  *
  * <p>The request is the one step 60 sends: same generator, same prompt, same profile resolution.
- * The response also says whether step 60 would generate for this chunk at all under its run's
- * extraction profile, and why not, because a preview of a chunk step 60 skips would otherwise
- * suggest questions that will never exist.
+ * The response also says whether step 60 would generate for this chunk at all, and how many, under
+ * the settings a new execution would resolve (the run's extraction profile, then the project's
+ * settings, then the defaults), because a preview of a chunk step 60 skips would otherwise suggest
+ * questions that will never exist.
  *
  * <p>Runs in the request thread and waits for the generator's permit like any step 60 call, so a
  * preview during ingestion queues behind the chunks that were waiting first.
@@ -51,16 +56,18 @@ public class QuestionPreviewService {
     }
 
     /**
-     * Whether step 60 would generate for the chunk, under the questions settings of the extraction
-     * profile its run recorded.
+     * Whether step 60 would generate for the chunk, and how many questions.
      *
-     * @param settingsFrom the extraction profile the settings come from, or why they are the defaults
+     * @param count        questions step 60 would ask for: the chunk's kind's count, 0 when none
+     * @param settingsFrom the extraction profile the family settings come from, or why there are none
+     * @param sources      where each setting comes from: FAMILY, PROJECT, or DEFAULT
      */
-    public record Step60(boolean generates, String reason, ExtractionProfile.Questions settings, String settingsFrom) {
+    public record Step60(boolean generates, String reason, int count, QuestionSettings settings, String settingsFrom,
+                         Map<String, QuestionSettings.Layer> sources) {
     }
 
     /**
-     * @param perChunk   questions asked for: the request's, else the extraction profile's, else the default
+     * @param perChunk   questions asked for: the request's, else step 60's count for the chunk, else the default
      * @param questions  empty when {@code error} is set
      * @param dropped    answers removed by cleaning
      * @param error      why the answer could not be used; null on success
@@ -78,15 +85,18 @@ public class QuestionPreviewService {
     private final QuestionPreviewRepository repository;
     private final QuestionProfileService profiles;
     private final ExtractionProfileService extractionProfiles;
+    private final ProjectQuestionSettingsRepository projectSettings;
     private final QuestionGenerator generator;
     private final TokenCounter tokens;
 
     public QuestionPreviewService(QuestionPreviewRepository repository, QuestionProfileService profiles,
-                                  ExtractionProfileService extractionProfiles, QuestionGenerator generator,
+                                  ExtractionProfileService extractionProfiles,
+                                  ProjectQuestionSettingsRepository projectSettings, QuestionGenerator generator,
                                   TokenCounter tokens) {
         this.repository = repository;
         this.profiles = profiles;
         this.extractionProfiles = extractionProfiles;
+        this.projectSettings = projectSettings;
         this.generator = generator;
         this.tokens = tokens;
     }
@@ -124,7 +134,7 @@ public class QuestionPreviewService {
     private Preview preview(ChunkRow chunk, QuestionProfile profile, ProfileView profileView, @Nullable Integer perChunk) {
         int textTokens = tokens.count(chunk.text());
         Step60 step60 = step60(chunk, textTokens);
-        int count = perChunk(perChunk, step60.settings());
+        int count = count(perChunk, step60, chunk);
         ChunkView view = new ChunkView(chunk.chunkId(), chunk.documentId(), chunk.document(), chunk.kind().name(),
                 chunk.sectionPath(), chunk.pageLabels(), chunk.active(), chunk.header(), chunk.text(), textTokens);
         if (chunk.text().isBlank()) {
@@ -141,42 +151,52 @@ public class QuestionPreviewService {
         };
     }
 
-    /** What step 60 would decide for the chunk, with the settings of its run's extraction profile. */
+    /** What a new step 60 execution would decide for the chunk. */
     private Step60 step60(ChunkRow chunk, int textTokens) {
-        ExtractionProfile.Questions settings;
+        QuestionOverrides family;
         String from;
         if (chunk.extractionProfileId() == null) {
-            settings = ExtractionProfile.Questions.DEFAULT;
-            from = "defaults: the chunk's run recorded no extraction profile";
+            family = QuestionOverrides.NONE;
+            from = "none: the chunk's run recorded no extraction profile";
         } else {
             var row = extractionProfiles.row(chunk.extractionProfileId());
-            settings = extractionProfiles.conventions(row).profile().questions();
+            family = extractionProfiles.conventions(row).profile().questions();
             from = row.name() + " version " + row.version();
         }
+        QuestionSettings.Resolution resolved = QuestionSettings.resolve(family, projectSettings.find(chunk.projectId()));
+        QuestionSettings settings = resolved.settings();
+        int count = settings.countFor(chunk.kind());
         String reason;
         boolean generates = false;
         if (!settings.enabled()) {
-            reason = "questions are off for this extraction profile (perChunk 0)";
-        } else if (!settings.kinds().contains(chunk.kind())) {
-            reason = "kind " + chunk.kind() + " is not in " + settings.kinds();
+            reason = "questions are off (perChunk 0)";
+        } else if (count == 0) {
+            reason = settings.kinds().contains(chunk.kind())
+                    ? "kind " + chunk.kind() + " has a count of 0"
+                    : "kind " + chunk.kind() + " is not in " + settings.kinds();
         } else if (textTokens < settings.minTokens()) {
             reason = "text has " + textTokens + " tokens, below minTokens " + settings.minTokens();
         } else {
             generates = true;
             reason = "kind and length qualify";
         }
-        return new Step60(generates, reason, settings, from);
+        return new Step60(generates, reason, count, settings, from, new TreeMap<>(resolved.sources()));
     }
 
-    private static int perChunk(@Nullable Integer requested, ExtractionProfile.Questions settings) {
+    /** The request's count, else step 60's for this chunk, else the default for its kind, so a skipped chunk still previews. */
+    private static int count(@Nullable Integer requested, Step60 step60, ChunkRow chunk) {
         if (requested != null) {
-            if (requested < 1 || requested > ExtractionProfile.Questions.MAX_PER_CHUNK) {
+            if (requested < 1 || requested > QuestionSettings.MAX_PER_CHUNK) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "perChunk must be between 1 and " + ExtractionProfile.Questions.MAX_PER_CHUNK);
+                        "perChunk must be between 1 and " + QuestionSettings.MAX_PER_CHUNK);
             }
             return requested;
         }
-        return settings.perChunk() > 0 ? settings.perChunk() : ExtractionProfile.Questions.DEFAULT.perChunk();
+        if (step60.count() > 0) {
+            return step60.count();
+        }
+        int fallback = QuestionSettings.DEFAULT.countFor(chunk.kind());
+        return fallback > 0 ? fallback : QuestionSettings.DEFAULT.perChunk();
     }
 
     private ChunkRow chunk(UUID chunkId) {

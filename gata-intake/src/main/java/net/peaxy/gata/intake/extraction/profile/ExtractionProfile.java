@@ -1,11 +1,10 @@
 package net.peaxy.gata.intake.extraction.profile;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.intake.extraction.structure.AdmonitionKind;
 import net.peaxy.gata.intake.extraction.structure.SectionKind;
+import net.peaxy.gata.intake.questions.settings.QuestionOverrides;
 import org.jspecify.annotations.Nullable;
 
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,7 +12,7 @@ import java.util.regex.Pattern;
 
 /**
  * The rules for one family of documents: how headings are written, how table columns are named,
- * how the content is chunked, and how many questions its chunks get. Profiles are written in YAML
+ * how the content is chunked, and any question settings of its own. Profiles are written in YAML
  * (see {@code extraction-profiles/*.yaml}), checked by {@link ProfileParser}, and stored in
  * {@code gata_extraction_profiles}.
  *
@@ -23,18 +22,21 @@ import java.util.regex.Pattern;
  *
  * @param name        identifier, unique per scope: lowercase letters, digits, ".", "_", "-"
  * @param description what kind of documents the profile is for, shown when choosing one
+ * @param questions   question settings this family sets; what it leaves out comes from the
+ *                    project, then the defaults ({@code QuestionSettings.resolve}). Built-in
+ *                    profiles set none, so a project's own settings apply to them.
  */
 public record ExtractionProfile(String name, String description, Structure structure, Tables tables,
-                                Chunking chunking, Questions questions) {
+                                Chunking chunking, QuestionOverrides questions) {
 
-    /** A profile with the default question settings. */
+    /** A profile that sets no question settings of its own. */
     public ExtractionProfile(String name, String description, Structure structure, Tables tables, Chunking chunking) {
-        this(name, description, structure, tables, chunking, Questions.DEFAULT);
+        this(name, description, structure, tables, chunking, QuestionOverrides.NONE);
     }
 
-    /** A profile without table rules and with the default question settings. */
+    /** A profile without table rules that sets no question settings of its own. */
     public ExtractionProfile(String name, String description, Structure structure, Chunking chunking) {
-        this(name, description, structure, Tables.NONE, chunking, Questions.DEFAULT);
+        this(name, description, structure, Tables.NONE, chunking, QuestionOverrides.NONE);
     }
 
     /**
@@ -154,45 +156,5 @@ public record ExtractionProfile(String name, String description, Structure struc
         REFERENCES,
         /** Small uncaptioned images such as icons. */
         DECORATIVE_IMAGES
-    }
-
-    /**
-     * Read by hypothetical question generation (step 60). Who asks is the project's question
-     * profile; how many questions a chunk gets depends on the content, so it is set here per
-     * document family: a procedures manual answers more questions per chunk than a parts catalog.
-     *
-     * @param perChunk  questions generated per chunk, most likely first; 0 turns the step off for
-     *                  this family. At most {@link #MAX_PER_CHUNK}: retrieval gets worse past about
-     *                  15 questions per chunk, as near-duplicates start to crowd the index.
-     * @param kinds     chunk kinds that get questions. TABLE_ROWS is left out by default: row lookups
-     *                  are part numbers and values, which keyword and trigram search already find,
-     *                  and a large parts list would cost one model call per row chunk. DRAWING is
-     *                  left out because title blocks and revision tables are not asked about.
-     * @param minTokens chunks whose text (header excluded) has fewer tokens get none: a caption
-     *                  fragment yields questions it cannot answer
-     */
-    public record Questions(int perChunk, Set<ChunkKind> kinds, int minTokens) {
-
-        public static final int MAX_PER_CHUNK = 20;
-
-        public static final Questions DEFAULT = new Questions(10,
-                EnumSet.of(ChunkKind.TEXT, ChunkKind.FIGURE, ChunkKind.TABLE_DESCRIPTION), 40);
-
-        public static final Questions OFF = new Questions(0, Set.of(), 0);
-
-        public Questions {
-            if (perChunk < 0 || perChunk > MAX_PER_CHUNK) {
-                throw new IllegalArgumentException("questions.perChunk must be between 0 and " + MAX_PER_CHUNK);
-            }
-            if (minTokens < 0) {
-                throw new IllegalArgumentException("questions.minTokens must not be negative");
-            }
-            kinds = Set.copyOf(kinds);
-        }
-
-        /** Whether step 60 generates anything for this family. */
-        public boolean enabled() {
-            return perChunk > 0 && !kinds.isEmpty();
-        }
     }
 }
