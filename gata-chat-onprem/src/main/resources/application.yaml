@@ -1,0 +1,89 @@
+# GATA-CHAT on-prem configuration (one file for all environments).
+#
+# Machine-specific and secret values come from environment variables, or from deploy/.env when the
+# app runs from the repository root. Development shares that file, the Postgres server and the object
+# store with GATA-Intake, so GATA-CHAT's own port, database and bucket have GATA_CHAT_* names.
+
+spring:
+  application:
+    name: gata-chat-onprem
+  config:
+    import: optional:file:deploy/.env[.properties]
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${gata.chat.database.name}
+    username: ${POSTGRES_USER:${POSTGRES_USERNAME:postgres}}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      # Virtual threads make the pool the real limit on concurrent database work.
+      maximum-pool-size: 30
+
+  # Starts Postgres and MinIO when the app starts from IntelliJ; not in the packaged jar.
+  docker:
+    compose:
+      file: deploy/compose.yaml
+      lifecycle-management: start-only
+
+  flyway:
+    locations: classpath:db/migration
+    # Fail on a non-empty database without Flyway history instead of adopting it.
+    baseline-on-migrate: false
+
+  threads:
+    virtual:
+      enabled: true
+
+  mvc:
+    problemdetails:
+      enabled: true
+
+springdoc:
+  api-docs:
+    enabled: ${GATA_CHAT_API_DOCS_ENABLED:${GATA_API_DOCS_ENABLED:false}}
+  swagger-ui:
+    enabled: ${springdoc.api-docs.enabled}
+    path: /swagger-ui.html
+  default-produces-media-type: application/json
+
+server:
+  port: ${GATA_CHAT_PORT:8918}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  pattern:
+    console: "%d{ISO8601} %highlight(%-5level) [%thread] %cyan(%logger{36}):%L - %msg%n"
+
+gata:
+  chat:
+    # Development only: create the database and the bucket when they are missing.
+    dev-setup: ${GATA_CHAT_DEV_SETUP:false}
+
+    database:
+      name: ${GATA_CHAT_DB:gata-chat}
+      admin-url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/postgres
+
+    objectstore:
+      endpoint: ${OBJECTSTORE_URL:http://localhost:9000}
+      region: ${OBJECTSTORE_REGION:us-east-1}
+      bucket: ${GATA_CHAT_BUCKET:gata-chat}
+      access-key: ${OBJECTSTORE_ACCESS_KEY}
+      secret-key: ${OBJECTSTORE_SECRET_KEY}
+
+    models:
+      chat:
+        url: ${LLM_CHAT_URL:http://localhost:8789/v1}
+        model: ${LLM_CHAT_MODEL:gemma4-12b}
+        api-key: ${LLM_API_KEY:}
+      embedding:
+        url: ${LLM_EMBEDDING_URL:http://localhost:8001/v1}
+        model: ${LLM_EMBEDDING_MODEL:Qwen3-Embedding-0.6B}
+        api-key: ${LLM_API_KEY:}
+      startup-check:
+        # OFF, WARN (log and start anyway) or FAIL (stop startup)
+        mode: ${GATA_CHAT_LLM_STARTUP_CHECK:${LLM_STARTUP_CHECK:WARN}}
+        timeout: 10s

@@ -1,6 +1,6 @@
 # GATA modules
 
-GATA is one Maven multi-module build in one repository: a framework-free `gata-core` library and the `gata-intake` application (GATA-IN), under the root package `net.peaxy.gata`. The GATA-CHAT applications are added as modules next to them.
+GATA is one Maven multi-module build in one repository: a framework-free `gata-core` library, the `gata-intake` application (GATA-IN), and GATA-CHAT as a framework-free `gata-chat-core` library with one application per deployment, starting with `gata-chat-onprem`. All are under the root package `net.peaxy.gata`.
 
 ## Layout
 
@@ -11,12 +11,13 @@ gata/                          parent POM (packaging pom)        net.peaxy.gata:
 ├── scripts/                   PowerShell tools (refresh-runs, evaluate-search, watch-pipeline, ...)
 ├── gata-core/                 plain jar: the contract            net.peaxy.gata:gata-core     package net.peaxy.gata.core
 ├── gata-intake/               Spring Boot application (GATA-IN)  net.peaxy.gata:gata-intake   package net.peaxy.gata.intake
-└── (later) gata-chat-…        GATA-CHAT flavors                  net.peaxy.gata:gata-chat-…   package net.peaxy.gata.chat…
+├── gata-chat-core/            plain jar: shared GATA-CHAT       net.peaxy.gata:gata-chat-core    package net.peaxy.gata.chat.core
+└── gata-chat-onprem/          Spring Boot application           net.peaxy.gata:gata-chat-onprem  package net.peaxy.gata.chat.onprem
 ```
 
 - **One root package per module.** No class lives directly in `net.peaxy.gata`. A module's root package names it in stack traces, log categories and ArchUnit rules, and is its JPMS name if GATA adds `module-info.java`.
 - **No split packages.** A package lives in exactly one module.
-- **Dependencies point one way:** intake → core, and chat → core.
+- **Dependencies point one way:** intake → core, and chat-onprem → chat-core → core. Chat never depends on intake.
 
 ## gata-core
 
@@ -53,6 +54,27 @@ Releases are in `net.peaxy.gata.intake.release` (selection, build, administratio
 
 `ModuleBoundaryTest` (ArchUnit, plain library in ordinary JUnit tests) checks that every class is under `net.peaxy.gata.core..` or `net.peaxy.gata.intake..` and that core depends only on the JDK, Jackson, SLF4J and jspecify. The core POM enforces the second rule as well: a core class that imports Spring does not compile.
 
+## gata-chat-core
+
+What every GATA-CHAT deployment shares. It is a plain library with the dependencies of `gata-core` and no others, so the tablet can use it; each application creates its classes as beans. `ModuleBoundaryTest` in the module checks this.
+
+| Package | Contents |
+|---|---|
+| `net.peaxy.gata.chat.core.error` | `ChatException`: sealed over the categories a caller can act on (invalid request, not signed in, forbidden, not found, conflict, unavailable). A feature extends the category its failure belongs to |
+| `net.peaxy.gata.chat.core.model` | `ModelServer`, `ModelServerCheck`: whether the chat and embedding servers serve the configured models |
+
+## gata-chat-onprem
+
+The Spring Boot application for one machine: port 8918 (`GATA_CHAT_PORT`), and a debugger on 8919 with `mvn spring-boot:run`.
+
+- **Access.** Every endpoint carries `@Access` with its audience: `PUBLIC` (with a reason), `USER` or `ADMIN`. `AccessRuleTest` fails the build when one is missing, and `AccessInterceptor` refuses such an endpoint at runtime. There is no source of identity, so only `PUBLIC` endpoints answer. Paths outside `/api/` are closed unless `SecurityConfig` lists them.
+- **Errors** are RFC 9457 problem details; `ApiExceptionHandler` maps the `ChatException` categories with one exhaustive switch.
+- **Storage.** Its own database and bucket, both named `gata-chat` (`GATA_CHAT_DB`, `GATA_CHAT_BUCKET`), on the servers of `deploy/compose.yaml`. With `GATA_CHAT_DEV_SETUP=true` it creates them when missing. Migrations run only in the configured database, so a wrong setting cannot touch GATA-IN's.
+- **Model servers** are checked at startup; `GATA_CHAT_LLM_STARTUP_CHECK` (or `LLM_STARTUP_CHECK`) is `OFF`, `WARN` or `FAIL`.
+- **API description** at `/v3/api-docs` and `/swagger-ui.html` when `GATA_API_DOCS_ENABLED=true`; each operation shows its access rule.
+
+Its `ModuleBoundaryTest` fails when `gata-intake` is on the classpath.
+
 ## Build
 
 - **Parent POM** `net.peaxy.gata:gata-parent` inherits `spring-boot-starter-parent` for dependency and plugin management. It holds every third-party version in `<dependencyManagement>` and has no `<dependencies>` of its own, so nothing leaks into core. Modules declare dependencies without versions.
@@ -73,6 +95,7 @@ Releases are in `net.peaxy.gata.intake.release` (selection, build, administratio
 |---|---|
 | IntelliJ run configuration (`GataIntakeApplication`, module `gata-intake`) | `$PROJECT_DIR$` |
 | IntelliJ JUnit template | `$PROJECT_DIR$` |
+| IntelliJ run configuration (`GataChatOnpremApplication`, module `gata-chat-onprem`) | `$PROJECT_DIR$` |
 | `mvn -pl gata-intake spring-boot:run` | `${maven.multiModuleProjectDirectory}`, set in the `spring-boot-maven-plugin` |
 | `mvn ... -Pintegration` | `${maven.multiModuleProjectDirectory}`, set for Surefire by the profile |
 | Unit tests | the module; they do not read `deploy/` |
@@ -83,7 +106,7 @@ The JVM runs with `--enable-native-access=ALL-UNNAMED`, because the DJL tokenize
 
 ## Next modules
 
-- **GATA-CHAT flavors** (cloud, on-prem single machine, tablet). Separate modules pay off only where dependencies differ, most likely the vector store. If they are modules, `gata-chat-core` (`net.peaxy.gata.chat.core`) holds what they share (release loading, the query pipeline, feedback capture, and a retrieval interface each flavor implements), and core's `Ranking` runs on the lists that interface returns. Each flavor has its own root, such as `net.peaxy.gata.chat.cloud`.
+- **Cloud and tablet flavors of GATA-CHAT.** `gata-chat-core` holds what the flavors share (release loading, the query pipeline, feedback capture, and a store interface each flavor implements), and core's `Ranking` runs on the lists that interface returns. Each flavor has its own root, such as `net.peaxy.gata.chat.cloud`.
 - **Tablets.** GATA-CHAT starts on a full JVM, and core targets Java 25.
   - *Android:* no Spring Boot, older Java support, no `java.net.http.HttpClient`. Core would compile with a lower `--release`, put its HTTP transport behind an interface (the JDK client on servers, OkHttp on Android), and avoid newer APIs such as `List.getFirst()`.
   - *iPad:* iOS allows no JIT, so a JVM does not run there. The options are an ahead-of-time compiled Java app (GraalVM native image through Gluon) or a native Swift app, which uses the release specification rather than core's jar.

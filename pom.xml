@@ -4,7 +4,7 @@
 		 xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
 
-	<!-- Both modules get Boot's dependency and plugin management from here; neither inherits a
+	<!-- Every module gets Boot's dependency and plugin management from here; none inherits a
 	     dependency, because a parent POM's <dependencies> would put them into gata-core too. -->
 	<parent>
 		<groupId>org.springframework.boot</groupId>
@@ -24,6 +24,8 @@
 	<modules>
 		<module>gata-core</module>
 		<module>gata-intake</module>
+		<module>gata-chat-core</module>
+		<module>gata-chat-onprem</module>
 	</modules>
 
 	<properties>
@@ -53,6 +55,11 @@
 			<dependency>
 				<groupId>net.peaxy.gata</groupId>
 				<artifactId>gata-core</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>net.peaxy.gata</groupId>
+				<artifactId>gata-chat-core</artifactId>
 				<version>${project.version}</version>
 			</dependency>
 
