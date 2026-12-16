@@ -135,3 +135,38 @@ services:
     volumes:
       # Read-only: the tokenizer's SHA-256 is part of the space identity, so nothing in the container may change it.
       - ./models:/opt/gata/models:ro
+
+  # GATA-CHAT on one machine. build-chat.ps1 / build-chat.sh build the image.
+  peaxy-gata-chat:
+    profiles: [ "app" ]
+    image: peaxy/gata-chat-onprem:latest
+    container_name: gata-chat
+    restart: unless-stopped
+    depends_on:
+      pgvector-gata:
+        condition: service_healthy
+      minio-gata:
+        condition: service_healthy
+    ports:
+      - "${GATA_CHAT_PORT:-8918}:8918"
+      # The debugger can run any code in the app, so only this machine reaches it.
+      - "127.0.0.1:8919:8919"
+    # Model server addresses, credentials and the GATA_CHAT_* settings. A model server on this machine
+    # is host.docker.internal there, because localhost is the container itself.
+    env_file:
+      - .env
+    # Inside the Compose network the servers have other names and ports than in .env.
+    environment:
+      GATA_CHAT_PORT: 8918
+      POSTGRES_HOST: pgvector-gata
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      OBJECTSTORE_URL: http://minio-gata:9000
+      JAVA_OPTS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8919
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8918/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      # The startup check waits up to 10 seconds for each model server.
+      start_period: 60s

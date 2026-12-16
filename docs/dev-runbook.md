@@ -13,7 +13,9 @@ mvn test                                        # unit tests of gata-core and ga
 mvn test -pl gata-intake -am -Pintegration      # integration tests; needs Postgres, MinIO and the model servers
 mvn -pl gata-intake -am spring-boot:run         # run from Maven
 .\build.ps1                                     # jar plus image peaxy/gata-intake:<build>  (./build.sh on Ubuntu)
-docker compose -f deploy/compose.yaml --profile app up -d   # the image as service peaxy-gata-intake
+.\build-chat.ps1                                # the same for GATA-CHAT: image peaxy/gata-chat-onprem:<build>
+docker compose -f deploy/compose.yaml --profile app up -d   # both images, as services peaxy-gata-intake and peaxy-gata-chat
+docker compose -f deploy/compose.yaml --profile app up -d peaxy-gata-chat   # only GATA-CHAT
 ```
 
 In IntelliJ, run `GataIntakeApplication` from module `gata-intake` with working directory `$PROJECT_DIR$`, and set the same working directory in the JUnit run configuration template.

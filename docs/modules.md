@@ -65,7 +65,7 @@ What every GATA-CHAT deployment shares. It is a plain library with the dependenc
 
 ## gata-chat-onprem
 
-The Spring Boot application for one machine: port 8918 (`GATA_CHAT_PORT`), and a debugger on 8919 with `mvn spring-boot:run`.
+The Spring Boot application for one machine: port 8918 (`GATA_CHAT_PORT`), and a debugger on 8919 with `mvn spring-boot:run` or in the `peaxy-gata-chat` container, from this machine only.
 
 - **Access.** Every endpoint carries `@Access` with its audience: `PUBLIC` (with a reason), `USER` or `ADMIN`. `AccessRuleTest` fails the build when one is missing, and `AccessInterceptor` refuses such an endpoint at runtime. There is no source of identity, so only `PUBLIC` endpoints answer. Paths outside `/api/` are closed unless `SecurityConfig` lists them.
 - **Errors** are RFC 9457 problem details; `ApiExceptionHandler` maps the `ChatException` categories with one exhaustive switch.
@@ -85,7 +85,7 @@ Its `ModuleBoundaryTest` fails when `gata-intake` is on the classpath.
   mvn test -pl gata-intake -am -Pintegration
   ```
   `-am` builds `gata-core` in the same reactor; without it Maven looks for core in the local repository.
-- **Image.** `build.ps1` / `build.sh` run `mvn clean package -pl gata-intake -am -Drevision=<BUILD>` and build `peaxy/gata-intake:<BUILD>` from the root `Dockerfile`, passing `gata-intake/target/<jar>` as `JAR_FILE`.
+- **Image.** `build.ps1` / `build.sh` run `mvn clean package -pl gata-intake -am -Drevision=<BUILD>` and build `peaxy/gata-intake:<BUILD>` from the root `Dockerfile`, passing `gata-intake/target/<jar>` as `JAR_FILE`. `build-chat.ps1` / `build-chat.sh` do the same for `gata-chat-onprem`: image `peaxy/gata-chat-onprem:<BUILD>`, from `gata-chat-onprem/Dockerfile`.
 
 ## Runtime paths
 
@@ -101,6 +101,7 @@ Its `ModuleBoundaryTest` fails when `gata-intake` is on the classpath.
 | Unit tests | the module; they do not read `deploy/` |
 | The jar | the root: `java -jar gata-intake/target/gata-intake-<version>.jar` |
 | Container (`peaxy-gata-intake` in `compose.yaml`) | settings from `env_file` and `environment`; models mounted at `/opt/gata/models` |
+| Container (`peaxy-gata-chat` in `compose.yaml`) | settings from `env_file` and `environment`; nothing mounted |
 
 The JVM runs with `--enable-native-access=ALL-UNNAMED`, because the DJL tokenizer loads its native library through JNA.
 
