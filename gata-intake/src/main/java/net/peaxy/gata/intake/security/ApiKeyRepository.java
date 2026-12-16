@@ -16,9 +16,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * gata_api_keys and gata_api_key_events, as authentication needs them. The key text is never stored
- * or returned; only its hash and prefix. Key administration (claude/key-management-plan.md, step 7)
- * adds its queries here.
+ * gata_api_keys and gata_api_key_events, as authentication needs them: one lookup by hash per
+ * request, and the writes authentication makes. The key text is never stored or returned; only its
+ * hash and prefix. Key administration has its own queries in {@code keys.ApiKeyAdminRepository}.
  */
 @Repository
 public class ApiKeyRepository implements ApiKeyStore {

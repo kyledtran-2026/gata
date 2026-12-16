@@ -70,6 +70,24 @@ public record AddressRange(byte[] network, int prefixLength) {
         return (candidate[fullBytes] & mask) == (network[fullBytes] & mask);
     }
 
+    /**
+     * The range in the form Postgres {@code cidr} stores: host bits cleared and the prefix always
+     * written, so {@code 10.1.2.3/8} becomes {@code 10.0.0.0/8} and {@code 192.0.2.7} becomes
+     * {@code 192.0.2.7/32}. The cidr type refuses host bits outright, so ranges are stored in this
+     * form rather than as typed.
+     */
+    public String cidr() {
+        byte[] masked = network.clone();
+        for (int bit = prefixLength; bit < masked.length * 8; bit++) {
+            masked[bit / 8] &= (byte) ~(0x80 >>> (bit % 8));
+        }
+        try {
+            return InetAddress.getByAddress(masked).getHostAddress() + "/" + prefixLength;
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException(e); // 4 or 16 bytes are always a valid address
+        }
+    }
+
     @Override
     public byte[] network() {
         return network.clone();
