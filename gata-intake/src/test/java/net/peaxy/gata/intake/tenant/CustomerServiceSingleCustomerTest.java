@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,7 +41,9 @@ class CustomerServiceSingleCustomerTest {
     }
 
     private void nameAlwaysTaken() {
-        when(customers.findActiveByName(anyString())).thenReturn(Optional.of(mock(Customer.class)));
+        Customer other = mock(Customer.class);
+        when(other.getId()).thenReturn(UUID.randomUUID()); // the name check compares ids; a stored row always has one
+        when(customers.findActiveByName(anyString())).thenReturn(Optional.of(other));
     }
 
     @Test
