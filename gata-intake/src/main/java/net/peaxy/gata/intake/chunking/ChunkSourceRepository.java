@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.chunking;
 
 import net.peaxy.gata.intake.chunking.ChunkSources.StoredImage;
 import net.peaxy.gata.intake.chunking.ChunkSources.StoredTable;
+import net.peaxy.gata.intake.chunking.ChunkSources.UploadedImage;
 import net.peaxy.gata.intake.extraction.table.NormalizedTable;
 import net.peaxy.gata.intake.extraction.table.TableCategory;
 import net.peaxy.gata.intake.extraction.table.TableDescription;
@@ -19,11 +20,13 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Reads what step 30 builds chunks from: the run's tables and rows (gata_tables, gata_table_rows)
- * and image descriptions (gata_images). Three queries per run, whatever the number of tables.
+ * and image descriptions (gata_images). Three queries per run, whatever the number of tables; one
+ * for an uploaded image.
  */
 @Repository
 public class ChunkSourceRepository {
@@ -72,6 +75,27 @@ public class ChunkSourceRepository {
         return new ChunkSources(tables, images(runId));
     }
 
+    /**
+     * Step 25's row for an uploaded image, element {@value Chunker#UPLOADED_IMAGE_ELEMENT}, whatever
+     * its status. Empty when step 25 wrote none, as for a step list without step 25.
+     */
+    public Optional<UploadedImage> uploadedImage(UUID runId) {
+        return jdbc.sql("""
+                        SELECT element_index, status, skip_reason, coalesce(decorative, false) AS decorative,
+                               title, description, visible_text, labels::text AS labels
+                        FROM gata_images
+                        WHERE ingestion_run_id = :runId AND element_index = :element
+                        """)
+                .param("runId", runId)
+                .param("element", Chunker.UPLOADED_IMAGE_ELEMENT)
+                .query((rs, rowNum) -> {
+                    String status = rs.getString("status");
+                    StoredImage described = "DESCRIBED".equals(status) ? storedImage(rs) : null;
+                    return new UploadedImage(status, rs.getString("skip_reason"), described);
+                })
+                .optional();
+    }
+
     private Map<UUID, List<NormalizedTable.Row>> rows(UUID runId) {
         Map<UUID, List<NormalizedTable.Row>> rows = new HashMap<>();
         jdbc.sql("""
@@ -101,11 +125,14 @@ public class ChunkSourceRepository {
                         """)
                 .param("runId", runId)
                 .query(rs -> {
-                    images.put(rs.getInt("element_index"), new StoredImage(rs.getInt("element_index"),
-                            rs.getBoolean("decorative"), rs.getString("title"), rs.getString("description"),
-                            rs.getString("visible_text"), read(rs.getString("labels"), STRINGS)));
+                    images.put(rs.getInt("element_index"), storedImage(rs));
                 });
         return images;
+    }
+
+    private StoredImage storedImage(ResultSet rs) throws SQLException {
+        return new StoredImage(rs.getInt("element_index"), rs.getBoolean("decorative"), rs.getString("title"),
+                rs.getString("description"), rs.getString("visible_text"), read(rs.getString("labels"), STRINGS));
     }
 
     private @Nullable TableDescription description(ResultSet rs) throws SQLException {

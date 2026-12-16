@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.common.util.StringCleaner;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
@@ -50,6 +51,9 @@ import java.util.concurrent.CancellationException;
  * profile's chunking rules, capped by the embedding model's input limit, and tokens are counted
  * with the model's own tokenizer.
  *
+ * <p>An uploaded image (png, jpg) has no MinerU output: its step 25 description becomes its chunk
+ * ({@link #uploadedImage}).
+ *
  * <p>No model is called, so every attempt rebuilds all of the run's chunks. A missing or unreadable
  * content list fails the step (step 20 or 21 finished, retrying changes nothing); an object store
  * error is a Retry.
@@ -98,6 +102,10 @@ public class ChunkingStepHandler implements StepHandler {
     @Override
     public StepResult execute(RunContext ctx) {
         long start = System.nanoTime();
+        // Decided by the upload's type, as step 25 decides it, so both steps agree on what the run is.
+        if (ContentTypeUtil.isImage(ctx.sourceContentType())) {
+            return uploadedImage(ctx, start);
+        }
         ContentList list;
         try {
             Optional<ContentList> loaded = contentLists.load(ctx.runPrefix());
@@ -113,10 +121,7 @@ public class ChunkingStepHandler implements StepHandler {
 
         // Steps 26 and 27 record the profile; a run whose step list leaves both out records it here.
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);
-        if (resolved.source() != ExtractionProfileResolver.Source.RUN
-                && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
-            throw new CancellationException("Lease lost");
-        }
+        recordProfile(ctx, resolved);
         StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(),
                 splitWordDecisions.forDocument(ctx.documentId()));
         ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
@@ -134,6 +139,84 @@ public class ChunkingStepHandler implements StepHandler {
         references.insert(ctx.runId(), refs);
         references.setPrintedDocumentId(ctx.runId(), doc.documentId());
 
+        Map<String, Object> details = sizeDetails(drafts, stored, settings);
+        details.put("splitWords", splitWordSummary(doc.splitWords()));
+        details.put("sections", sectionCount);
+        details.put("references", referenceSummary(refs));
+        details.put("sectionsNamed", doc.diagnostics().stream()
+                .filter(d -> d.code() == Diagnostic.Code.SECTION_NAMED).map(Diagnostic::message).toList());
+        // The settings the text was cleaned with: chunk text depends on them, and the chunker version does not say.
+        details.put("textNormalization", StringCleaner.normalization());
+        details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
+        details.put("chunker", Chunker.VERSION);
+        details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
+        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), split words {}, profile {}", ctx.runId(), stored,
+                details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"), details.get("tokensAvg"),
+                details.get("splitWords"), details.get("profile"));
+        return StepResult.done(details);
+    }
+
+    /**
+     * An uploaded image: no MinerU output, so no content list and no structure. Step 25 described
+     * the file itself as element 0, and that description becomes the run's FIGURE chunk (more than
+     * one only if it is longer than a chunk), worded as a document's figure would be. The image is
+     * then found by search, and steps 60 and 70 give it questions and vectors like any chunk; the
+     * view gata_chunk_images links the chunk to the image as DESCRIBES, so a hit brings the picture.
+     *
+     * <p>The run records its extraction profile here, because step 60 reads its question settings
+     * from it: the document's own profile, else the project's pinned one, else built-in generic
+     * ({@link ExtractionProfileResolver#forUploadedImage}). Its chunking rules size the chunk.
+     *
+     * <p>An image step 25 skipped, judged decorative, or failed to describe gets no chunk, as a
+     * document's figure would not. The step is still done, with the reason in its details: a failed
+     * description is retried by a FAILED refresh from step 25, which runs this step again.
+     */
+    private StepResult uploadedImage(RunContext ctx, long start) {
+        ExtractionProfileResolver.Resolved resolved = resolver.forUploadedImage(ctx.runId());
+        recordProfile(ctx, resolved);
+        ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
+
+        Optional<ChunkSources.UploadedImage> image = sources.uploadedImage(ctx.runId());
+        List<ChunkDraft> drafts = image.map(ChunkSources.UploadedImage::described)
+                .map(d -> Chunker.uploadedImage(FileNames.stem(ctx.originalFilename()), d, settings, tokens))
+                .orElse(List.of());
+        if (!ctx.leaseHeld().getAsBoolean()) {
+            throw new CancellationException("Lease lost");
+        }
+        // An empty list still replaces: a refresh that finds the image decorative removes the earlier chunk.
+        int stored = chunks.replace(ctx.runId(), drafts, tokens.sha256(), Chunker.VERSION);
+        int sectionCount = sections.replace(ctx.runId(), SectionRows.of(Chunker.uploadedImageDocument(), drafts));
+
+        String noChunk = image.isEmpty() ? "step 25 wrote no row for the image" : image.get().noChunkReason();
+        Map<String, Object> details = sizeDetails(drafts, stored, settings);
+        details.put("uploadedImage", image.map(ChunkSources.UploadedImage::status).orElse("NONE"));
+        if (noChunk != null) {
+            details.put("noChunk", noChunk);
+        }
+        details.put("sections", sectionCount);
+        details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
+        details.put("profileSource", resolved.source().name());
+        details.put("chunker", Chunker.VERSION);
+        details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
+        if (noChunk == null) {
+            LOG.info("Run {}: uploaded image, {} FIGURE chunk(s) (tokens {}-{}), profile {} ({})", ctx.runId(), stored,
+                    details.get("tokensMin"), details.get("tokensMax"), details.get("profile"), resolved.source());
+        } else {
+            LOG.warn("Run {}: uploaded image gets no chunk and will not be found by search: {}", ctx.runId(), noChunk);
+        }
+        return StepResult.done(details);
+    }
+
+    /** Records the resolved profile on the run unless it is already the recorded one. */
+    private void recordProfile(RunContext ctx, ExtractionProfileResolver.Resolved resolved) {
+        if (resolved.source() != ExtractionProfileResolver.Source.RUN
+                && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
+            throw new CancellationException("Lease lost");
+        }
+    }
+
+    /** Count, kinds, and token sizes of the chunks, the details every step 30 attempt reports. */
+    static Map<String, Object> sizeDetails(List<ChunkDraft> drafts, int stored, ChunkSettings settings) {
         Map<ChunkKind, Integer> kinds = new EnumMap<>(ChunkKind.class);
         drafts.forEach(d -> kinds.merge(d.kind(), 1, Integer::sum));
         IntSummaryStatistics sizes = drafts.stream().mapToInt(ChunkDraft::tokenCount).summaryStatistics();
@@ -145,20 +228,7 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("tokensMax", drafts.isEmpty() ? 0 : sizes.getMax());
         details.put("maxTokens", settings.maxTokens());
         details.put("targetTokens", settings.targetTokens());
-        details.put("splitWords", splitWordSummary(doc.splitWords()));
-        details.put("sections", sectionCount);
-        details.put("references", referenceSummary(refs));
-        details.put("sectionsNamed", doc.diagnostics().stream()
-                .filter(d -> d.code() == Diagnostic.Code.SECTION_NAMED).map(Diagnostic::message).toList());
-        // The settings the text was cleaned with: chunk text depends on them, and the chunker version does not say.
-        details.put("textNormalization", StringCleaner.normalization());
-        details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
-        details.put("chunker", Chunker.VERSION);
-        details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), split words {}, profile {}", ctx.runId(), stored, kinds,
-                details.get("tokensMin"), details.get("tokensMax"), details.get("tokensAvg"), details.get("splitWords"),
-                details.get("profile"));
-        return StepResult.done(details);
+        return details;
     }
 
     /** Each chunk's references, by ordinal; chunks without any are left out. */

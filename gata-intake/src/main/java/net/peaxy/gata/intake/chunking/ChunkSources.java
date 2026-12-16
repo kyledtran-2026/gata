@@ -97,6 +97,36 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
         }
     }
 
+    /**
+     * What step 25 wrote for an uploaded image (png, jpg), which it describes as element 0. Unlike
+     * {@link #images}, it keeps skipped and failed rows too, so step 30 can say why the image got no chunk.
+     *
+     * @param status     DESCRIBED, SKIPPED, or FAILED, as in gata_images.status
+     * @param skipReason why step 25 did not send the image to the model (TOO_SMALL, ...), for SKIPPED
+     * @param described  the description when DESCRIBED; null otherwise
+     */
+    public record UploadedImage(String status, @Nullable String skipReason, @Nullable StoredImage described) {
+
+        /**
+         * Why the image gets no chunk; null when it gets one. The same cases in which a figure inside
+         * a document gets no FIGURE chunk.
+         */
+        public @Nullable String noChunkReason() {
+            if (described == null) {
+                return "FAILED".equals(status)
+                        ? "its description failed in step 25; a FAILED refresh from step 25 retries it"
+                        : "step 25 skipped it" + (skipReason == null ? "" : " (" + skipReason + ")");
+            }
+            if (described.decorative()) {
+                return "step 25 judged it decorative";
+            }
+            if (described.description().isEmpty()) {
+                return "step 25 wrote an empty description";
+            }
+            return null;
+        }
+    }
+
     public @Nullable StoredTable table(int firstElementIndex) {
         return tables.get(firstElementIndex);
     }

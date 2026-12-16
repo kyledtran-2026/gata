@@ -29,6 +29,12 @@ import java.util.UUID;
  * <p>Ties among scored profiles go to built-in generic, which assumes the least about a document.
  * Step 27, the first step that builds the structure, records the result on the run with
  * {@code RunRepository.setExtractionProfile}, so tables and chunks come from the same structure.
+ *
+ * <p><b>Uploaded images</b> ({@link #forUploadedImage}) have no content list, so rules 4 and 5,
+ * which score candidates against one, cannot apply: rules 1 to 3 are tried, then
+ * {@link Source#DEFAULT}, built-in generic. Scoring would choose generic anyway, as an image has no
+ * headings to score and ties go to generic. For an image the profile sizes its one chunk and gives
+ * step 60 the question settings of the project's document family.
  */
 @Component
 public class ExtractionProfileResolver {
@@ -38,7 +44,9 @@ public class ExtractionProfileResolver {
         DOCUMENT,
         PROJECT,
         CANDIDATES,
-        AUTO
+        AUTO,
+        /** Built-in {@value BuiltinProfiles#FALLBACK}, for an uploaded image with no document or pinned profile. */
+        DEFAULT
     }
 
     public record Resolved(ProfileRow profile, PatternConventions conventions, Source source) {
@@ -59,6 +67,28 @@ public class ExtractionProfileResolver {
             return resolved(profiles.row(ctx.runProfileId()), Source.RUN);
         }
         return choose(ctx.document(), list);
+    }
+
+    /**
+     * The profile of a run whose upload is an image: the recorded one, the document's own, the
+     * project's pinned one, else built-in generic. A project with several candidates gets generic
+     * too: choosing among candidates needs a score, and a score needs a content list.
+     */
+    public Resolved forUploadedImage(UUID runId) {
+        RunProfileContext ctx = repository.runProfileContext(runId)
+                .orElseThrow(() -> new IllegalArgumentException("Run " + runId + " not found"));
+        if (ctx.runProfileId() != null) {
+            return resolved(profiles.row(ctx.runProfileId()), Source.RUN);
+        }
+        DocumentProfileContext doc = ctx.document();
+        if (doc.documentProfileId() != null) {
+            return resolved(profiles.row(doc.documentProfileId()), Source.DOCUMENT);
+        }
+        List<UUID> candidates = repository.projectCandidates(doc.projectId());
+        if (candidates.size() == 1) {
+            return resolved(profiles.row(candidates.getFirst()), Source.PROJECT);
+        }
+        return resolved(fallback(doc.customerId()), Source.DEFAULT);
     }
 
     /** The profile the document's next run would use: rules 2 to 5, without a recorded run profile. */
@@ -99,6 +129,15 @@ public class ExtractionProfileResolver {
             throw new IllegalStateException("No extraction profiles are stored; built-in profiles are seeded at startup");
         }
         return resolved(best, source);
+    }
+
+    /** Newest stored version of built-in generic, as the customer sees the built-in profiles. */
+    private ProfileRow fallback(UUID customerId) {
+        return profiles.candidates(customerId).stream()
+                .filter(r -> r.builtin() && BuiltinProfiles.FALLBACK.equals(r.name()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Built-in profile " + BuiltinProfiles.FALLBACK
+                        + " is not stored; built-in profiles are seeded at startup"));
     }
 
     private Resolved resolved(ProfileRow row, Source source) {

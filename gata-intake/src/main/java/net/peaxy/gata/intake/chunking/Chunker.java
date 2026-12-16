@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.IntFunction;
@@ -47,11 +48,23 @@ import java.util.stream.Collectors;
  * <p>Every chunk's embedded text (header and text) is counted by the model's tokenizer and never
  * exceeds {@code maxTokens}. Chunks come out in document order with ordinals from 1. A document
  * without pages (an authored file) gets chunks without page labels.
+ *
+ * <p>An uploaded image has no structure to walk: {@link #uploadedImage} makes its FIGURE chunk with
+ * the same text a figure inside a document gets ({@link #figureText}).
  */
 public final class Chunker {
 
     /** Version of these rules, stored with every chunk. Raise it when a change alters chunk text. */
     public static final String VERSION = "1";
+
+    /** Element index of an uploaded image: step 25 describes the uploaded file itself as element 0. */
+    public static final int UPLOADED_IMAGE_ELEMENT = 0;
+
+    /**
+     * First line of an uploaded image's FIGURE text, where a document's figure has its caption or
+     * page. The file name is already the header, so repeating it here would only weigh the name twice.
+     */
+    static final String UPLOADED_IMAGE_NAME = "Image";
 
     /** One group of units that stays together, rendered. */
     private record Group(String text, int tokens, List<ElementRef> refs, List<ChunkDraft> detached) {
@@ -101,6 +114,45 @@ public final class Chunker {
             numbered.add(c.out.get(i).withOrdinal(i + 1));
         }
         return numbered;
+    }
+
+    // ---------------------------------------------------------------- uploaded images
+
+    /**
+     * The structure of an uploaded image (png, jpg): a root section with no units and no pages. The
+     * image has no content list, so there is nothing to structure. Step 30 stores this root in
+     * gata_sections with the image's chunks, so a hit on an uploaded image expands to its section
+     * like any other hit.
+     */
+    public static StructuredDocument uploadedImageDocument() {
+        return new StructuredDocument(null, null, "none",
+                new Section(SectionKind.ROOT, null, "", 0, false, List.of(), List.of()), Map.of(), List.of(), false);
+    }
+
+    /**
+     * The chunks of an uploaded image: its step 25 description as FIGURE text in the root section,
+     * under the document line alone. The text is written exactly as for a figure inside a document,
+     * so an uploaded picture and the same picture in a manual are found by the same words. One chunk
+     * unless the description is longer than a chunk. Empty for an image step 25 judged decorative or
+     * left without a description, which a document's figure would not get a chunk for either.
+     *
+     * @param documentLine the file name without its extension: an image has no printed id or title
+     */
+    public static List<ChunkDraft> uploadedImage(String documentLine, StoredImage image, ChunkSettings settings,
+                                                 TokenCounter tokens) {
+        if (image.decorative() || image.description().isEmpty()) {
+            return List.of();
+        }
+        StructuredDocument doc = uploadedImageDocument();
+        Chunker c = new Chunker(doc, documentLine, ChunkSources.NONE, settings, tokens);
+        Place root = c.place(0, List.of(), doc.root());
+        List<String> parts = c.fit(figureText(UPLOADED_IMAGE_NAME, image), root.header());
+        List<ChunkDraft> drafts = new ArrayList<>(parts.size());
+        for (String part : parts) {
+            drafts.add(c.build(ChunkKind.FIGURE, root.sectionNo(), root.sectionPath(), root.header(), part, 0, 0,
+                    List.of(UPLOADED_IMAGE_ELEMENT), null).withOrdinal(drafts.size() + 1));
+        }
+        return drafts;
     }
 
     // ---------------------------------------------------------------- walking the tree
@@ -270,18 +322,7 @@ public final class Chunker {
         if (image != null && !image.decorative() && !image.description().isEmpty()) {
             String page = doc.pageLabel(f.ref().pageIdx());
             String name = !caption.isEmpty() ? caption : page.isEmpty() ? "Figure" : "Figure on page " + page;
-            StringBuilder text = new StringBuilder(name).append('\n');
-            if (!image.title().isEmpty()) {
-                text.append(image.title().replaceAll("\\.$", "")).append(". ");
-            }
-            text.append(image.description());
-            if (!image.visibleText().isEmpty()) {
-                text.append("\nText in the image: ").append(image.visibleText());
-            }
-            if (!image.labels().isEmpty()) {
-                text.append("\nCallouts: ").append(String.join("; ", image.labels()));
-            }
-            for (String part : fit(text.toString(), place.header())) {
+            for (String part : fit(figureText(name, image), place.header())) {
                 detached.add(draft(ChunkKind.FIGURE, place, part, f.refs(), null));
             }
         }
@@ -289,6 +330,26 @@ public final class Chunker {
             return null;
         }
         return new Item(inline, false, f.refs(), detached);
+    }
+
+    /**
+     * A FIGURE chunk's text: the figure's name (its caption, where it is, or "Image" for an upload),
+     * then step 25's title and description, the text read in the image, and its callouts. One
+     * definition for document figures and uploaded images, so both are worded alike.
+     */
+    static String figureText(String name, StoredImage image) {
+        StringBuilder text = new StringBuilder(name).append('\n');
+        if (!image.title().isEmpty()) {
+            text.append(image.title().replaceAll("\\.$", "")).append(". ");
+        }
+        text.append(image.description());
+        if (!image.visibleText().isEmpty()) {
+            text.append("\nText in the image: ").append(image.visibleText());
+        }
+        if (!image.labels().isEmpty()) {
+            text.append("\nCallouts: ").append(String.join("; ", image.labels()));
+        }
+        return text.toString();
     }
 
     /**
@@ -507,7 +568,7 @@ public final class Chunker {
         List<String> labels = new ArrayList<>();
         for (int p = firstPage; p <= lastPage; p++) {
             String label = doc.pageLabel(p);
-            if (!label.isEmpty()) { // an authored document has no pages
+            if (!label.isEmpty()) { // an authored document or an uploaded image has no pages
                 labels.add(label);
             }
         }
