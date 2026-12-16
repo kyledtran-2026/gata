@@ -31,7 +31,7 @@ class GataChatOnpremApplicationTests {
                     UNION ALL
                     SELECT attnum, attname FROM pg_attribute
                     WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped) a ON TRUE
-                WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+                WHERE n.nspname IN ('public', 'catalog') AND c.relkind IN ('r', 'p')
                   AND c.relname <> 'flyway_schema_history'
                   AND NOT EXISTS (
                       SELECT 1 FROM pg_description d

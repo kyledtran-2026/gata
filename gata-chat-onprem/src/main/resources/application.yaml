@@ -67,6 +67,14 @@ gata:
       name: ${GATA_CHAT_DB:gata-chat}
       admin-url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/postgres
 
+    # The release store in that database; the search values are GATA-Intake's.
+    store:
+      ef-search: 100            # HNSW candidates per vector search: higher finds more, takes longer
+      question-overfetch: 5     # question rows read per chunk asked for
+      index-build-memory: ${GATA_CHAT_INDEX_BUILD_MEMORY:512MB}
+      # Extra processes per index build; the Postgres container then needs shm_size above the memory.
+      index-build-workers: ${GATA_CHAT_INDEX_BUILD_WORKERS:0}
+
     objectstore:
       endpoint: ${OBJECTSTORE_URL:http://localhost:9000}
       region: ${OBJECTSTORE_REGION:us-east-1}

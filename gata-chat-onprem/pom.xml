@@ -60,9 +60,9 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
 		<dependency>
+			<!-- Compile scope: the release store writes through the driver's COPY API -->
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
-			<scope>runtime</scope>
 		</dependency>
 
 		<!-- Object store: S3 API (MinIO on-prem) -->
@@ -102,6 +102,14 @@
 		</dependency>
 
 		<!-- Tests -->
+		<dependency>
+			<!-- ReleaseStoreContract and its release packages, which every store implementation runs -->
+			<groupId>net.peaxy.gata</groupId>
+			<artifactId>gata-chat-core</artifactId>
+			<version>${project.version}</version>
+			<type>test-jar</type>
+			<scope>test</scope>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
