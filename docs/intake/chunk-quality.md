@@ -1,6 +1,6 @@
 # Chunk quality
 
-What GATA does to a document's text and structure, beyond packing chunks (`claude/chunking.md`), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Five parts:
+What GATA does to a document's text and structure, beyond packing chunks ([chunking.md](chunking.md)), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Five parts:
 
 | Part | Problem it solves | Where |
 |---|---|---|

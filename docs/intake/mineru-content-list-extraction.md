@@ -92,7 +92,7 @@ Units are `Prose`, `Admonition`, `ListUnit`, `Table` (grid, caption, and per-pag
 
 ### Format
 
-A profile is a YAML file with the rules for one document family. Built-in profiles ship in `src/main/resources/extraction-profiles/`: `mil-std` (the AWE manuals) and `generic` (title-block headings, optional decimal numbering). A legal or scientific profile is another file of the same shape.
+A profile is a YAML file with the rules for one document family. Built-in profiles ship in [gata-intake/src/main/resources/extraction-profiles/](../../gata-intake/src/main/resources/extraction-profiles/): `mil-std` (the AWE manuals) and `generic` (title-block headings, optional decimal numbering). A legal or scientific profile is another file of the same shape.
 
 ```yaml
 name: legal                      # lowercase letters, digits, ".", "_", "-"

@@ -29,7 +29,7 @@ Code is in core when it **defines the contract** between GATA-IN and GATA-CHAT, 
 | `net.peaxy.gata.core.llm` | `OpenAiCompatibleClient`, `LlmException` | The same HTTP behavior, retries and error classes against vLLM or llama-server |
 | `net.peaxy.gata.core.embedding` | `EmbeddingSpec`, `QuerySpec`, `Vectors`, `Canary`, `CanaryResult`, `EmbeddingClient` | Query vectors must be made the way the stored document vectors were, and GATA-CHAT runs the same canary check when it loads a release |
 | `net.peaxy.gata.core.search` | `Rrf`, `Ranking`, `Ranked`, `SearchMode`, `QueryCodes` | Evaluation scores from GATA-IN only hold if GATA-CHAT ranks the same way |
-| `net.peaxy.gata.core.release` | Release records (`ReleaseManifest`, `ChunkRecord`, ...), `ReleaseJson`, `VectorCodec`, `PackageWriter`/`ReleaseWriter`, `PackageReader`/`ReleasePackage`, `ReleaseValidator`, `ManifestSigner`/`ManifestVerifier`/`SigningKeys`, `EmbedText`, `ReleaseException`; JSON Schemas under `resources/.../release/schema/` | The release format (`release-format.md`): GATA-IN writes packages, GATA-CHAT reads, verifies and validates them with the same code |
+| `net.peaxy.gata.core.release` | Release records (`ReleaseManifest`, `ChunkRecord`, ...), `ReleaseJson`, `VectorCodec`, `PackageWriter`/`ReleaseWriter`, `PackageReader`/`ReleasePackage`, `ReleaseValidator`, `ManifestSigner`/`ManifestVerifier`/`SigningKeys`, `EmbedText`, `ReleaseException`; JSON Schemas under `resources/.../release/schema/` | The release format ([release-format.md](intake/release-format.md)): GATA-IN writes packages, GATA-CHAT reads, verifies and validates them with the same code |
 | `net.peaxy.gata.core.release.feedback` | `FeedbackRecord`, `FeedbackManifest`, `FeedbackWriter`, `FeedbackBundle`, `FeedbackValidator` | GATA-CHAT writes feedback bundles, GATA-IN imports them |
 | `net.peaxy.gata.core.release.source` | `ReleaseSource`, `DirectoryReleaseSource`, `HttpReleaseSource`, `FeedbackSender`, `SyncSettings`, `SyncFailure` | How a GATA-CHAT install gets releases (sideloaded folder or the sync API) and sends feedback, with the JDK HTTP client |
 
@@ -62,7 +62,7 @@ What every GATA-CHAT deployment shares. It is a plain library with the dependenc
 |---|---|
 | `net.peaxy.gata.chat.core.error` | `ChatException`: sealed over the categories a caller can act on (invalid request, not signed in, forbidden, not found, conflict, unavailable). A feature extends the category its failure belongs to |
 | `net.peaxy.gata.chat.core.model` | `ModelServer`, `ModelServerCheck`: whether the chat and embedding servers serve the configured models |
-| `net.peaxy.gata.chat.core.store` | `ReleaseStore`, `ReleaseIndex`: loading, switching and searching releases, behind an interface each flavor implements on its own database. See [chat-store.md](chat-store.md) |
+| `net.peaxy.gata.chat.core.store` | `ReleaseStore`, `ReleaseIndex`: loading, switching and searching releases, behind an interface each flavor implements on its own database. See [chat-store.md](chat/chat-store.md) |
 
 Its tests are also built as a `test-jar`, so a module with a store runs `ReleaseStoreContract` on it.
 
@@ -73,7 +73,7 @@ The Spring Boot application for one machine: port 8918 (`GATA_CHAT_PORT`), and a
 - **Access.** Every endpoint carries `@Access` with its audience: `PUBLIC` (with a reason), `USER` or `ADMIN`. `AccessRuleTest` fails the build when one is missing, and `AccessInterceptor` refuses such an endpoint at runtime. There is no source of identity, so only `PUBLIC` endpoints answer. Paths outside `/api/` are closed unless `SecurityConfig` lists them.
 - **Errors** are RFC 9457 problem details; `ApiExceptionHandler` maps the `ChatException` categories with one exhaustive switch.
 - **Storage.** Its own database and bucket, both named `gata-chat` (`GATA_CHAT_DB`, `GATA_CHAT_BUCKET`), on the servers of `deploy/compose.yaml`. With `GATA_CHAT_DEV_SETUP=true` it creates them when missing. Migrations run only in the configured database, so a wrong setting cannot touch GATA-IN's.
-- **Releases** are loaded into one Postgres schema each, named by the `catalog` schema: [chat-store.md](chat-store.md).
+- **Releases** are loaded into one Postgres schema each, named by the `catalog` schema: [chat-store.md](chat/chat-store.md).
 - **Model servers** are checked at startup; `GATA_CHAT_LLM_STARTUP_CHECK` (or `LLM_STARTUP_CHECK`) is `OFF`, `WARN` or `FAIL`.
 - **API description** at `/v3/api-docs` and `/swagger-ui.html` when `GATA_API_DOCS_ENABLED=true`; each operation shows its access rule.
 

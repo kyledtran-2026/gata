@@ -179,7 +179,7 @@ GROUP BY 1, 2 ORDER BY n DESC LIMIT 10;
 
 ## Access
 
-With tenant-scoped keys (`claude/tenancy-plan.md`), every metrics endpoint is `@AnyKey`: a customer key gets its own customer whatever `customerId` says, a project key its own project, and a `customerId` or `projectId` the key cannot reach is 404, as the pipeline summary does.
+With tenant-scoped keys ([tenancy-plan.md](tenancy-plan.md)), every metrics endpoint is `@AnyKey`: a customer key gets its own customer whatever `customerId` says, a project key its own project, and a `customerId` or `projectId` the key cannot reach is 404, as the pipeline summary does.
 
 ## Code
 

@@ -6,7 +6,7 @@ The curl commands are bash: Git Bash on Windows (installed with Git for Windows)
 
 ## 0. Build and run
 
-All commands run from the repository root: the application reads `deploy/.env` and `deploy/models` relative to its working directory (`claude/modules.md`).
+All commands run from the repository root: the application reads `deploy/.env` and `deploy/models` relative to its working directory ([modules.md](../modules.md)).
 
 ```powershell
 mvn test                                        # unit tests of gata-core and gata-intake
@@ -256,7 +256,7 @@ Both deletes answer 409 while a run of theirs is in progress.
 
 ## 12. Customer and project keys
 
-A customer key reaches every project of its customer; a project key reaches one project. Each is `READ` or `WRITE`, expires, and is shown only once, in the answer that creates it. Only a platform key or a customer `WRITE` key of the same customer creates keys, and a key never creates one with a higher level or a later expiry than its own. The rules are in `claude/key-management-plan.md`.
+A customer key reaches every project of its customer; a project key reaches one project. Each is `READ` or `WRITE`, expires, and is shown only once, in the answer that creates it. Only a platform key or a customer `WRITE` key of the same customer creates keys, and a key never creates one with a higher level or a later expiry than its own. The rules are in [key-management-plan.md](key-management-plan.md).
 
 Which key is this?
 

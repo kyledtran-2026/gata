@@ -1,8 +1,8 @@
 # Chunking and vector storage
 
-How GATA turns a structured document into retrieval chunks (step 30, `data_extraction`) and stores their vectors (step 70, `data_embedding`). Packages `net.peaxy.gata.intake.chunking` and `net.peaxy.gata.intake.embedding`; the embedding spec, query spec, canaries and `EmbeddingClient` are in `net.peaxy.gata.core.embedding`, and fusion (`Rrf`, `Ranking`) in `net.peaxy.gata.core.search` (`claude/modules.md`).
+How GATA turns a structured document into retrieval chunks (step 30, `data_extraction`) and stores their vectors (step 70, `data_embedding`). Packages `net.peaxy.gata.intake.chunking` and `net.peaxy.gata.intake.embedding`; the embedding spec, query spec, canaries and `EmbeddingClient` are in `net.peaxy.gata.core.embedding`, and fusion (`Rrf`, `Ranking`) in `net.peaxy.gata.core.search` ([modules.md](../modules.md)).
 
-What happens to the text before and around packing (split-word repair, section names, the section tree, cross-references, and step 50's context lines) is in `claude/chunk-quality.md`.
+What happens to the text before and around packing (split-word repair, section names, the section tree, cross-references, and step 50's context lines) is in [chunk-quality.md](chunk-quality.md).
 
 Chunks hold no model-specific data: they are text, location, and a full-text vector. Embeddings live in a separate table keyed by **embedding space**, so the model can change without re-parsing or re-chunking, and pgvector's index limits never shape the chunk schema.
 
@@ -78,7 +78,7 @@ A profile is rejected when it is saved if its `maxTokens` exceeds the budget of 
 
 ## Chunks (step 30)
 
-`ChunkingStepHandler` builds the structure with the run's extraction profile, reads stored tables (step 27) and image descriptions (step 25), and writes the run's chunks, with the run's section tree, split words and cross-references (`claude/chunk-quality.md`). Chunking needs no model, so every attempt deletes the run's chunks and writes them again. An uploaded image has no structure and is chunked from its description (*Uploaded images*).
+`ChunkingStepHandler` builds the structure with the run's extraction profile, reads stored tables (step 27) and image descriptions (step 25), and writes the run's chunks, with the run's section tree, split words and cross-references ([chunk-quality.md](chunk-quality.md)). Chunking needs no model, so every attempt deletes the run's chunks and writes them again. An uploaded image has no structure and is chunked from its description (*Uploaded images*).
 
 ### Packing
 
@@ -112,7 +112,7 @@ Every chunk is embedded as `header + "\n\n" + text`. The header is the document 
 
 Table and drawing chunks already name their table, section, and pages, so their header is the document line only.
 
-When context lines are on, step 50 adds one model-written sentence on its own line at the end of the header (`claude/chunk-quality.md`).
+When context lines are on, step 50 adds one model-written sentence on its own line at the end of the header ([chunk-quality.md](chunk-quality.md)).
 
 The header is stored apart from the text, so the retrieval application can show the text alone and the header once per group of results.
 
@@ -142,7 +142,7 @@ A description longer than a chunk is split into several `FIGURE` chunks, each wi
 
 **Profile.** Step 60 reads its question settings from the run's extraction profile, so step 30 records one for an image run: the document's own profile, else the project's only candidate, else built-in `generic` (`ExtractionProfileResolver.forUploadedImage`, source `DEFAULT`). Scoring needs a content list, so a project with several candidates gets `generic` too. The profile's chunking rules size the chunk.
 
-Step 60 (hypothetical questions) stores the questions each chunk answers in `gata_chunk_questions`, and step 70 embeds them as `QUESTION` vectors of the chunk; `claude/questions.md` describes both.
+Step 60 (hypothetical questions) stores the questions each chunk answers in `gata_chunk_questions`, and step 70 embeds them as `QUESTION` vectors of the chunk; [questions.md](questions.md) describes both.
 
 ### gata_chunks
 
@@ -211,7 +211,7 @@ WITH hits AS MATERIALIZED (
 SELECT chunk_id, distance FROM hits ORDER BY distance, chunk_id;
 ```
 
-The question search is the same scan with `variant = 'QUESTION'` and `variant_no <= :maxQuestions`. It fetches `question-overfetch` rows per chunk wanted, then keeps each chunk once at its closest question and returns that question's text; `claude/questions.md` gives its SQL.
+The question search is the same scan with `variant = 'QUESTION'` and `variant_no <= :maxQuestions`. It fetches `question-overfetch` rows per chunk wanted, then keeps each chunk once at its closest question and returns that question's text; [questions.md](questions.md) gives its SQL.
 
 - **Literals, not parameters.** The space id, the variant, and the dimension are written into the SQL from the space row (integers from GATA's own table), not bound. The type modifier cannot be a parameter. With a bound `space_id` or `variant`, a prepared statement's generic plan cannot prove the index's predicate, and Postgres falls back to another plan. The SQL text is built once per space and variant and cached.
 - **Settings.** Each search runs in its own read-only transaction that sets `hnsw.ef_search` (`gata.search.ef-search`, raised to the rows asked for, at most 1000) and `hnsw.iterative_scan` with `set_config(..., true)`, so the settings end with it and never stay on a pooled connection.

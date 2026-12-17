@@ -1,6 +1,6 @@
 # API key management and tenant access
 
-Customer and project API keys, and the checks that limit every admin endpoint to what the calling key may reach. Together with `claude/tenancy-readiness.md` this is GATA-IN's access model. Sync keys (`release-format.md`, section 9, and `claude/release-operations.md`) are a separate credential with their own filter chain.
+Customer and project API keys, and the checks that limit every admin endpoint to what the calling key may reach. Together with [tenancy-readiness.md](tenancy-readiness.md) this is GATA-IN's access model. Sync keys ([release-format.md](release-format.md), section 9, and [release-operations.md](release-operations.md)) are a separate credential with their own filter chain.
 
 ## Decisions
 
@@ -478,10 +478,10 @@ Not covered by a test of its own: a foreign `profileId` in the bodies that take 
 
 ## Related documents and tools
 
-- `claude/dev-runbook.md`: section 2 uses a platform key; section 12 covers `whoami`, creating customer and project keys, what 401, 403 and 404 mean, keys about to expire, revocation and events, and rotating stored and platform keys.
-- `env.example`: `GATA_API_KEYS` with both entry forms, `GATA_KEYS_DEFAULT_LIFETIME` and `GATA_KEYS_MAX_LIFETIME`.
+- [dev-runbook.md](dev-runbook.md): section 2 uses a platform key; section 12 covers `whoami`, creating customer and project keys, what 401, 403 and 404 mean, keys about to expire, revocation and events, and rotating stored and platform keys.
+- [deploy/env.example](../../deploy/env.example): `GATA_API_KEYS` with both entry forms, `GATA_KEYS_DEFAULT_LIFETIME` and `GATA_KEYS_MAX_LIFETIME`.
 - `scripts/new-api-key.ps1`: prints a new `gpk_` platform key and its `sha256:` line, and explains rotation. Runs on Windows PowerShell 5.1.
-- `claude/release-operations.md`: which keys the release, sync-key and feedback endpoints need.
+- [release-operations.md](release-operations.md): which keys the release, sync-key and feedback endpoints need.
 
 ## Guarantees
 
