@@ -2,6 +2,8 @@ package net.peaxy.gata.chat.onprem.access;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,9 +35,21 @@ public class SecurityConfig implements WebMvcConfigurer {
 
     private static final String[] API_DOCS = {"/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**"};
 
+    private static final Logger LOG = LoggerFactory.getLogger(SecurityConfig.class);
+
+    private final boolean localAdmin;
+
+    public SecurityConfig(@Value("${gata.chat.access.local-admin:false}") boolean localAdmin) {
+        this.localAdmin = localAdmin;
+        if (localAdmin) {
+            LOG.warn("Administrator endpoints are open to every program on this machine "
+                    + "(gata.chat.access.local-admin=true). Development only.");
+        }
+    }
+
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(new AccessInterceptor());
+        registry.addInterceptor(new AccessInterceptor(localAdmin));
     }
 
     @Bean

@@ -63,6 +63,10 @@ gata:
     # Development only: create the database and the bucket when they are missing.
     dev-setup: ${GATA_CHAT_DEV_SETUP:false}
 
+    # Development only: administrator endpoints answer calls from this machine without sign-in.
+    access:
+      local-admin: ${GATA_CHAT_LOCAL_ADMIN:false}
+
     database:
       name: ${GATA_CHAT_DB:gata-chat}
       admin-url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/postgres
@@ -74,6 +78,18 @@ gata:
       index-build-memory: ${GATA_CHAT_INDEX_BUILD_MEMORY:512MB}
       # Extra processes per index build; the Postgres container then needs shm_size above the memory.
       index-build-workers: ${GATA_CHAT_INDEX_BUILD_WORKERS:0}
+
+    # Loading releases. A package is loaded when it is signed by a trusted key and for an accepted channel.
+    loading:
+      folder: ${GATA_CHAT_RELEASE_FOLDER:}            # searched for *.gata.zip; empty turns it off
+      scan-interval: 30s        # a file counts once it is unchanged for one interval
+      retry-interval: 5m        # after the embedding server or the object store did not answer
+      work-dir: ${GATA_CHAT_LOADING_WORK_DIR:}        # room for one package; empty: the temporary folder
+      trusted-keys: ${GATA_CHAT_TRUSTED_KEYS:}        # public key PEM files, separated by commas
+      require-signature: ${GATA_CHAT_REQUIRE_SIGNATURE:true}
+      channels: ${GATA_CHAT_CHANNELS:PRODUCTION}      # QA, VALIDATION, PRODUCTION
+      evaluation-margin: 0.05   # a score may fall this far below the release's baseline without a warning
+      keep-previous: ${GATA_CHAT_KEEP_PREVIOUS:1}     # releases kept per project besides the active one
 
     objectstore:
       endpoint: ${OBJECTSTORE_URL:http://localhost:9000}

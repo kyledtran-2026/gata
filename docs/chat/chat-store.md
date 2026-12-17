@@ -8,7 +8,7 @@ Everything is in one database, `gata-chat`.
 
 | Schema | Holds | Managed by |
 |---|---|---|
-| `catalog` | `projects` (with the active and previous release) and `releases` | Flyway, `db/migration/` |
+| `catalog` | `projects` (with the active and previous release), `releases`, `release_files` (which release uses which file in the bucket) and `release_loads` (the log of loads) | Flyway, `db/migration/` |
 | `rel_<project>_r<sequence>`, one per loaded release | Documents, sections, chunks, questions, vectors, images and their indexes | The store, from the template in `db/release/` |
 
 - **A search reads one release.** Its tables and indexes hold nothing else, so there is no release filter, which an HNSW index could not use.
@@ -19,7 +19,7 @@ Everything is in one database, `gata-chat`.
 
 ## Loading
 
-`ReleaseStore.load` takes a package that has been verified, validated and canary-checked. It writes the catalog row, the tables and the indexes in one transaction, so a failed or interrupted load leaves nothing to clean up, and the active release keeps serving. A second load of the same project is refused while one runs.
+`ReleaseStore.load` takes a package that has been verified, validated and canary-checked, as [release-loading.md](release-loading.md) describes. It writes the catalog row, the tables and the indexes in one transaction, so a failed or interrupted load leaves nothing to clean up, and the active release keeps serving. A second load of the same project is refused while one runs.
 
 Tables are filled with binary COPY and indexed afterwards. A release schema is never migrated: `ReleaseLayout.VERSION` is recorded with each release, and a release of another layout has to be loaded again from its package.
 

@@ -55,10 +55,14 @@ class AccessAndErrorsTest {
         }
     }
 
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new Endpoints())
-            .addInterceptors(new AccessInterceptor())
-            .setControllerAdvice(new ApiExceptionHandler())
-            .build();
+    private final MockMvc mvc = mvc(false);
+
+    private static MockMvc mvc(boolean localAdmin) {
+        return MockMvcBuilders.standaloneSetup(new Endpoints())
+                .addInterceptors(new AccessInterceptor(localAdmin))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .build();
+    }
 
     @ParameterizedTest
     @CsvSource({
@@ -76,5 +80,30 @@ class AccessAndErrorsTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(content().string(containsString(detail)))
                 .andExpect(content().string(not(containsString("hidden"))));
+    }
+
+    /** A call from this machine, with one thing changed. */
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "/admin, 127.0.0.1,       localhost,    -,               -,                     200",
+            "/admin, 0:0:0:0:0:0:0:1, localhost,    -,               -,                     200",
+            "/admin, 127.0.0.1,       localhost,    Origin,          http://localhost:3000, 200",
+            "/user,  127.0.0.1,       localhost,    -,               -,                     401",
+            "/admin, 10.0.0.7,        localhost,    -,               -,                     401",
+            "/admin, 127.0.0.1,       evil.example, -,               -,                     401",
+            "/admin, 127.0.0.1,       localhost,    Origin,          https://evil.example,  401",
+            "/admin, 127.0.0.1,       localhost,    Origin,          null,                  401",
+            "/admin, 127.0.0.1,       localhost,    X-Forwarded-For, 10.0.0.7,              401"})
+    void localAdminOpensAdministratorEndpointsToThisMachineOnly(String path, String from, String host, String header,
+                                                                String value, int status) throws Exception {
+        var request = get(path).with(r -> {
+            r.setRemoteAddr(from);
+            r.setServerName(host);
+            return r;
+        });
+        if (header != null) {
+            request.header(header, value);
+        }
+        mvc(true).perform(request).andExpect(status().is(status));
     }
 }

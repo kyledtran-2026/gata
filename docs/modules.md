@@ -61,6 +61,8 @@ What every GATA-CHAT deployment shares. It is a plain library with the dependenc
 | Package | Contents |
 |---|---|
 | `net.peaxy.gata.chat.core.error` | `ChatException`: sealed over the categories a caller can act on (invalid request, not signed in, forbidden, not found, conflict, unavailable). A feature extends the category its failure belongs to |
+| `net.peaxy.gata.chat.core.files` | `FileStore`: the image and source files of loaded releases, behind an interface each flavor implements |
+| `net.peaxy.gata.chat.core.load` | `LoadPipeline`: the steps from a package file to the active release. See [release-loading.md](chat/release-loading.md) |
 | `net.peaxy.gata.chat.core.model` | `ModelServer`, `ModelServerCheck`: whether the chat and embedding servers serve the configured models |
 | `net.peaxy.gata.chat.core.store` | `ReleaseStore`, `ReleaseIndex`: loading, switching and searching releases, behind an interface each flavor implements on its own database. See [chat-store.md](chat/chat-store.md) |
 
@@ -70,10 +72,10 @@ Its tests are also built as a `test-jar`, so a module with a store runs `Release
 
 The Spring Boot application for one machine: port 8918 (`GATA_CHAT_PORT`), and a debugger on 8919 with `mvn spring-boot:run` or in the `peaxy-gata-chat` container, from this machine only.
 
-- **Access.** Every endpoint carries `@Access` with its audience: `PUBLIC` (with a reason), `USER` or `ADMIN`. `AccessRuleTest` fails the build when one is missing, and `AccessInterceptor` refuses such an endpoint at runtime. There is no source of identity, so only `PUBLIC` endpoints answer. Paths outside `/api/` are closed unless `SecurityConfig` lists them.
+- **Access.** Every endpoint carries `@Access` with its audience: `PUBLIC` (with a reason), `USER` or `ADMIN`. `AccessRuleTest` fails the build when one is missing, and `AccessInterceptor` refuses such an endpoint at runtime. There is no source of identity, so only `PUBLIC` endpoints answer. For development, `GATA_CHAT_LOCAL_ADMIN=true` opens the `ADMIN` endpoints to calls from the same machine. Paths outside `/api/` are closed unless `SecurityConfig` lists them.
 - **Errors** are RFC 9457 problem details; `ApiExceptionHandler` maps the `ChatException` categories with one exhaustive switch.
 - **Storage.** Its own database and bucket, both named `gata-chat` (`GATA_CHAT_DB`, `GATA_CHAT_BUCKET`), on the servers of `deploy/compose.yaml`. With `GATA_CHAT_DEV_SETUP=true` it creates them when missing. Migrations run only in the configured database, so a wrong setting cannot touch GATA-IN's.
-- **Releases** are loaded into one Postgres schema each, named by the `catalog` schema: [chat-store.md](chat/chat-store.md).
+- **Releases** are loaded into one Postgres schema each, named by the `catalog` schema: [chat-store.md](chat/chat-store.md). They arrive by folder or upload: [release-loading.md](chat/release-loading.md).
 - **Model servers** are checked at startup; `GATA_CHAT_LLM_STARTUP_CHECK` (or `LLM_STARTUP_CHECK`) is `OFF`, `WARN` or `FAIL`.
 - **API description** at `/v3/api-docs` and `/swagger-ui.html` when `GATA_API_DOCS_ENABLED=true`; each operation shows its access rule.
 
