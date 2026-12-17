@@ -15,7 +15,7 @@ class SampleReleaseTest {
 
     @Test
     void theSamplesAreValidReleases(@TempDir Path dir) throws IOException {
-        for (SampleRelease sample : List.of(SampleRelease.small(UUID.randomUUID(), 1),
+        for (SampleRelease sample : List.of(SampleRelease.small(UUID.randomUUID(), 1).withEvaluation(),
                 SampleRelease.generated(UUID.randomUUID(), 20, 3, 16, 1))) {
             try (ReleasePackage pkg = ReleasePackage.open(sample.write(dir))) {
                 ReleaseValidator.validate(pkg, ReleaseValidator.Settings.acceptAll());

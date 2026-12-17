@@ -7,10 +7,12 @@ import net.peaxy.gata.core.release.ImageVia;
 import net.peaxy.gata.core.release.ReleaseException;
 import net.peaxy.gata.core.release.ReleasePackage;
 import net.peaxy.gata.core.search.Ranked;
+import net.peaxy.gata.core.util.Hashes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -118,6 +120,18 @@ public abstract class ReleaseStoreContract {
 
         load(first); // a removed release can be loaded again
         assertThat(store().releases(project)).hasSize(2);
+    }
+
+    @Test
+    void aRemovalNamesTheFilesNoOtherReleaseUses() throws IOException {
+        SampleRelease first = loaded(1);
+        SampleRelease second = SampleRelease.small(project, 2);
+        second.pdf = "another edition".getBytes(StandardCharsets.UTF_8);
+        load(second);
+        // Both have the same image; the manual differs.
+        assertThat(store().remove(first.id)).containsExactly(Hashes.sha256Hex(first.pdf));
+        assertThat(store().remove(second.id))
+                .containsExactlyInAnyOrder(Hashes.sha256Hex(second.pdf), second.images.getFirst().sha256());
     }
 
     @Test

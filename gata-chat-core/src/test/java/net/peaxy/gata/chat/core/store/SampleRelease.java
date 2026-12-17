@@ -8,8 +8,11 @@ import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.core.release.ChunkRecord;
 import net.peaxy.gata.core.release.DocumentRecord;
 import net.peaxy.gata.core.release.EmbedText;
+import net.peaxy.gata.core.release.Evaluation;
+import net.peaxy.gata.core.release.EvaluationRecord;
 import net.peaxy.gata.core.release.ImageRecord;
 import net.peaxy.gata.core.release.ImageVia;
+import net.peaxy.gata.core.release.ManifestSigner;
 import net.peaxy.gata.core.release.PackagePaths;
 import net.peaxy.gata.core.release.ProjectRecord;
 import net.peaxy.gata.core.release.QuestionRecord;
@@ -19,8 +22,10 @@ import net.peaxy.gata.core.release.ReleaseName;
 import net.peaxy.gata.core.release.ReleaseWriter;
 import net.peaxy.gata.core.release.SectionRecord;
 import net.peaxy.gata.core.release.SpaceInfo;
+import net.peaxy.gata.core.search.SearchMode;
 import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.core.util.UuidV7;
+import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -30,7 +35,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -40,7 +47,9 @@ import java.util.UUID;
  */
 public final class SampleRelease {
 
-    private static final byte[] PDF = "%PDF-1.7 test".getBytes(StandardCharsets.UTF_8);
+    /** What the release's canary says; a server that reproduces it answers with {@code axis(0)}. */
+    public static final String CANARY = "Torque the drain plug.";
+
     private static final byte[] PNG = "PNG test image".getBytes(StandardCharsets.UTF_8);
 
     public final UUID id = UuidV7.next();
@@ -55,6 +64,12 @@ public final class SampleRelease {
     public final List<float[]> questionVectors = new ArrayList<>();
     public final List<ImageRecord> images = new ArrayList<>();
     public final List<ChunkImageRecord> chunkImages = new ArrayList<>();
+    public final List<EvaluationRecord> evaluation = new ArrayList<>();
+    public final List<Evaluation.Baseline> baseline = new ArrayList<>();
+    public Channel channel = Channel.QA;
+    /** The content of every source file. Its hash differs between releases when a test changes it. */
+    public byte[] pdf = "%PDF-1.7 test".getBytes(StandardCharsets.UTF_8);
+    public @Nullable ManifestSigner signer;
 
     private SampleRelease(UUID projectId, int sequence, int dimension, int questionsPerChunk) {
         this.sequence = sequence;
@@ -103,6 +118,27 @@ public final class SampleRelease {
         r.chunkImages.add(new ChunkImageRecord(r.chunks.get(0).id(), r.images.get(1).id(), ImageVia.CONTAINS, 1));
         r.chunkImages.add(new ChunkImageRecord(r.chunks.get(0).id(), r.images.get(0).id(), ImageVia.REFERENCES, 2));
         return r;
+    }
+
+    /**
+     * Adds an evaluation set the sample answers: each question's vector is that of one chunk, and the
+     * chunk has the text it expects. GATA-Intake would score every setting 1.
+     */
+    public SampleRelease withEvaluation() {
+        evaluation.add(new EvaluationRecord("filter", "Which filter element is installed?", null,
+                new EvaluationRecord.Expect(List.of(), List.of(), List.of("ms51957-28"), List.of("TM-1234"))));
+        evaluation.add(new EvaluationRecord("plug", "How tight is the drain plug?", "pdf",
+                new EvaluationRecord.Expect(List.of("1-3"), List.of(), List.of(), List.of())));
+        for (SearchMode mode : List.of(SearchMode.VECTOR, SearchMode.HYBRID)) {
+            baseline.add(new Evaluation.Baseline(mode + " w0.9 q2", mode, 0.9, 2, 5,
+                    new TreeMap<>(Map.of(1, 1.0, 3, 1.0, 5, 1.0)), 1.0, 0));
+        }
+        return this;
+    }
+
+    /** What a correct embedding server answers for this release's canary and evaluation questions. */
+    public float[] embed(String input) {
+        return axis(input.contains("filter element") ? 1 : input.contains("drain plug?") ? 2 : 0);
     }
 
     /** One document of random chunks, for what only shows at size. The same seed gives the same content. */
@@ -190,13 +226,16 @@ public final class SampleRelease {
             w.writeVectors(PackagePaths.QUESTION_VECTORS, dimension, questionVectors.iterator());
             for (DocumentRecord d : documents) {
                 if (d.sourceFile() != null) {
-                    w.writeFile(d.sourceFile(), new ByteArrayInputStream(PDF));
+                    w.writeFile(d.sourceFile(), new ByteArrayInputStream(pdf));
                 }
             }
             if (!images.isEmpty()) {
                 w.writeFile(images.getFirst().file(), new ByteArrayInputStream(PNG));
             }
-            w.writeManifest(manifest(w.entries()));
+            if (!evaluation.isEmpty()) {
+                w.writeNdjson(PackagePaths.EVALUATION, evaluation.stream());
+            }
+            w.finish(manifest(w.entries()), signer);
         }
         return file;
     }
@@ -205,14 +244,14 @@ public final class SampleRelease {
         var spec = EmbeddingSpec.of("test/model", "1", dimension, EmbeddingSpec.Pooling.LAST_TOKEN, true, "{text}",
                 "b".repeat(64));
         var space = SpaceInfo.of(spec, "Instruct: {instruction}\nQuery:{query}", "Find the passage",
-                List.of(new Canary(1, Canary.Role.DOCUMENT, "Torque the drain plug.", axis(0))), 0.995);
+                List.of(new Canary(1, Canary.Role.DOCUMENT, CANARY, axis(0))), 0.995);
         return new ReleaseManifest(ReleaseFormat.RELEASE, ReleaseFormat.VERSION, id,
-                new ReleaseName("acme-0194f2c3", project.objectName(), sequence), sequence, Channel.QA, true,
+                new ReleaseName("acme-0194f2c3", project.objectName(), sequence), sequence, channel, true,
                 Instant.parse("2026-12-15T18:04:11Z"), new ReleaseManifest.Producer("gata-intake", "test"),
                 new ReleaseManifest.Owner(UUID.fromString("0194f2c3-0000-7000-8000-000000000001"), "Acme", "acme-0194f2c3"),
                 new ReleaseManifest.Owner(project.id(), project.name(), project.objectName()), space,
                 new ReleaseManifest.Counts(documents.size(), sections.size(), chunks.size(), questions.size(),
                         images.size(), chunkImages.size()),
-                List.of(), null, ReleaseManifest.FeedbackScale.DEFAULT, entries);
+                List.of(), evaluation.isEmpty() ? null : new Evaluation(evaluation.size(), baseline), ReleaseManifest.FeedbackScale.DEFAULT, entries);
     }
 }

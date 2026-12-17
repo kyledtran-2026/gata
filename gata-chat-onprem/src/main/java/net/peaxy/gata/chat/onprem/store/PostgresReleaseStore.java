@@ -1,6 +1,7 @@
 package net.peaxy.gata.chat.onprem.store;
 
 import net.peaxy.gata.chat.core.error.ChatException;
+import net.peaxy.gata.chat.core.files.ReleaseFiles;
 import net.peaxy.gata.chat.core.store.LoadedRelease;
 import net.peaxy.gata.chat.core.store.ReleaseIndex;
 import net.peaxy.gata.chat.core.store.ReleaseStore;
@@ -9,6 +10,7 @@ import net.peaxy.gata.core.release.ProjectRecord;
 import net.peaxy.gata.core.release.ReleaseException;
 import net.peaxy.gata.core.release.ReleaseJson;
 import net.peaxy.gata.core.release.ReleaseManifest;
+import net.peaxy.gata.core.release.ReleaseManifest.FileEntry;
 import net.peaxy.gata.core.release.ReleasePackage;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -27,6 +29,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -148,6 +151,18 @@ public class PostgresReleaseStore implements ReleaseStore {
                 .param("manifest", new String(pkg.manifestBytes(), StandardCharsets.UTF_8))
                 .param("project", ReleaseJson.write(project))
                 .update();
+        registerFiles(manifest);
+    }
+
+    private void registerFiles(ReleaseManifest manifest) {
+        List<FileEntry> files = ReleaseFiles.of(manifest);
+        jdbcTemplate.batchUpdate("INSERT INTO catalog.release_files (release_id, path, sha256, size) VALUES (?, ?, ?, ?)",
+                files, 1000, (ps, f) -> {
+                    ps.setObject(1, manifest.releaseId());
+                    ps.setString(2, f.path());
+                    ps.setString(3, f.sha256());
+                    ps.setLong(4, f.size());
+                });
     }
 
     /** For this transaction only, so other work on a pooled connection keeps the server's settings. */
@@ -195,21 +210,30 @@ public class PostgresReleaseStore implements ReleaseStore {
     }
 
     @Override
-    public void remove(UUID releaseId) {
+    public Set<String> remove(UUID releaseId) {
         UUID projectId = jdbc.sql("SELECT project_id FROM catalog.releases WHERE id = :id")
                 .param("id", releaseId).query(UUID.class).optional().orElseThrow(() -> notLoaded(releaseId));
-        tx.executeWithoutResult(status -> {
+        Set<String> unused = tx.execute(status -> {
             StoredProject project = lock(projectId).orElseThrow(() -> notLoaded(releaseId));
             if (releaseId.equals(project.activeReleaseId())) {
                 throw new ChatException.Conflict("Release " + releaseId + " is active; switch to another release first");
             }
+            // Other projects can use the same file, so every release counts.
+            Set<String> files = jdbc.sql("""
+                            SELECT DISTINCT sha256 FROM catalog.release_files f
+                            WHERE release_id = :id AND NOT EXISTS (
+                                SELECT 1 FROM catalog.release_files o WHERE o.sha256 = f.sha256 AND o.release_id <> :id)
+                            """)
+                    .param("id", releaseId).query(String.class).set();
             // Only the name is read, so a release of another layout, which index() refuses, can be removed.
             SchemaName schema = jdbc.sql("DELETE FROM catalog.releases WHERE id = :id RETURNING schema_name")
                     .param("id", releaseId).query(String.class).optional().map(SchemaName::new)
                     .orElseThrow(() -> notLoaded(releaseId));
             jdbc.sql("DROP SCHEMA " + schema + " CASCADE").update();
+            return files;
         });
         indexes.remove(releaseId);
+        return unused;
     }
 
     /** NO KEY: a running load holds a share lock on the row through its foreign key, which this allows. */

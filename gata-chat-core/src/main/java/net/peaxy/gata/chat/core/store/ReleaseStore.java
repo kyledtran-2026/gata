@@ -7,6 +7,7 @@ import net.peaxy.gata.core.release.ReleasePackage;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -15,8 +16,8 @@ import java.util.UUID;
  * <p>Loading and switching are separate, because the evaluation set runs on a new release before any
  * user sees it (release-format.md section 8, steps 5 to 7). A release never changes once loaded.
  *
- * <p>The store holds what is searched and shown. Image and source files are kept elsewhere; records
- * name them by their package path and hash.
+ * <p>The store holds what is searched and shown. Image and source files are in a {@code FileStore}; this
+ * store records which release uses which of them, by package path and hash.
  */
 public interface ReleaseStore {
 
@@ -54,10 +55,12 @@ public interface ReleaseStore {
     /**
      * Deletes a loaded release and frees its space.
      *
+     * @return the SHA-256 of each of its files that no loaded release uses any more, for the caller to
+     *         delete from the {@code FileStore}
      * @throws ChatException.NotFound the release is not loaded
      * @throws ChatException.Conflict the release is active
      */
-    void remove(UUID releaseId);
+    Set<String> remove(UUID releaseId);
 
     /** Projects by name. */
     List<StoredProject> projects();
