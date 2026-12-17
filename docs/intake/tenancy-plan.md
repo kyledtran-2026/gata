@@ -1,6 +1,6 @@
 # Delete propagation and permission filtering
 
-Plan for the items that close the intake prototype's lifecycle story. They build on `claude/source-model.md` (retirement, purge), [release-format.md](../release-format.md) (full releases, sync API) and [release-operations.md](release-operations.md) (release tables, sync keys). API keys and tenant access are in [key-management-plan.md](key-management-plan.md).
+Plan for the items that close the intake prototype's lifecycle story. They build on [source-model.md](source-model.md) (retirement, purge), [release-format.md](../release-format.md) (full releases, sync API) and [release-operations.md](release-operations.md) (release tables, sync keys). API keys and tenant access are in [key-management-plan.md](key-management-plan.md).
 
 | Item | State | Plan |
 |---|---|---|
@@ -29,7 +29,7 @@ Purge of a document stays refused while a live release pins its runs (the existi
 
 ### Step 3. Align the source-model and release-format documents
 
-`source-model.md` section 9 says the manifest records `kind: FULL` and that each released document carries source type and name, `external_id` and SHA-256; [release-format.md](../release-format.md) has neither. Decide once and make both documents say the same: add `kind` (`FULL`) to the manifest now, while the format is 1.0.0 and no GATA-CHAT exists, so a later delta release is a new value rather than a new field. Add `sourceType` and `externalId` to `documents.ndjson` too, or remove them from section 9.
+[source-model.md](source-model.md) section 9 says the manifest records `kind: FULL` and that each released document carries source type and name, `external_id` and SHA-256; [release-format.md](../release-format.md) has neither. Decide once and make both documents say the same: add `kind` (`FULL`) to the manifest now, while the format is 1.0.0 and no GATA-CHAT exists, so a later delta release is a new value rather than a new field. Add `sourceType` and `externalId` to `documents.ndjson` too, or remove them from section 9.
 
 **Tests:** recall over sync (`includeWithdrawn` lists it, manifest and package 404); `ReferenceLoaderTest` loads r1 and r2, recalls r2 and falls back to r1; recall through `withdrawn.json`; `GET /documents/{id}/releases` after two builds.
 

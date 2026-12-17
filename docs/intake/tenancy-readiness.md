@@ -65,7 +65,7 @@ public List<DocumentRow> documents(UUID projectId) {
 
 ### R4. Object keys start with the customer and project
 
-All keys are built by `ObjectKeys`, whose layout begins `{customer}/{project}/…`. The source inbox uses one folder per customer and project in its own bucket (`claude/source-model.md`).
+All keys are built by `ObjectKeys`, whose layout begins `{customer}/{project}/…`. The source inbox uses one folder per customer and project in its own bucket ([source-model.md](source-model.md)).
 
 - **New object types are added to `ObjectKeys`** under `projectPrefix` or `customerPrefix`. No key is concatenated elsewhere.
 - **Platform objects** (release signing material, if it is ever stored) go under a fixed top-level prefix that can never be a customer `object_name`. Customer names always end with eight hex characters of the id.

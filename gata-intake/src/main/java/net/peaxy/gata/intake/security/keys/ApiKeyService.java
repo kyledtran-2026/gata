@@ -46,7 +46,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Customer and project key administration (docs/intake/key-management-plan.md, step 7).
+ * Customer and project key administration (docs/intake/key-management-plan.md,
+ * "Key administration API").
  *
  * <p>The endpoint annotations already limit every operation to platform keys and customer keys of
  * the customer in the path (D4). This service adds what an annotation cannot see:

@@ -24,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Every admin API handler carries exactly one access rule (docs/intake/key-management-plan.md, step 5;
- * decision D8). A forgotten rule must break the build, not open a tenant's data.
+ * Every admin API handler carries exactly one access rule (docs/intake/key-management-plan.md,
+ * "Endpoint annotations"; decision D8). A forgotten rule must break the build, not open a tenant's data.
  *
  * <p>Scans the classpath for {@code @RestController} classes rather than reading Spring's handler
  * mapping from a running context, for two reasons: controllers behind feature flags (the dev API,
