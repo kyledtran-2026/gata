@@ -189,7 +189,7 @@ gata:
   security:
     # Platform keys, comma-separated. Each entry is a key or sha256:<64 hex> (scripts/new-api-key.ps1).
     api-keys: ${GATA_API_KEYS}
-    # Stored customer and project keys (claude/key-management-plan.md).
+    # Stored customer and project keys (docs/intake/key-management-plan.md).
     keys:
       default-lifetime: ${GATA_KEYS_DEFAULT_LIFETIME:P90D}
       max-lifetime: ${GATA_KEYS_MAX_LIFETIME:P365D}
@@ -199,7 +199,7 @@ gata:
 
   tenancy:
     # true: refuse to create a second active customer (409). Per-customer production deployments
-    # set it; a deployment shared by several customers leaves it false (claude/tenancy-readiness.md).
+    # set it; a deployment shared by several customers leaves it false (docs/intake/tenancy-readiness.md).
     single-customer: ${GATA_TENANCY_SINGLE_CUSTOMER:false}
 
   models-dir: ${GATA_MODELS_DIR:deploy/models}     # tokenizers, one directory per served model name

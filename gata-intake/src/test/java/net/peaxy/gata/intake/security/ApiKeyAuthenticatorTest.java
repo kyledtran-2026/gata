@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The rules of claude/key-management-plan.md, step 3, against an in-memory store. */
+/** The rules of docs/intake/key-management-plan.md, step 3, against an in-memory store. */
 class ApiKeyAuthenticatorTest {
 
     private static final String PLATFORM_KEY = "dev-platform-key";

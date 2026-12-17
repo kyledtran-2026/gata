@@ -21,7 +21,7 @@ import static net.peaxy.gata.intake.security.access.AccessPolicy.Holder.ANY_KEY;
 import static net.peaxy.gata.intake.security.access.AccessPolicy.Holder.CUSTOMER_KEY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** The access table of claude/key-management-plan.md, one row per case. */
+/** The access table of docs/intake/key-management-plan.md, one row per case. */
 class AccessPolicyTest {
 
     private static final Instant LATER = Instant.parse("2030-01-01T00:00:00Z");

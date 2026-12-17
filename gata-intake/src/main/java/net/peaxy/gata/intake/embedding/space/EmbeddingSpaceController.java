@@ -30,7 +30,7 @@ import java.util.List;
  * DELETE /api/v1/embedding-spaces/{id}         a RETIRED space, with its indexes and vectors
  * </pre>
  *
- * <p>Spaces are shared by every customer of a deployment (claude/tenancy-readiness.md), so every
+ * <p>Spaces are shared by every customer of a deployment (docs/intake/tenancy-readiness.md), so every
  * endpoint is for platform keys only.
  */
 @RestController

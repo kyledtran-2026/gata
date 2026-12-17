@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Every admin API handler carries exactly one access rule (claude/key-management-plan.md, step 5;
+ * Every admin API handler carries exactly one access rule (docs/intake/key-management-plan.md, step 5;
  * decision D8). A forgotten rule must break the build, not open a tenant's data.
  *
  * <p>Scans the classpath for {@code @RestController} classes rather than reading Spring's handler

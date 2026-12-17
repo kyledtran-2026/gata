@@ -20,7 +20,7 @@ import java.util.UUID;
  * every lookup returns 404 and their names can be reused. The purge job removes them later.
  *
  * <p>With {@code gata.tenancy.single-customer} on, a second active customer is refused
- * (claude/tenancy-readiness.md, "Single-customer guard").
+ * (docs/intake/tenancy-readiness.md, "Single-customer guard").
  */
 @Service
 @EnableConfigurationProperties(TenancyProperties.class)

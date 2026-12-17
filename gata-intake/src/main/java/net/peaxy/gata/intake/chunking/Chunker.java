@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  * Splits a structured document into retrieval chunks (step 30). Pure: everything it needs is passed
  * in, so every rule is tested on hand-built documents.
  *
- * <p><b>Rules</b> (claude/chunking.md):
+ * <p><b>Rules</b> (docs/intake/chunking.md):
  * <ol>
  * <li>Sections are boundaries: a section's own units are packed before its children, and a chunk
  *     never mixes sections, except small leaf sections joined under their parent (rule 6).</li>

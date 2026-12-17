@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Finds a resource's owner with one indexed query per resource type (claude/tenancy-readiness.md,
+ * Finds a resource's owner with one indexed query per resource type (docs/intake/tenancy-readiness.md,
  * R1). Every join is a primary-key lookup. Soft-deleted customers and projects resolve to empty,
  * so their resources are 404 like missing ones.
  */

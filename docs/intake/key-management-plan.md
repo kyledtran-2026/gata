@@ -1,6 +1,6 @@
 # API key management and tenant access
 
-Customer and project API keys, and the checks that limit every admin endpoint to what the calling key may reach. Together with [tenancy-readiness.md](tenancy-readiness.md) this is GATA-IN's access model. Sync keys ([release-format.md](release-format.md), section 9, and [release-operations.md](release-operations.md)) are a separate credential with their own filter chain.
+Customer and project API keys, and the checks that limit every admin endpoint to what the calling key may reach. Together with [tenancy-readiness.md](tenancy-readiness.md) this is GATA-IN's access model. Sync keys ([release-format.md](../release-format.md), section 9, and [release-operations.md](release-operations.md)) are a separate credential with their own filter chain.
 
 ## Decisions
 

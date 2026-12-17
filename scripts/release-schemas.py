@@ -180,7 +180,7 @@ os.makedirs(OUT, exist_ok=True)
 for name, (title, schema) in SCHEMAS.items():
     doc = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": BASE + name + ".schema.json",
            "title": title,
-           "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; "
+           "description": "GATA package format 1.x (docs/release-format.md). Checks one document on its own; "
                           "references between records, counts, and hashes are checked by the package validator.",
            **schema}
     with open(os.path.join(OUT, name + ".schema.json"), "w", newline="\n") as f:

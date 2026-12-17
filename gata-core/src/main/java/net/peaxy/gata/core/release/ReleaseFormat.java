@@ -1,6 +1,6 @@
 package net.peaxy.gata.core.release;
 
-/** Constants of the release and feedback formats (claude/release-format.md). */
+/** Constants of the release and feedback formats (docs/release-format.md). */
 public final class ReleaseFormat {
 
     /** {@code format} of a release manifest. */

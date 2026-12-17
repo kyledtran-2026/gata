@@ -63,7 +63,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 /**
- * Writes one release package (claude/release-format.md) and stores it in the object store.
+ * Writes one release package (docs/release-format.md) and stores it in the object store.
  *
  * <p>All rows are read in one read-only REPEATABLE READ transaction, so the package is a consistent
  * snapshot even while the pipeline keeps working; the included runs are already pinned, so none

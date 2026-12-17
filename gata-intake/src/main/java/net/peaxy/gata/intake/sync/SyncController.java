@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * The sync API (claude/release-format.md section 9): a project's published releases and its
+ * The sync API (docs/release-format.md section 9): a project's published releases and its
  * feedback, opened by that project's sync key only. A key used on another project's path gets 404,
  * so a key does not reveal which other projects exist.
  */

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.peaxy.net/gata/package/1/feedback-manifest.schema.json",
   "title": "manifest.json of a feedback bundle",
-  "description": "GATA package format 1.x (claude/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
+  "description": "GATA package format 1.x (docs/release-format.md). Checks one document on its own; references between records, counts, and hashes are checked by the package validator.",
   "type": "object",
   "properties": {
     "format": {

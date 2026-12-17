@@ -18,7 +18,7 @@ import java.util.UUID;
  * so there is one implementation of every check, and every decision goes through {@link AccessPolicy}.
  *
  * <p>Services call this rather than comparing ids with the caller themselves
- * (claude/tenancy-readiness.md, R5).
+ * (docs/intake/tenancy-readiness.md, R5).
  */
 @Component
 public class AccessGuard {

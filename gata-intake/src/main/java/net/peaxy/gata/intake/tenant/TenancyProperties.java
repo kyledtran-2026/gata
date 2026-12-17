@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /**
  * Tenancy settings ({@code gata.tenancy.*}).
  *
- * <p>GATA-IN runs as one deployment per customer (claude/tenancy-readiness.md). The guard makes
+ * <p>GATA-IN runs as one deployment per customer (docs/intake/tenancy-readiness.md). The guard makes
  * that model enforceable: a deployment meant for one customer refuses to get a second one by
  * mistake, for example a script pointed at the wrong base URL.
  *

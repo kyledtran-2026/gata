@@ -6,7 +6,7 @@ import net.peaxy.gata.intake.security.Level;
 import java.util.UUID;
 
 /**
- * The access rules of claude/key-management-plan.md as one pure function: who is calling, who owns
+ * The access rules of docs/intake/key-management-plan.md as one pure function: who is calling, who owns
  * the resource, the level the operation needs, and whether it needs a customer key. Both
  * {@link AccessInterceptor} and {@link AccessGuard} decide through it, so there is one place to read
  * and test the rules.

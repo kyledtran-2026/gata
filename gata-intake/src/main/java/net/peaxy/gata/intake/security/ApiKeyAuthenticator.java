@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Decides who an X-API-Key value is (claude/key-management-plan.md, step 3). Free of servlet types,
+ * Decides who an X-API-Key value is (docs/intake/key-management-plan.md, step 3). Free of servlet types,
  * so every rule is unit-tested with an in-memory {@link ApiKeyStore}; {@link ApiKeyAuthenticationFilter}
  * only moves the result into the security context.
  *

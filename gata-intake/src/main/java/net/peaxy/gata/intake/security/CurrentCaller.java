@@ -5,7 +5,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 /**
- * The only reader of the admin API principal (claude/tenancy-readiness.md, R5). Workers and
+ * The only reader of the admin API principal (docs/intake/tenancy-readiness.md, R5). Workers and
  * schedulers never use it: their scope comes from the row they claimed, not from a request.
  */
 @Component

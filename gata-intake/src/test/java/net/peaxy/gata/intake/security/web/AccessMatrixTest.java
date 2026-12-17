@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
 /**
- * The access table of claude/key-management-plan.md through HTTP: one endpoint per annotation
+ * The access table of docs/intake/key-management-plan.md through HTTP: one endpoint per annotation
  * shape, called with every kind of key, through the real filter chain, interceptor and exception
  * handlers. Services are mocks, so a 2xx means the request reached the handler and nothing more.
  *
