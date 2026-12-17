@@ -54,7 +54,7 @@ All are for administrators (`ADMIN`) and answer errors as RFC 9457 problem detai
 | `POST /api/v1/releases/{releaseId}/activate` | Switches to any loaded release |
 | `DELETE /api/v1/releases/{releaseId}` | Removes a release; 409 when it is active or a load is running |
 
-GATA-CHAT has no source of identity, so these endpoints answer only with `GATA_CHAT_LOCAL_ADMIN=true`, a development setting. It opens them to calls from the same machine: the address is a loopback address, the host is `localhost`, no proxy passed the call on, and a browser's `Origin` is local too. In the container no call comes from the same machine, so the folder is the way in there: mount it, and set `GATA_CHAT_RELEASE_FOLDER` to its path in the container.
+GATA-CHAT has no source of identity, so these endpoints answer only with `GATA_CHAT_LOCAL_ADMIN=true`, a development setting. It opens them to calls from the same machine: the address is a loopback address, the host is `localhost`, no proxy passed the call on, and a browser's `Origin` is local too. In the container no call comes from the same machine, so the folder is the way in there. `compose.yaml` mounts `GATA_CHAT_RELEASE_FOLDER`, or `deploy/releases` when it is not set, read-only at `/opt/gata-chat/releases`.
 
 ```
 curl -H "Content-Type: application/zip" --data-binary @acme-manuals-r2.gata.zip http://localhost:8918/api/v1/release-loads

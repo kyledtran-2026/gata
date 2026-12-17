@@ -5,7 +5,7 @@ FROM registry.access.redhat.com/ubi9/openjdk-25-runtime:latest
 ARG JAR_FILE
 COPY ${JAR_FILE} /app.jar
 
-# The base image's non-root user; the app writes no files of its own
+# The base image's non-root user; the app writes only to /tmp, a copy of the package it loads
 USER 185
 
 EXPOSE 8918

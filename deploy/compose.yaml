@@ -162,7 +162,12 @@ services:
       POSTGRES_PORT: 5432
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       OBJECTSTORE_URL: http://minio-gata:9000
+      GATA_CHAT_RELEASE_FOLDER: /opt/gata-chat/releases
       JAVA_OPTS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8919
+    volumes:
+      # Release packages to load: GATA_CHAT_RELEASE_FOLDER of .env, or deploy/releases. Read-only, because
+      # GATA-CHAT never changes the folder.
+      - ${GATA_CHAT_RELEASE_FOLDER:-./releases}:/opt/gata-chat/releases:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8918/api/v1/health || exit 1"]
       interval: 10s

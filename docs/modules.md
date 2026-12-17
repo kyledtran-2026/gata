@@ -107,7 +107,7 @@ Its `ModuleBoundaryTest` fails when `gata-intake` is on the classpath.
 | Unit tests | the module; they do not read `deploy/` |
 | The jar | the root: `java -jar gata-intake/target/gata-intake-<version>.jar` |
 | Container (`peaxy-gata-intake` in `compose.yaml`) | settings from `env_file` and `environment`; models mounted at `/opt/gata/models` |
-| Container (`peaxy-gata-chat` in `compose.yaml`) | settings from `env_file` and `environment`; nothing mounted |
+| Container (`peaxy-gata-chat` in `compose.yaml`) | settings from `env_file` and `environment`; the release folder mounted at `/opt/gata-chat/releases` |
 
 The JVM runs with `--enable-native-access=ALL-UNNAMED`, because the DJL tokenizer loads its native library through JNA.
 
