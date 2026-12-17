@@ -6,7 +6,7 @@ set -euo pipefail
 
 BUILD_NUMBER=${BUILD:-latest}
 MODULE=gata-chat-onprem
-IMAGE=peaxy/gata-chat-onprem
+IMAGE=738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-chat-onprem
 
 # -pl builds the application, -am builds what it depends on (gata-core, gata-chat-core) first, from this checkout.
 echo "Building $MODULE with revision $BUILD_NUMBER..."

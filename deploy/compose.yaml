@@ -21,7 +21,7 @@ volumes:
 services:
 
   pgvector-gata:
-    image: pgvector/pgvector:pg18
+    image: 738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/pgvector:pg18
     container_name: pgvector-gata
     restart: unless-stopped
     ports:
@@ -43,7 +43,7 @@ services:
   minio-gata:
     # Official MinIO images are no longer published. Keep this pinned image in a local or
     # internal registry and override MINIO_IMAGE in .env if it is mirrored elsewhere.
-    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z-cpuv1}
+    image: ${MINIO_IMAGE:-738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/minio:RELEASE.2025-09-07T16-13-09Z-cpuv1}
     container_name: minio-gata
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -65,7 +65,7 @@ services:
   mineru-api-gata:
     # Pinned: GATA reads MinerU 4's structured_content.json, so a floating tag could start a
     # version whose output GATA does not read.
-    image: ${MINERU_IMAGE:-mineru:4.4.5}
+    image: ${MINERU_IMAGE:-738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/mineru:4.4.5}
     container_name: mineru-api-gata
     profiles: ["mineru"]
     restart: unless-stopped
@@ -109,7 +109,7 @@ services:
 
   peaxy-gata-intake:
     profiles: [ "app" ]
-    image: peaxy/gata-intake:latest
+    image: 738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-intake:latest
     container_name: gata-intake
     restart: unless-stopped
     depends_on:
@@ -139,7 +139,7 @@ services:
   # GATA-CHAT on one machine. build-chat.ps1 / build-chat.sh build the image.
   peaxy-gata-chat:
     profiles: [ "app" ]
-    image: peaxy/gata-chat-onprem:latest
+    image: 738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-chat-onprem:latest
     container_name: gata-chat
     restart: unless-stopped
     depends_on:

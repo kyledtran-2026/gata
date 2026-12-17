@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $BuildNumber = if ($env:BUILD) { $env:BUILD } else { 'latest' }
 $MavenExtraArgs = $args
 $Module = 'gata-chat-onprem'
-$Image = 'peaxy/gata-chat-onprem'
+$Image = '738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-chat-onprem'
 
 # -pl builds the application, -am builds what it depends on (gata-core, gata-chat-core) first, from this checkout.
 Write-Host "Building $Module with revision $BuildNumber..."

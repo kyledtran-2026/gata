@@ -6,7 +6,8 @@ set -euo pipefail
 
 BUILD_NUMBER=${BUILD:-latest}
 MODULE=gata-intake
-IMAGE=peaxy/gata-intake
+#IMAGE=peaxy/gata-intake
+IMAGE=738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-intake
 
 # -pl builds the application, -am builds what it depends on (gata-core) first, from this checkout.
 echo "Building $MODULE with revision $BUILD_NUMBER..."
