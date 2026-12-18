@@ -37,12 +37,17 @@ public record ItemRef(Type type, String key, String label, @Nullable UUID chunkI
 
     /** An image, keyed by its content-list element: the element index is stable while the content list is. */
     public static ItemRef image(int elementIndex, @Nullable Integer pageIdx, String label) {
-        return new ItemRef(Type.IMAGE, "element:" + elementIndex, label, null, elementIndex, pageIdx);
+        return new ItemRef(Type.IMAGE, elementKey(elementIndex), label, null, elementIndex, pageIdx);
     }
 
     /** A table, keyed by its first content-list element, as gata_tables.element_index is. */
     public static ItemRef table(int elementIndex, @Nullable Integer pageIdx, String label) {
-        return new ItemRef(Type.TABLE, "element:" + elementIndex, label, null, elementIndex, pageIdx);
+        return new ItemRef(Type.TABLE, elementKey(elementIndex), label, null, elementIndex, pageIdx);
+    }
+
+    /** The key of an IMAGE or TABLE item, for clearing by element without building the whole reference. */
+    public static String elementKey(int elementIndex) {
+        return "element:" + elementIndex;
     }
 
     /** One page of a table read again from its page image (step 26). */

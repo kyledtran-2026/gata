@@ -19,6 +19,10 @@ import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
 import net.peaxy.gata.intake.ingestion.worker.RunRepository;
 import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.TimeoutStreak;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import net.peaxy.gata.intake.mineru.content.ContentListException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreException;
@@ -87,8 +91,12 @@ import java.util.concurrent.Future;
  *
  * <p><b>Errors.</b> A content list that is missing or unreadable fails the step: step 20 or 21
  * finished, so retrying will not change it. An object store error or a chat server that is down
- * stops the step with Retry; whatever finished is kept. A problem with one table (unusable model
- * answer) is stored as FAILED, with the time and tokens the calls took, and the step continues.
+ * stops the step with Retry; whatever finished is kept, and the error names the table it was on. A
+ * problem with one table (unusable model answer, or a call that timed out) is stored as FAILED, with
+ * the time and tokens the calls took, and the step continues; its failed calls are stored in
+ * gata_llm_failures under the table's element ({@link ItemRef#table}), so they can be read through
+ * the failure API and sent again. {@code gata.llm.items.max-consecutive-timeouts} tables in a row
+ * timing out stop the step instead ({@link TimeoutStreak}).
  */
 @Component
 public class TableExtractionStepHandler implements StepHandler {
@@ -106,13 +114,15 @@ public class TableExtractionStepHandler implements StepHandler {
     private final TableDescriber describer;
     private final StepProgress progress;
     private final RunRefreshRepository refreshes;
+    private final ItemFailureProperties itemFailures;
     private final JsonMapper json;
 
     public TableExtractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                       RunRepository runs, TableClassificationRepository classification,
                                       TableRepository tables, TableExtractionRepository extractions,
                                       TableDescriber describer, StepProgress progress,
-                                      RunRefreshRepository refreshes, JsonMapper json) {
+                                      RunRefreshRepository refreshes, ItemFailureProperties itemFailures,
+                                      JsonMapper json) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
@@ -122,6 +132,7 @@ public class TableExtractionStepHandler implements StepHandler {
         this.describer = describer;
         this.progress = progress;
         this.refreshes = refreshes;
+        this.itemFailures = itemFailures;
         this.json = json;
     }
 
@@ -130,8 +141,12 @@ public class TableExtractionStepHandler implements StepHandler {
         return STEP_ID;
     }
 
-    /** A table waiting for its description. */
-    private record ToDescribe(UUID tableId, TableDescriber.Input input) {
+    /**
+     * A table waiting for its description.
+     *
+     * @param item the table as failure records name it: its first element and first page
+     */
+    private record ToDescribe(UUID tableId, ItemRef item, TableDescriber.Input input) {
     }
 
     @Override
@@ -185,7 +200,8 @@ public class TableExtractionStepHandler implements StepHandler {
                     refresh, model);
             UUID id = tables.save(ctx.runId(), t, plan);
             if (plan instanceof DescriptionPlan.Pending) {
-                todo.add(new ToDescribe(id, new TableDescriber.Input(title, c.sectionPath(), c.caption(), c.pages(), grid)));
+                TableDescriber.Input input = new TableDescriber.Input(title, c.sectionPath(), c.caption(), c.pages(), grid);
+                todo.add(new ToDescribe(id, ItemRef.table(t.elementIndex(), t.firstPageIdx(), item(input)), input));
             }
         }
         LOG.info("Run {}: {} tables, {} with re-read pages, {} to describe (profile {} v{}, refresh {})", ctx.runId(),
@@ -193,7 +209,8 @@ public class TableExtractionStepHandler implements StepHandler {
                 resolved.profile().version(), refresh.mode());
 
         StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
-        StepResult stopped = describeAll(ctx, todo, tracker);
+        TimeoutStreak timeouts = new TimeoutStreak(itemFailures.maxConsecutiveTimeouts());
+        StepResult stopped = describeAll(ctx, todo, timeouts, tracker);
         if (stopped != null) {
             return stopped;
         }
@@ -201,6 +218,7 @@ public class TableExtractionStepHandler implements StepHandler {
         details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
         details.put("tablesWithRereadPages", rereadTables);
         details.put("describedThisAttempt", todo.size());
+        details.put("timedOut", timeouts.count());
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
         return StepResult.done(details);
     }
@@ -287,12 +305,13 @@ public class TableExtractionStepHandler implements StepHandler {
      *
      * @return null when every table has a stored result; otherwise the Retry that stops the step
      */
-    private @Nullable StepResult describeAll(RunContext ctx, List<ToDescribe> todo, StepProgress.Tracker tracker) {
+    private @Nullable StepResult describeAll(RunContext ctx, List<ToDescribe> todo, TimeoutStreak timeouts,
+                                            StepProgress.Tracker tracker) {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>(todo.size());
             for (ToDescribe t : todo) {
                 futures.add(pool.submit(() -> {
-                    describeOne(ctx, t, tracker);
+                    describeOne(ctx, t, timeouts, tracker);
                     return null;
                 }));
             }
@@ -321,30 +340,45 @@ public class TableExtractionStepHandler implements StepHandler {
 
     /**
      * Describes one table, stores the result, and counts it. Problems with this table alone are
-     * stored, not thrown; a table that stops the step (model down, lease lost) is not counted.
+     * stored, not thrown: an unusable answer, or a call that timed out (a streak of those stops the
+     * step, see {@link TimeoutStreak}). A table that stops the step (model down, lease lost) is not
+     * counted, and the model's error is given the table's name, so the step's error says where it
+     * stopped.
      */
-    private void describeOne(RunContext ctx, ToDescribe t, StepProgress.Tracker tracker) {
+    private void describeOne(RunContext ctx, ToDescribe t, TimeoutStreak timeouts, StepProgress.Tracker tracker) {
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
-        String item = item(t.input());
+        String item = t.item().label();
+        long start = System.nanoTime();
+        TableDescriber.Outcome outcome;
         try {
-            switch (describer.describe(t.input())) {
-                case TableDescriber.Result r -> {
-                    tables.saveDescription(t.tableId(), r);
-                    tracker.done(item);
-                }
-                case TableDescriber.Failure f -> {
-                    LOG.warn("Run {}: table '{}' failed after {} ms: {}", ctx.runId(), t.input().caption(),
-                            f.durationMs(), f.error());
-                    tables.saveFailure(t.tableId(), f);
-                    tracker.failed(item);
-                }
-            }
+            outcome = describer.describe(t.input());
+            timeouts.answered();
+        } catch (LlmException.TimedOut timedOut) {
+            List<FailedCall> calls = timeouts.timedOut(timedOut, item + " [" + t.item().key() + "]");
+            // The duration includes any wait for a call permit; the message has the call's own time.
+            outcome = new TableDescriber.Failure("Timed out: " + timedOut.getMessage(), describer.model(),
+                    (System.nanoTime() - start) / 1_000_000, null, calls);
+        } catch (LlmException.Unavailable u) {
+            throw new LlmException.Unavailable(item + " [" + t.item().key() + "]: " + u.getMessage(), u);
         } catch (LlmException.Rejected | IllegalArgumentException e) {
-            LOG.warn("Run {}: table '{}' failed: {}", ctx.runId(), t.input().caption(), e.getMessage());
-            tables.saveFailure(t.tableId(), e.getMessage());
+            LOG.warn("Run {}: {} failed: {}", ctx.runId(), item, e.getMessage());
+            tables.saveFailure(ctx.runId(), t.tableId(), t.item(), e.getMessage());
             tracker.failed(item);
+            return;
+        }
+        switch (outcome) {
+            case TableDescriber.Result r -> {
+                tables.saveDescription(ctx.runId(), t.tableId(), t.item(), r);
+                tracker.done(item);
+            }
+            case TableDescriber.Failure f -> {
+                LOG.warn("Run {}: {} [{}] failed after {} ms ({} calls recorded), continuing with the next table: {}",
+                        ctx.runId(), item, t.item().key(), f.durationMs(), f.calls().size(), f.error());
+                tables.saveFailure(ctx.runId(), t.tableId(), t.item(), f);
+                tracker.failed(item);
+            }
         }
     }
 

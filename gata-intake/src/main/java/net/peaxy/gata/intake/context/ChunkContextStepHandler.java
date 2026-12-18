@@ -11,6 +11,11 @@ import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
 import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
+import net.peaxy.gata.intake.llm.failure.ItemLabels;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.TimeoutStreak;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,10 +53,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>A changed header deletes the chunk's CONTENT vectors, so step 70 embeds it again; a refresh
  * from step 50 of a finished run therefore re-embeds exactly the chunks whose line changed.
  *
- * <p><b>Errors.</b> A chat server that is down stops the step with Retry; stored lines stay. An
- * unusable answer is stored as FAILED, the chunk keeps its plain header, and the next execution
- * tries it again. A line that would take the chunk past the embedding model's input limit is not
- * used.
+ * <p><b>Errors.</b> A chat server that is down stops the step with Retry; stored lines stay, and
+ * the error names the chunk it was on. An unusable answer, or a call that timed out, is stored as
+ * FAILED, the chunk keeps its plain header, and the next execution tries it again;
+ * {@code gata.llm.items.max-consecutive-timeouts} chunks in a row timing out stop the step instead
+ * ({@link TimeoutStreak}). The failed calls are stored in
+ * gata_llm_failures under the chunk ({@link ItemLabels#chunk}), so they can be read through the
+ * failure API and sent again. A line that would take the chunk past the embedding model's input
+ * limit is not used; that is a limit of the chunk, not a failed call, so nothing is recorded for it.
  */
 @Component
 public class ChunkContextStepHandler implements StepHandler {
@@ -67,10 +76,11 @@ public class ChunkContextStepHandler implements StepHandler {
     private final TokenCounter tokens;
     private final EmbeddingProperties embedding;
     private final StepProgress progress;
+    private final ItemFailureProperties itemFailures;
 
     public ChunkContextStepHandler(ChunkContextRepository repository, ContextGenerator generator, ContextProperties props,
                                    RunRefreshRepository refreshes, TokenCounter tokens, EmbeddingProperties embedding,
-                                   StepProgress progress) {
+                                   StepProgress progress, ItemFailureProperties itemFailures) {
         this.repository = repository;
         this.generator = generator;
         this.props = props;
@@ -78,6 +88,7 @@ public class ChunkContextStepHandler implements StepHandler {
         this.tokens = tokens;
         this.embedding = embedding;
         this.progress = progress;
+        this.itemFailures = itemFailures;
     }
 
     @Override
@@ -93,6 +104,11 @@ public class ChunkContextStepHandler implements StepHandler {
         final AtomicLong headersChanged = new AtomicLong();
         final AtomicLong outputTokens = new AtomicLong();
         final AtomicLong modelMs = new AtomicLong();
+        final TimeoutStreak timeouts;
+
+        Counts(int maxConsecutiveTimeouts) {
+            this.timeouts = new TimeoutStreak(maxConsecutiveTimeouts);
+        }
     }
 
     @Override
@@ -102,7 +118,7 @@ public class ChunkContextStepHandler implements StepHandler {
         String model = generator.model();
         ContextPlan.Plan plan = ContextPlan.of(repository.chunks(ctx.runId(), tokens::count), props, refresh, model,
                 ContextPrompt.VERSION);
-        Counts counts = new Counts();
+        Counts counts = new Counts(itemFailures.maxConsecutiveTimeouts());
 
         for (ContextPlan.Chunk c : plan.restore()) {
             String header = c.baseHeader();
@@ -123,7 +139,7 @@ public class ChunkContextStepHandler implements StepHandler {
                     rest.add(t);
                     continue;
                 }
-                store(ctx, t, "DONE", copy.context(), null, copy.sourceChunkId(), 0, null, model, counts);
+                store(ctx, t, "DONE", copy.context(), null, copy.sourceChunkId(), 0, null, model, counts, List.of());
                 reused++;
             }
             todo = rest;
@@ -145,6 +161,7 @@ public class ChunkContextStepHandler implements StepHandler {
         details.put("reused", reused);
         details.put("generated", counts.generated.get());
         details.put("failed", counts.failed.get());
+        details.put("timedOut", counts.timeouts.count());
         details.put("tooLong", counts.tooLong.get());
         details.put("redone", plan.redone());
         details.put("removed", plan.restore().size());
@@ -196,8 +213,21 @@ public class ChunkContextStepHandler implements StepHandler {
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
-        ContextGenerator.Outcome outcome = generator.generate(
-                new ContextGenerator.Input(t.baseHeader(), t.opening(), t.chunk().text()));
+        ContextGenerator.Outcome outcome;
+        long start = System.nanoTime();
+        try {
+            outcome = generator.generate(new ContextGenerator.Input(t.baseHeader(), t.opening(), t.chunk().text()));
+            counts.timeouts.answered();
+        } catch (LlmException.TimedOut timedOut) {
+            // One timeout is this chunk's; a streak of them stops the step (TimeoutStreak).
+            List<FailedCall> calls = counts.timeouts.timedOut(timedOut, label(t) + " [" + t.chunk().chunkId() + "]");
+            // The duration includes any wait for a call permit; the message has the call's own time.
+            outcome = new ContextGenerator.Failure("Timed out: " + timedOut.getMessage(),
+                    (System.nanoTime() - start) / 1_000_000, calls);
+        } catch (LlmException.Unavailable u) {
+            // The step stops; its error says which chunk it was on.
+            throw new LlmException.Unavailable(label(t) + " [" + t.chunk().chunkId() + "]: " + u.getMessage(), u);
+        }
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
@@ -208,7 +238,8 @@ public class ChunkContextStepHandler implements StepHandler {
                 if (r.outputTokens() != null) {
                     counts.outputTokens.addAndGet(r.outputTokens());
                 }
-                if (store(ctx, t, "DONE", r.context(), null, null, r.durationMs(), r.outputTokens(), model, counts)) {
+                if (store(ctx, t, "DONE", r.context(), null, null, r.durationMs(), r.outputTokens(), model, counts,
+                        List.of())) {
                     counts.generated.incrementAndGet();
                     tracker.done(item);
                 } else {
@@ -216,9 +247,10 @@ public class ChunkContextStepHandler implements StepHandler {
                 }
             }
             case ContextGenerator.Failure f -> {
-                store(ctx, t, "FAILED", null, f.error(), null, f.durationMs(), null, model, counts);
+                store(ctx, t, "FAILED", null, f.error(), null, f.durationMs(), null, model, counts, f.calls());
                 counts.failed.incrementAndGet();
-                LOG.warn("Run {}: context line for chunk {} failed: {}", ctx.runId(), t.chunk().ordinal(), f.error());
+                LOG.warn("Run {}: context line for {} [{}] failed ({} calls recorded): {}", ctx.runId(), label(t),
+                        t.chunk().chunkId(), f.calls().size(), f.error());
                 tracker.failed(item);
             }
         }
@@ -226,13 +258,15 @@ public class ChunkContextStepHandler implements StepHandler {
 
     /**
      * Stores the line with the chunk's new header. A line that would take the embedded text past
-     * the model's input limit is stored as FAILED and the base header is kept.
+     * the model's input limit is stored as FAILED and the base header is kept; it has no failed
+     * call, so it has no failure records.
      *
+     * @param failedCalls the calls that failed, for a FAILED line from the model
      * @return whether the line was stored as DONE
      */
     private boolean store(RunContext ctx, ContextPlan.Todo t, String status, @Nullable String context,
                           @Nullable String error, @Nullable UUID reusedFrom, long durationMs,
-                          @Nullable Integer outputTokens, String model, Counts counts) {
+                          @Nullable Integer outputTokens, String model, Counts counts, List<FailedCall> failedCalls) {
         String header = ContextPlan.header(t.baseHeader(), context);
         int headerTokens = count(header, t.chunk().text());
         if (context != null && headerTokens > budget()) {
@@ -244,10 +278,16 @@ public class ChunkContextStepHandler implements StepHandler {
             headerTokens = count(header, t.chunk().text());
         }
         if (repository.store(ctx.runId(), t, status, context, model, ContextPrompt.VERSION, error, reusedFrom, durationMs,
-                outputTokens, header, ChunkText.embedSha256(header, t.chunk().text()), headerTokens)) {
+                outputTokens, header, ChunkText.embedSha256(header, t.chunk().text()), headerTokens,
+                ItemRef.chunk(t.chunk().chunkId(), label(t)), failedCalls)) {
             counts.headersChanged.incrementAndGet();
         }
         return "DONE".equals(status);
+    }
+
+    /** The chunk as errors and failure records name it, with the header step 30 wrote. */
+    private static String label(ContextPlan.Todo t) {
+        return ItemLabels.chunk(t.chunk().ordinal(), t.baseHeader(), t.chunk().text());
     }
 
     private int count(String header, String text) {

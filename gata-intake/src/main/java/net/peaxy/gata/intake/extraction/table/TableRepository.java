@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.intake.extraction.table.NormalizedTable.TableIssue;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import net.peaxy.gata.intake.version.AppVersion;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -32,6 +34,11 @@ import java.util.stream.Collectors;
  * ({@link TableDescriber#PROMPT_VERSION}), the GATA build, and the time, so a refresh can tell an
  * outdated description from a current one. A failed model answer is stored with the model, the
  * time the calls took, and the tokens the last one generated, so the cost of failures shows.
+ *
+ * <p>A FAILED table has its failed model calls in gata_llm_failures, keyed by its element. They
+ * are written and deleted with the table's description status, in the same transaction, so a table
+ * has failure records exactly while it is FAILED: a description, a skip, or the table no longer
+ * being found removes them.
  */
 @Repository
 public class TableRepository {
@@ -132,11 +139,13 @@ public class TableRepository {
     private final JdbcClient jdbc;
     private final JsonMapper json;
     private final AppVersion appVersion;
+    private final LlmFailureRepository failures;
 
-    public TableRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion) {
+    public TableRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion, LlmFailureRepository failures) {
         this.jdbc = jdbc;
         this.json = json;
         this.appVersion = appVersion;
+        this.failures = failures;
     }
 
     public Map<Integer, Saved> existing(UUID runId) {
@@ -157,8 +166,14 @@ public class TableRepository {
         return saved;
     }
 
-    /** Deletes tables no longer found, which happens when step 20 ran again or the rules changed. */
+    /**
+     * Deletes tables no longer found, which happens when step 20 ran again or the rules changed,
+     * and the failure records of their descriptions.
+     */
+    @Transactional
     public int deleteOthers(UUID runId, Collection<Integer> keep) {
+        failures.keepOnly(runId, TableExtractionStepHandler.STEP_ID,
+                keep.stream().map(ItemRef::elementKey).toList());
         String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
         return jdbc.sql("""
                         DELETE FROM gata_tables
@@ -170,7 +185,10 @@ public class TableRepository {
                 .update();
     }
 
-    /** Writes the table and replaces its rows, in one transaction so a reader never sees half of it. */
+    /**
+     * Writes the table and replaces its rows, in one transaction so a reader never sees half of it.
+     * A skipped table loses the failure records of an earlier description: it is not described now.
+     */
     @Transactional
     public UUID save(UUID runId, NewTable t, DescriptionPlan plan) {
         MapSqlParameterSource p = structure(runId, t);
@@ -187,6 +205,7 @@ public class TableRepository {
             case DescriptionPlan.Skip s -> {
                 p.addValue("status", Status.SKIPPED.name());
                 p.addValue("skipReason", s.reason().name());
+                failures.clear(runId, TableExtractionStepHandler.STEP_ID, ItemRef.elementKey(t.elementIndex()));
                 yield withDescriptionReset();
             }
         };
@@ -213,7 +232,9 @@ public class TableRepository {
         return id;
     }
 
-    public void saveDescription(UUID tableId, TableDescriber.Result result) {
+    /** The table's description, which ends any failure records it had. */
+    @Transactional
+    public void saveDescription(UUID runId, UUID tableId, ItemRef item, TableDescriber.Result result) {
         TableDescription d = result.description();
         jdbc.sql("""
                         UPDATE gata_tables
@@ -236,10 +257,12 @@ public class TableRepository {
                 .param("promptVersion", TableDescriber.PROMPT_VERSION)
                 .param("appVersion", appVersion.version())
                 .update();
+        failures.clear(runId, TableExtractionStepHandler.STEP_ID, item.key());
     }
 
-    /** A failure without a model answer, such as a table the describer refused. */
-    public void saveFailure(UUID tableId, @Nullable String error) {
+    /** A failure without a model answer, such as a table the describer refused: no call to record. */
+    @Transactional
+    public void saveFailure(UUID runId, UUID tableId, ItemRef item, @Nullable String error) {
         jdbc.sql("""
                         UPDATE gata_tables
                         SET description_status = 'FAILED', error = :error
@@ -248,10 +271,12 @@ public class TableRepository {
                 .param("id", tableId)
                 .param("error", error == null || error.isBlank() ? "unknown error" : error)
                 .update();
+        failures.replace(runId, TableExtractionStepHandler.STEP_ID, item, TableDescriber.PROMPT_VERSION, List.of());
     }
 
-    /** A model answer that could not be used, with what it cost. */
-    public void saveFailure(UUID tableId, TableDescriber.Failure failure) {
+    /** A model answer that could not be used, with what it cost and the calls that failed. */
+    @Transactional
+    public void saveFailure(UUID runId, UUID tableId, ItemRef item, TableDescriber.Failure failure) {
         jdbc.sql("""
                         UPDATE gata_tables
                         SET description_status = 'FAILED', error = :error, model = :model,
@@ -266,6 +291,7 @@ public class TableRepository {
                         .addValue("durationMs", failure.durationMs(), Types.BIGINT)
                         .addValue("outputTokens", failure.outputTokens(), Types.INTEGER))
                 .update();
+        failures.replace(runId, TableExtractionStepHandler.STEP_ID, item, TableDescriber.PROMPT_VERSION, failure.calls());
     }
 
     /** Totals for the step log. */

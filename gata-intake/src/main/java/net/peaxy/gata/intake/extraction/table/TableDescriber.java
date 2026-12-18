@@ -4,12 +4,14 @@ import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.PromptVersion;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
@@ -40,6 +42,10 @@ import java.util.stream.Collectors;
  * {@value #RETRY_MIN_TEMPERATURE}, because a loop belongs to one sampling path. A second cut-off is
  * the table's failure: a {@link Failure}, with the time both calls took and the tokens the last one
  * generated, so the cost of a loop shows in gata_tables.
+ *
+ * <p><b>Failed calls.</b> A {@link Failure} carries every call that failed for the table, in order,
+ * for gata_llm_failures: a cut-off and its failed retry are two. A cut-off whose retry succeeds
+ * gives a Result, and the cut-off is not kept.
  */
 @Service
 @EnableConfigurationProperties(TableDescriptionProperties.class)
@@ -111,9 +117,19 @@ public class TableDescriber {
      *
      * @param durationMs   time spent in the model calls, the retry after a cut-off included
      * @param outputTokens tokens the model generated in its last call, when the server reported them
+     * @param calls        the calls that failed, in order, to be stored with the failed table
      */
-    public record Failure(String error, String model, long durationMs, @Nullable Integer outputTokens)
-            implements Outcome {
+    public record Failure(String error, String model, long durationMs, @Nullable Integer outputTokens,
+                          List<FailedCall> calls) implements Outcome {
+
+        public Failure {
+            calls = List.copyOf(calls);
+        }
+
+        /** A failure without recorded calls, for tests. */
+        public Failure(String error, String model, long durationMs, @Nullable Integer outputTokens) {
+            this(error, model, durationMs, outputTokens, List.of());
+        }
     }
 
     /**
@@ -159,28 +175,28 @@ public class TableDescriber {
             // Timed after the permit, so durationMs is the model's time, not time spent queued.
             long start = System.nanoTime();
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());
+            List<FailedCall> failed = new ArrayList<>(2);
             TableDescription description;
             try {
+                description = llm.chatJson(SYSTEM_PROMPT, prompt, TableDescription.SCHEMA, TableDescription.class, options);
+            } catch (LlmException.Truncated cutOff) {
+                FailedCall.add(failed, cutOff);
+                LOG.info("Description of table '{}' cut off at {} tokens; retrying with another seed",
+                        input.caption(), props.maxTokens());
                 try {
                     description = llm.chatJson(SYSTEM_PROMPT, prompt, TableDescription.SCHEMA, TableDescription.class,
-                            options);
-                } catch (LlmException.Truncated cutOff) {
-                    LOG.info("Description of table '{}' cut off at {} tokens; retrying with another seed",
-                            input.caption(), props.maxTokens());
-                    try {
-                        description = llm.chatJson(SYSTEM_PROMPT, prompt, TableDescription.SCHEMA, TableDescription.class,
-                                options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE));
-                    } catch (LlmException.Truncated again) {
-                        throw new LlmException.Truncated(again.getMessage() + " (also after a retry with another seed)",
-                                again.outputTokens());
-                    }
+                            options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE));
+                } catch (LlmException.Rejected again) {
+                    FailedCall.add(failed, again);
+                    String error = again instanceof LlmException.Truncated
+                            ? again.getMessage() + " (also after a retry with another seed)" : again.getMessage();
+                    return new Failure(error, llm.chatModel(), elapsed(start), tokens(again), failed);
                 }
             } catch (LlmException.Rejected unusable) {
-                long durationMs = (System.nanoTime() - start) / 1_000_000;
-                Integer tokens = unusable instanceof LlmException.Truncated t ? t.outputTokens() : null;
-                return new Failure(unusable.getMessage(), llm.chatModel(), durationMs, tokens);
+                FailedCall.add(failed, unusable);
+                return new Failure(unusable.getMessage(), llm.chatModel(), elapsed(start), tokens(unusable), failed);
             }
-            long durationMs = (System.nanoTime() - start) / 1_000_000;
+            long durationMs = elapsed(start);
             LOG.debug("Described table '{}' as {} in {} ms", input.caption(), description.kind(), durationMs);
             return new Result(description, llm.chatModel(), durationMs);
         } finally {
@@ -232,5 +248,13 @@ public class TableDescriber {
         }
         int cut = s.lastIndexOf(' ', max);
         return (cut > max / 2 ? s.substring(0, cut) : s.substring(0, max)) + " ...";
+    }
+
+    private static @Nullable Integer tokens(LlmException.Rejected e) {
+        return e instanceof LlmException.Truncated t ? t.outputTokens() : null;
+    }
+
+    private static long elapsed(long start) {
+        return (System.nanoTime() - start) / 1_000_000;
     }
 }

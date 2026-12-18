@@ -160,6 +160,19 @@ public class LlmFailureRepository {
                 .update();
     }
 
+    /** Rows of the step's items other than {@code keep}: the step deleted the results of every other item. */
+    public int keepOnly(UUID runId, int step, Collection<String> keep) {
+        return jdbc.sql("""
+                        DELETE FROM gata_llm_failures
+                        WHERE ingestion_run_id = :runId AND step = :step
+                          AND NOT (item_key = ANY (CAST(:keys AS text[])))
+                        """)
+                .param("runId", runId)
+                .param("step", step)
+                .param("keys", textArray(keep))
+                .update();
+    }
+
     /** Every row of the step for the run: the step's results were all deleted. */
     public int clearStep(UUID runId, int step) {
         return jdbc.sql("DELETE FROM gata_llm_failures WHERE ingestion_run_id = :runId AND step = :step")

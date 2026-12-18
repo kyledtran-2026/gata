@@ -1,6 +1,9 @@
 package net.peaxy.gata.intake.context;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -21,6 +24,9 @@ import java.util.function.ToIntFunction;
  * <p>A header change changes what is embedded, so the chunk's CONTENT vectors are deleted with it
  * and step 70 embeds the chunk again; its questions keep their vectors, because a question is
  * embedded alone.
+ *
+ * <p>A FAILED line has its failed model calls in gata_llm_failures, written and deleted with the
+ * line in the same transaction: a DONE line or a removed line takes them away.
  */
 @Repository
 public class ChunkContextRepository {
@@ -31,10 +37,12 @@ public class ChunkContextRepository {
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final LlmFailureRepository failures;
 
-    public ChunkContextRepository(JdbcClient jdbc, JsonMapper json) {
+    public ChunkContextRepository(JdbcClient jdbc, JsonMapper json, LlmFailureRepository failures) {
         this.jdbc = jdbc;
         this.json = json;
+        this.failures = failures;
     }
 
     /** The run's chunks in order, with their context rows; text tokens are counted by the caller. */
@@ -98,16 +106,20 @@ public class ChunkContextRepository {
     }
 
     /**
-     * Stores a chunk's line (or its failure) and sets the chunk's header, in one transaction.
+     * Stores a chunk's line (or its failure), sets the chunk's header, and writes or clears the
+     * chunk's failure records, in one transaction.
      *
      * @param header       the base header with the line, or the base header alone after a failure
      * @param headerTokens tokens of the new embedded text
+     * @param item         the chunk as failure records name it
+     * @param failedCalls  the calls that failed, for a FAILED line; ignored for a DONE one
      * @return whether the chunk's header changed (and its CONTENT vectors were deleted)
      */
     @Transactional
     public boolean store(UUID runId, ContextPlan.Todo todo, String status, @Nullable String context, String model,
                          String promptVersion, @Nullable String error, @Nullable UUID reusedFrom, long durationMs,
-                         @Nullable Integer outputTokens, String header, String embedSha256, int headerTokens) {
+                         @Nullable Integer outputTokens, String header, String embedSha256, int headerTokens,
+                         ItemRef item, List<FailedCall> failedCalls) {
         jdbc.sql("""
                         INSERT INTO gata_chunk_contexts (chunk_id, ingestion_run_id, base_header, base_sha256, status,
                             context, model, prompt_version, error, reused_from, duration_ms, output_tokens)
@@ -133,13 +145,22 @@ public class ChunkContextRepository {
                 .param("durationMs", durationMs)
                 .param("outputTokens", outputTokens)
                 .update();
+        if ("FAILED".equals(status)) {
+            failures.replace(runId, ChunkContextStepHandler.STEP_ID, item, promptVersion, failedCalls);
+        } else {
+            failures.clear(runId, ChunkContextStepHandler.STEP_ID, item.key());
+        }
         return setHeader(todo.chunk().chunkId(), header, embedSha256, headerTokens);
     }
 
-    /** Removes a chunk's line: its header goes back to the base header and the row is deleted. */
+    /**
+     * Removes a chunk's line: its header goes back to the base header, and the row and any failure
+     * records are deleted.
+     */
     @Transactional
     public boolean restore(ContextPlan.Chunk chunk, String embedSha256, int tokens) {
         jdbc.sql("DELETE FROM gata_chunk_contexts WHERE chunk_id = :id").param("id", chunk.chunkId()).update();
+        failures.clearChunks(ChunkContextStepHandler.STEP_ID, List.of(chunk.chunkId()));
         return setHeader(chunk.chunkId(), chunk.baseHeader(), embedSha256, tokens);
     }
 

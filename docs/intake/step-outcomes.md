@@ -33,6 +33,8 @@ Step handlers return the same `StepResult` as now. `Done` carries the step's ite
 
 `Retry` always means the server or the environment: model server down, 429/5xx, too many timeouts in a row, object store errors. `Fail` always means this document: a content list that cannot be read, a profile that does not apply. The split already holds in the step handlers; the worker now acts on it.
 
+Every model step treats a timeout the same way (`TimeoutStreak`): one timed-out call is its item's failure (kind TIMED_OUT, recorded like any other), and the step goes on; `gata.llm.items.max-consecutive-timeouts` items in a row (default 3) timing out with no answer between them is a server or gateway problem, and the step stops with Retry. Each step reports the items that timed out as `timedOut` in its details.
+
 A SKIPPED step leaves the run's `step_status` DONE, so the claim query moves the run to the next step unchanged. The skip is recorded in the step results (section 3) and the attempt is closed with the outcome `SKIPPED` in `gata_ingestion_step_log`.
 
 Later steps work with whatever an optional step left: chunking without image or table descriptions, embedding without questions. Each step treats a missing result the way it already treats a FAILED item.
