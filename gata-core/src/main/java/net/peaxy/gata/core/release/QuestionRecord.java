@@ -5,7 +5,7 @@ import net.peaxy.gata.core.util.Hashes;
 import java.util.UUID;
 
 /**
- * A line of {@code data/questions.ndjson}: a hypothetical question a chunk answers (step 60).
+ * A line of {@code data/questions.ndjson}: a hypothetical question a chunk answers (step 600).
  * Line <i>i</i> has vector <i>i</i> of {@code vectors/questions.f16}.
  *
  * @param questionNo     1 is the most likely question; a release carries 1..questionsPerChunk

@@ -96,7 +96,7 @@ public sealed interface Unit {
     /**
      * Image, drawing, or seal.
      *
-     * @param decorativeCandidate small and uncaptioned, such as a warning icon; step 25 makes the final call
+     * @param decorativeCandidate small and uncaptioned, such as a warning icon; step 300 makes the final call
      * @param text                text MinerU read from the element (seals), else empty
      */
     record Figure(FigureKind kind, Caption caption, String footnote, @Nullable String imagePath, String text,

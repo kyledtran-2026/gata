@@ -10,8 +10,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * What earlier steps stored for a run that chunks are built from: tables (step 27, with the pages
- * step 26 read again) and image descriptions (step 25). Read up front by ChunkSourceRepository, so
+ * What earlier steps stored for a run that chunks are built from: tables (step 320, with the pages
+ * step 310 read again) and image descriptions (step 300). Read up front by ChunkSourceRepository, so
  * the {@link Chunker} itself needs no database and can be tested on hand-built documents.
  *
  * @param tables tables by the element index of their first part, the key of the structure's table units
@@ -31,8 +31,8 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
      *
      * @param figureElementIndex the drawing a DRAWING table belongs to
      * @param headerCollapsed    MinerU fused the header into one cell; the rows are not usable
-     * @param skipReason         why step 27 did not describe it (INCOMPLETE, NO_ROWS, ...); null when described or pending
-     * @param description        the description when step 27 wrote one
+     * @param skipReason         why step 320 did not describe it (INCOMPLETE, NO_ROWS, ...); null when described or pending
+     * @param description        the description when step 320 wrote one
      */
     public record StoredTable(UUID id, int elementIndex, List<Integer> elementIndexes, TableCategory category,
                               @Nullable String label, @Nullable String caption, @Nullable String sectionPath,
@@ -74,16 +74,16 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
             return kind + " on page " + pageLabels.getFirst();
         }
 
-        /** Whether some page of the table has no rows (step 27 skipped its description as INCOMPLETE). */
+        /** Whether some page of the table has no rows (step 320 skipped its description as INCOMPLETE). */
         public boolean incomplete() {
             return "INCOMPLETE".equals(skipReason);
         }
     }
 
     /**
-     * A row of gata_images that step 25 described.
+     * A row of gata_images that step 300 described.
      *
-     * @param decorative step 25 judged it an icon or ornament
+     * @param decorative step 300 judged it an icon or ornament
      * @param labels     callouts and other labels read in the image
      */
     public record StoredImage(int elementIndex, boolean decorative, String title, String description,
@@ -98,11 +98,11 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
     }
 
     /**
-     * What step 25 wrote for an uploaded image (png, jpg), which it describes as element 0. Unlike
-     * {@link #images}, it keeps skipped and failed rows too, so step 30 can say why the image got no chunk.
+     * What step 300 wrote for an uploaded image (png, jpg), which it describes as element 0. Unlike
+     * {@link #images}, it keeps skipped and failed rows too, so step 400 can say why the image got no chunk.
      *
      * @param status     DESCRIBED, SKIPPED, or FAILED, as in gata_images.status
-     * @param skipReason why step 25 did not send the image to the model (TOO_SMALL, ...), for SKIPPED
+     * @param skipReason why step 300 did not send the image to the model (TOO_SMALL, ...), for SKIPPED
      * @param described  the description when DESCRIBED; null otherwise
      */
     public record UploadedImage(String status, @Nullable String skipReason, @Nullable StoredImage described) {
@@ -114,14 +114,14 @@ public record ChunkSources(Map<Integer, StoredTable> tables, Map<Integer, Stored
         public @Nullable String noChunkReason() {
             if (described == null) {
                 return "FAILED".equals(status)
-                        ? "its description failed in step 25; a FAILED refresh from step 25 retries it"
-                        : "step 25 skipped it" + (skipReason == null ? "" : " (" + skipReason + ")");
+                        ? "its description failed in step 300; a FAILED refresh from step 300 retries it"
+                        : "step 300 skipped it" + (skipReason == null ? "" : " (" + skipReason + ")");
             }
             if (described.decorative()) {
-                return "step 25 judged it decorative";
+                return "step 300 judged it decorative";
             }
             if (described.description().isEmpty()) {
-                return "step 25 wrote an empty description";
+                return "step 300 wrote an empty description";
             }
             return null;
         }

@@ -58,7 +58,7 @@ class PipelineStatusServiceTest {
         repository = mock(PipelineStatusRepository.class);
         WorkerProperties worker = new WorkerProperties(true, "local", Duration.ofSeconds(2), 10, Duration.ofMinutes(2),
                 Duration.ofSeconds(30), 3, Duration.ofSeconds(30), Duration.ofSeconds(30),
-                Map.of("default", 4, "20", 1, "25", 2));
+                Map.of("default", 4, "200", 1, "300", 2));
         CurrentCaller current = new CurrentCaller() {
             @Override
             public ApiPrincipal get() {
@@ -78,12 +78,12 @@ class PipelineStatusServiceTest {
     @Test
     void summaryCountsEveryStateAndQueuesOnlyUnfinishedRuns() {
         when(repository.stateCounts(any())).thenReturn(List.of(
-                new StateCount(20, "data_parsing", State.RUNNING, 1),
-                new StateCount(20, "data_parsing", State.QUEUED, 3),
-                new StateCount(25, "image_description", State.RUNNING, 2),
-                new StateCount(25, "image_description", State.RETRY_WAIT, 1),
-                new StateCount(27, "table_extraction", State.FAILED, 1),
-                new StateCount(100, "completed", State.COMPLETED, 12)));
+                new StateCount(200, "parse_mineru", State.RUNNING, 1),
+                new StateCount(200, "parse_mineru", State.QUEUED, 3),
+                new StateCount(300, "describe_images", State.RUNNING, 2),
+                new StateCount(300, "describe_images", State.RETRY_WAIT, 1),
+                new StateCount(320, "extract_tables", State.FAILED, 1),
+                new StateCount(1000, "completed", State.COMPLETED, 12)));
 
         Summary summary = service.summary(null, true);
 
@@ -91,8 +91,8 @@ class PipelineStatusServiceTest {
         assertThat(summary.total()).isEqualTo(20);
         assertThat(summary.states()).containsEntry(State.COMPLETED, 12).containsEntry(State.QUEUED, 3)
                 .containsEntry(State.HELD, 0).hasSize(State.values().length);
-        assertThat(summary.steps()).extracting(StepQueue::step).containsExactly(20, 25, 27);
-        assertThat(summary.steps().getFirst()).isEqualTo(new StepQueue(20, "data_parsing", 1, 3, 0, 0, 0, 1));
+        assertThat(summary.steps()).extracting(StepQueue::step).containsExactly(200, 300, 320);
+        assertThat(summary.steps().getFirst()).isEqualTo(new StepQueue(200, "parse_mineru", 1, 3, 0, 0, 0, 1));
         assertThat(summary.steps().get(1).limit()).isEqualTo(2);
         assertThat(summary.steps().get(2).limit()).as("default concurrency").isEqualTo(4);
     }

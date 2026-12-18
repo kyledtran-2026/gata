@@ -215,7 +215,7 @@ public final class ProfileParser {
         /**
          * The family's own question settings. The section and each key are optional, and nothing
          * left out gets a value here: the project's settings and then the defaults fill it in at
-         * step 60 ({@code QuestionSettings.resolve}), so a family states only where it really
+         * step 600 ({@code QuestionSettings.resolve}), so a family states only where it really
          * differs. {@code perChunk: 0} turns questions off for the family; an empty kind list is
          * refused, because it would also turn them off without saying so.
          */

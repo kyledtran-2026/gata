@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * SQL for gata_extraction_profiles and the profile lookups of runs, documents and projects. JdbcClient, like
@@ -185,7 +186,7 @@ public class ExtractionProfileRepository {
     }
 
     /**
-     * Documents of the project whose latest run with MinerU output finished step 20, newest first.
+     * Documents of the project whose latest run with MinerU output finished step 200, newest first.
      * These are the samples a recommendation scores profiles on.
      */
     public List<ParsedDocument> parsedDocuments(UUID projectId, int limit) {
@@ -199,7 +200,7 @@ public class ExtractionProfileRepository {
                             JOIN gata_ingestion_runs r ON r.version_id = v.id
                             WHERE d.project_id = :projectId
                               AND EXISTS (SELECT 1 FROM gata_ingestion_step_log l
-                                          WHERE l.run_id = r.id AND l.step = 20 AND l.status = 'DONE')
+                                          WHERE l.run_id = r.id AND l.step = :parseStep AND l.status = 'DONE')
                             ORDER BY d.id, v.version_no DESC, r.run_no DESC
                         ) latest
                         ORDER BY created DESC
@@ -207,6 +208,7 @@ public class ExtractionProfileRepository {
                         """)
                 .param("projectId", projectId)
                 .param("limit", limit)
+                .param("parseStep", Steps.PARSE_MINERU)
                 .query(PARSED)
                 .list();
     }
@@ -220,11 +222,12 @@ public class ExtractionProfileRepository {
                         JOIN gata_ingestion_runs r ON r.version_id = v.id
                         WHERE d.id = :documentId
                           AND EXISTS (SELECT 1 FROM gata_ingestion_step_log l
-                                      WHERE l.run_id = r.id AND l.step = 20 AND l.status = 'DONE')
+                                      WHERE l.run_id = r.id AND l.step = :parseStep AND l.status = 'DONE')
                         ORDER BY v.version_no DESC, r.run_no DESC
                         LIMIT 1
                         """)
                 .param("documentId", documentId)
+                .param("parseStep", Steps.PARSE_MINERU)
                 .query(PARSED)
                 .optional();
     }

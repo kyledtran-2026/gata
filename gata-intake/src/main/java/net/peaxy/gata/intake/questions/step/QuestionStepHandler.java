@@ -46,13 +46,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 60: write the questions each chunk of the run answers, for the project's audience.
+ * Step 600: write the questions each chunk of the run answers, for the project's audience.
  *
  * <ol>
  * <li><b>Settings.</b> How many questions each kind of chunk gets, which kinds, and the shortest
- *     chunk: each value from the extraction profile the run recorded (step 27 or 30), else the
+ *     chunk: each value from the extraction profile the run recorded (step 320 or 400), else the
  *     project's question settings, else the defaults ({@link QuestionSettings#resolve}). The run
  *     records the result on its first execution and keeps it through retries and FAILED refreshes;
  *     a STALE or ALL refresh resolves again, as it does for the audience. With every count 0
@@ -60,7 +61,7 @@ import java.util.stream.Collectors;
  * <li><b>Audience.</b> The run records its question profile on its first execution and keeps it
  *     through retries and FAILED refreshes, so one document is written for one audience. A STALE
  *     or ALL refresh takes the project's current profile: selecting another profile and refreshing
- *     from step 60 is how a run changes audience.</li>
+ *     from step 600 is how a run changes audience.</li>
  * <li><b>Plan.</b> {@link QuestionPlan} decides which sets to delete, trim, and make, comparing each
  *     chunk with its own kind's count.</li>
  * <li><b>Reuse.</b> A chunk whose text, model, and prompt version match a chunk of an earlier run
@@ -85,14 +86,14 @@ import java.util.stream.Collectors;
  * out ({@link TimeoutStreak}), which points at a gateway timeout below what the chunks need. Every
  * error names its chunk,
  * and the step's details list the ordinals of the chunks that failed. A run without a recorded
- * extraction profile fails, because step 30 records one before any chunk exists.
+ * extraction profile fails, because step 400 records one before any chunk exists.
  */
 @Component
 public class QuestionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(QuestionStepHandler.class);
 
-    static final int STEP_ID = 60;
+    static final int STEP_ID = Steps.QUESTIONS;
 
     /** Failed chunk ordinals listed in the step's details; the count is always complete. */
     static final int MAX_LISTED_FAILURES = 50;
@@ -146,8 +147,8 @@ public class QuestionStepHandler implements StepHandler {
         RunInfo run = repository.run(ctx.runId())
                 .orElseThrow(() -> new IllegalStateException("Run " + ctx.runId() + " not found"));
         if (run.extractionProfileId() == null) {
-            return StepResult.fail("The run has no recorded extraction profile; step 30 records it before writing"
-                    + " chunks, so run the refresh from step 30");
+            return StepResult.fail("The run has no recorded extraction profile; step 400 records it before writing"
+                    + " chunks, so run the refresh from step 400");
         }
         ProfileRow extraction = extractionProfiles.row(run.extractionProfileId());
         String extractionName = extraction.name() + " v" + extraction.version();

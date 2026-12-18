@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * Hands {@code gata.text.*} to {@link StringCleaner} when the application starts, before any
  * worker runs a step. Text cleaned with other settings is only redone by a refresh from the step
- * that read it (step 30 for chunks).
+ * that read it (step 400 for chunks).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(TextNormalizationProperties.class)

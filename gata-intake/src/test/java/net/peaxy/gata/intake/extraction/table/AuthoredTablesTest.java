@@ -18,7 +18,7 @@ import static net.peaxy.gata.intake.mineru.content.Fixtures.page;
 import static net.peaxy.gata.intake.mineru.content.Fixtures.table;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Authored tables (step 21) are data tables whose first row is the header. */
+/** Authored tables (step 210) are data tables whose first row is the header. */
 class AuthoredTablesTest {
 
     private static final DocumentConventions GENERIC = new PatternConventions(

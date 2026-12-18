@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Refreshes: re-running finished runs from a step.
@@ -48,7 +49,7 @@ public class RunRefreshController {
     @Access(type = ResourceType.RUN, param = "runId", level = Level.WRITE)
     @PostMapping("/runs/{runId}/refresh")
     public ResponseEntity<RunStatus> refresh(@PathVariable UUID runId,
-                                             @RequestParam(defaultValue = "25") int fromStep,
+                                             @RequestParam(defaultValue = Steps.DESCRIBE_IMAGES_TEXT) int fromStep,
                                              @RequestParam(defaultValue = "STALE") Refresh.Mode mode) {
         return ResponseEntity.accepted().body(service.refresh(runId, fromStep, mode));
     }

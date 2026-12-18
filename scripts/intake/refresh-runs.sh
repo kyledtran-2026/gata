@@ -4,21 +4,21 @@
 #
 # Usage:
 #   ./scripts/refresh-runs.sh --run-id 0193...,0193...        # or repeat --run-id
-#   ./scripts/refresh-runs.sh --run-id 0193... --from-step 30
+#   ./scripts/refresh-runs.sh --run-id 0193... --from-step 400
 #
 # Options:
 #   --run-id ID[,ID...]     runs to refresh (required)
-#   --from-step N           first step to redo (27)
+#   --from-step N           first step to redo (320)
 #   --mode MODE             FAILED, STALE or ALL (FAILED)
 #   --base-url URL          GATA-IN (http://localhost:8908)
 #   --api-key KEY           API key (the GATA_API_KEY environment variable)
 #   --timeout-minutes N     give up after this long (120)
 #
 # The defaults re-run structure-dependent work without new model calls:
-# - From step 27: tables and chunks are rebuilt from the content list, which is what code changes to
-#   the structure, tables, or chunking affect. MinerU (20) and image descriptions (25) are not redone.
+# - From step 320: tables and chunks are rebuilt from the content list, which is what code changes to
+#   the structure, tables, or chunking affect. MinerU (200) and image descriptions (300) are not redone.
 # - Mode FAILED: only failed and missing model results are redone. Table descriptions whose content
-#   is unchanged are kept, step 60 keeps its question sets for unchanged chunks, and step 70
+#   is unchanged are kept, step 600 keeps its question sets for unchanged chunks, and step 700
 #   reuses vectors by embed_sha256. A run whose output changed does make model calls for the
 #   changed parts, which is itself a sign the change was not neutral.
 #
@@ -29,7 +29,7 @@ usage() { sed -n '2,/^set /s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
 run_ids=()
-from_step=27
+from_step=320
 mode=FAILED
 base_url=http://localhost:8908
 api_key=${GATA_API_KEY:-}
@@ -99,7 +99,7 @@ while ((${#pending[@]} > 0)); do
         IFS=$'\x1f' read -r step status code error <<< "$line"
         if [[ $status == FAILED ]]; then
             echo "${red}Run $id: FAILED at step $step $code: $error$reset"
-        elif [[ $step == 100 && $status == DONE ]]; then
+        elif [[ $step == 1000 && $status == DONE ]]; then
             echo "${green}Run $id: done$reset"
         else
             still+=("$id")

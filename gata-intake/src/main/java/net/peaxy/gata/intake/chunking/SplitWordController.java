@@ -30,10 +30,10 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Hyphenated word forms: what step 30 did with them (per run, and per project over the documents'
+ * Hyphenated word forms: what step 400 did with them (per run, and per project over the documents'
  * active runs), and the project's decisions for the forms the vocabulary could not decide.
  *
- * <p>Decisions take effect the next time step 30 runs for a document, for example with
+ * <p>Decisions take effect the next time step 400 runs for a document, for example with
  * {@code POST /projects/{projectId}/refresh?fromStep=30&mode=STALE}.
  */
 @RestController

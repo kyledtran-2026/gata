@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Who asks a project's questions, for hypothetical question generation (step 60). Written in YAML
+ * Who asks a project's questions, for hypothetical question generation (step 600). Written in YAML
  * (see {@code question-profiles/*.yaml}), checked by {@link QuestionProfileParser}, and stored in
  * {@code gata_question_profiles}.
  *
@@ -38,7 +38,7 @@ public record QuestionProfile(String name, String description, String audience, 
         examples = examples == null ? List.of() : List.copyOf(examples);
     }
 
-    /** The system prompt step 60 sends for this profile. */
+    /** The system prompt step 600 sends for this profile. */
     public String systemPrompt() {
         return QuestionPrompt.system(this);
     }

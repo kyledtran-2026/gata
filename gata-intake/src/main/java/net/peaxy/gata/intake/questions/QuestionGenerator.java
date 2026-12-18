@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * Writes the questions one chunk answers, for one audience, with the chat model.
  *
  * <p>Works on the chunk's text and the profile only; it reads neither the database nor the
- * object store, so the preview and step 60 send exactly the same request for the same chunk.
+ * object store, so the preview and step 600 send exactly the same request for the same chunk.
  *
  * <p><b>Concurrency.</b> Calls pass through one fair semaphore of
  * {@code gata.questions.max-concurrent-calls} permits, shared by every run and preview because this

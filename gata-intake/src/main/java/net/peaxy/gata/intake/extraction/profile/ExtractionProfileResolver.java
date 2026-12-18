@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Decides which profile version structures a run (steps 27 and 30). The first rule that applies wins:
+ * Decides which profile version structures a run (steps 320 and 400). The first rule that applies wins:
  *
  * <ol>
  * <li>{@link Source#RUN}: the version already recorded on the run, so a resumed or later step uses
@@ -27,14 +27,14 @@ import java.util.UUID;
  * </ol>
  *
  * <p>Ties among scored profiles go to built-in generic, which assumes the least about a document.
- * Step 27, the first step that builds the structure, records the result on the run with
+ * Step 320, the first step that builds the structure, records the result on the run with
  * {@code RunRepository.setExtractionProfile}, so tables and chunks come from the same structure.
  *
  * <p><b>Uploaded images</b> ({@link #forUploadedImage}) have no content list, so rules 4 and 5,
  * which score candidates against one, cannot apply: rules 1 to 3 are tried, then
  * {@link Source#DEFAULT}, built-in generic. Scoring would choose generic anyway, as an image has no
  * headings to score and ties go to generic. For an image the profile sizes its one chunk and gives
- * step 60 the question settings of the project's document family.
+ * step 600 the question settings of the project's document family.
  */
 @Component
 public class ExtractionProfileResolver {

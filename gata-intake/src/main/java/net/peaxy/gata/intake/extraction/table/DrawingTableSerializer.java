@@ -15,7 +15,7 @@ import java.util.Set;
  * <p>A drawing table means little on its own. A legend ("FDCS: Flight Deck Control Station") or a
  * key to callouts ("Position No. 3: SCAN STATE indicator") answers questions only next to the
  * drawing it explains, so the first chunk holds the table's name and location, the figure's title,
- * description, and callouts from step 25 when the table is linked to one, and the column names. No
+ * description, and callouts from step 300 when the table is linked to one, and the column names. No
  * model writes a description for a drawing table; the figure's description is the one it has.
  *
  * <p>The content follows in one of two forms:
@@ -34,7 +34,7 @@ import java.util.Set;
  * gets the first chunk only, saying the grid is unreadable: its cells cannot be matched to columns,
  * and re-extraction will replace them.
  *
- * <p>Pure: step 30 reads the table from gata_tables and gata_table_rows, and the figure from
+ * <p>Pure: step 400 reads the table from gata_tables and gata_table_rows, and the figure from
  * gata_images, and passes them here.
  */
 public final class DrawingTableSerializer {
@@ -48,7 +48,7 @@ public final class DrawingTableSerializer {
     }
 
     /**
-     * The figure a drawing table belongs to, as step 25 described it.
+     * The figure a drawing table belongs to, as step 300 described it.
      *
      * @param labels callouts, such as "3: SCAN STATE indicator"
      */
@@ -66,7 +66,7 @@ public final class DrawingTableSerializer {
      * @param titles          headings printed over the columns
      * @param headerCollapsed MinerU fused the header into one cell, so the rows are not usable
      * @param figure          the linked figure's description; null when the table has no figure or
-     *                        step 25 did not describe it
+     *                        step 300 did not describe it
      */
     public record Input(String name, @Nullable String sectionPath, List<String> pages, List<String> titles,
                         List<String> columns, List<NormalizedTable.Row> rows, boolean headerCollapsed,

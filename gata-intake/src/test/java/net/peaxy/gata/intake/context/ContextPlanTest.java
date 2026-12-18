@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** What step 50 does with each chunk. */
+/** What step 500 does with each chunk. */
 class ContextPlanTest {
 
     private static final String MODEL = "gemma";

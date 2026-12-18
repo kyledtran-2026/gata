@@ -33,7 +33,7 @@ public class SplitWordDecisionRepository {
         this.jdbc = jdbc;
     }
 
-    /** The decisions step 30 applies to a document: its project's, by form key. */
+    /** The decisions step 400 applies to a document: its project's, by form key. */
     public Map<String, SplitWord.Decision> forDocument(UUID documentId) {
         Map<String, SplitWord.Decision> out = new HashMap<>();
         jdbc.sql("""

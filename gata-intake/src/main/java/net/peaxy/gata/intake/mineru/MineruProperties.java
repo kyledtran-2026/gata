@@ -78,7 +78,7 @@ public record MineruProperties(
      *
      * @param tier    requested tier; null lets the server choose its best available tier (standard,
      *                then basic, then flash). A tier the server does not offer is rejected, and the
-     *                run fails at step 20 with MinerU's message.
+     *                run fails at step 200 with MinerU's message.
      * @param ocrMode MinerU's {@code ocr_mode}
      */
     public record ParseOptions(@Nullable Tier tier, @NotNull @DefaultValue("auto") OcrMode ocrMode) {

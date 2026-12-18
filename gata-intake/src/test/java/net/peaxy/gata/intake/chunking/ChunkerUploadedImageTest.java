@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** An uploaded image's chunk: step 25's description, worded as a document's figure, in the root section. */
+/** An uploaded image's chunk: step 300's description, worded as a document's figure, in the root section. */
 class ChunkerUploadedImageTest {
 
     static final TokenCounter TOKENS = EstimatingTokenCounter.INSTANCE;
@@ -109,9 +109,9 @@ class ChunkerUploadedImageTest {
     @Test
     void noChunkReasonNamesWhatStep25Did() {
         assertNull(new UploadedImage("DESCRIBED", null, GAUGE).noChunkReason());
-        assertEquals("step 25 skipped it (TOO_SMALL)", new UploadedImage("SKIPPED", "TOO_SMALL", null).noChunkReason());
-        assertTrue(new UploadedImage("FAILED", null, null).noChunkReason().contains("FAILED refresh from step 25"));
-        assertEquals("step 25 judged it decorative", new UploadedImage("DESCRIBED", null,
+        assertEquals("step 300 skipped it (TOO_SMALL)", new UploadedImage("SKIPPED", "TOO_SMALL", null).noChunkReason());
+        assertTrue(new UploadedImage("FAILED", null, null).noChunkReason().contains("FAILED refresh from step 300"));
+        assertEquals("step 300 judged it decorative", new UploadedImage("DESCRIBED", null,
                 new StoredImage(0, true, "Logo", "Company logo.", "", List.of())).noChunkReason());
     }
 }

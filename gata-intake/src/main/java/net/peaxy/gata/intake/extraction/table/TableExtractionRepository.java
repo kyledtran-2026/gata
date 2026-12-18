@@ -92,7 +92,7 @@ public class TableExtractionRepository {
     }
 
     /**
-     * The grid of every READ page of the run by element index, for step 27. FAILED pages are left
+     * The grid of every READ page of the run by element index, for step 320. FAILED pages are left
      * out: their table stays without rows on that page.
      */
     public Map<Integer, List<List<String>>> grids(UUID runId) {

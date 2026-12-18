@@ -136,10 +136,10 @@ class MetricsServiceTest {
     @Test
     void stepsGetTheirShareOfAllAttemptTimeAndTheirModelItems() {
         Scope scope = service.scope(null, null, null, null);
-        when(repository.steps(scope)).thenReturn(List.of(step(20, 300), step(25, 600), step(70, 100)));
+        when(repository.steps(scope)).thenReturn(List.of(step(200, 300), step(300, 600), step(700, 100)));
         when(repository.models(scope)).thenReturn(List.of(
-                new ModelUse(25, "image_description", "IMAGE", "gemma", 10, 8, 2, 400, 20_000L, 45_000L, null),
-                new ModelUse(25, "image_description", "IMAGE", null, 3, 0, 0, 0, null, null, null)));
+                new ModelUse(300, "describe_images", "IMAGE", "gemma", 10, 8, 2, 400, 20_000L, 45_000L, null),
+                new ModelUse(300, "describe_images", "IMAGE", null, 3, 0, 0, 0, null, null, null)));
 
         Steps steps = service.steps(scope);
 
@@ -157,7 +157,7 @@ class MetricsServiceTest {
     @Test
     void noAttemptsGiveZeroSharesRatherThanAnError() {
         Scope scope = service.scope(null, null, null, null);
-        when(repository.steps(scope)).thenReturn(List.of(step(20, 0)));
+        when(repository.steps(scope)).thenReturn(List.of(step(200, 0)));
         when(repository.models(scope)).thenReturn(List.of());
 
         assertThat(service.steps(scope).steps().getFirst().sharePercent()).isEqualByComparingTo("0");

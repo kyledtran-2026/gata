@@ -49,20 +49,21 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 27: classify every table of the run, put in the pages step 26 read again, normalize its
+ * Step 320: classify every table of the run, put in the pages step 310 read again, normalize its
  * rows, describe the data tables with the chat model, and store the result in gata_tables and
  * gata_table_rows.
  *
- * <p>It runs after step 25, whose image results let the classifier find tables MinerU read as
- * images, and step 26, which reads the pages MinerU left without rows or read unreliably; and
- * before chunking (30), which serializes the stored rows with {@link TableRowSerializer}. The
+ * <p>It runs after step 300, whose image results let the classifier find tables MinerU read as
+ * images, and step 310, which reads the pages MinerU left without rows or read unreliably; and
+ * before chunking (400), which serializes the stored rows with {@link TableRowSerializer}. The
  * structure is built with the run's extraction profile ({@link ExtractionProfileResolver#forRun}),
- * which step 26 recorded on the run, so steps 26, 27, and 30 build the same structure.
+ * which step 310 recorded on the run, so steps 310, 320, and 400 build the same structure.
  *
  * <p><b>Header.</b> MinerU's tables have their header rows found by {@link TableNormalizer}. A table
- * of an authored file (step 21: Markdown, CSV, spreadsheet) has exactly one header row, its first.
+ * of an authored file (step 210: Markdown, CSV, spreadsheet) has exactly one header row, its first.
  *
  * <p><b>Columns.</b> Tables are normalized with the profile's column names
  * ({@link net.peaxy.gata.intake.extraction.structure.DocumentConventions#columnNames()}), so the parts
@@ -75,7 +76,7 @@ import java.util.concurrent.Future;
  *
  * <p><b>What is described.</b> A real or image table with rows on every page and a readable header.
  * Drawing tables belong to their figure and layout boxes are text; a data table with a page still
- * without rows waits for step 26 (INCOMPLETE), and one whose header stays fused into one cell is
+ * without rows waits for step 310 (INCOMPLETE), and one whose header stays fused into one cell is
  * not described (HEADER_COLLAPSED). All are stored with their category and a skip reason.
  *
  * <p><b>Progress.</b> The number of tables to describe in this attempt is recorded once the tables
@@ -84,12 +85,12 @@ import java.util.concurrent.Future;
  *
  * <p><b>Re-running.</b> Tables and rows are rewritten on every attempt; descriptions are kept when
  * the table's content hash is unchanged, so a retry or retrigger only pays for new, changed, and
- * FAILED tables. A table whose pages step 26 read again has new rows, so it is described again.
+ * FAILED tables. A table whose pages step 310 read again has new rows, so it is described again.
  * After a refresh of the run ({@link Refresh}) descriptions it marks as outdated are written again
  * too: by another model or prompt version (STALE), or before the refresh was requested (ALL).
  * Tables no longer found are deleted.
  *
- * <p><b>Errors.</b> A content list that is missing or unreadable fails the step: step 20 or 21
+ * <p><b>Errors.</b> A content list that is missing or unreadable fails the step: step 200 or 210
  * finished, so retrying will not change it. An object store error or a chat server that is down
  * stops the step with Retry; whatever finished is kept, and the error names the table it was on. A
  * problem with one table (unusable model answer, or a call that timed out) is stored as FAILED, with
@@ -103,7 +104,7 @@ public class TableExtractionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(TableExtractionStepHandler.class);
 
-    static final int STEP_ID = 27;
+    static final int STEP_ID = Steps.EXTRACT_TABLES;
 
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
@@ -165,7 +166,7 @@ public class TableExtractionStepHandler implements StepHandler {
             return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
-        // Step 26 records the profile; a run whose step list leaves 26 out records it here.
+        // Step 310 records the profile; a run whose step list leaves 26 out records it here.
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);
         if (resolved.source() != ExtractionProfileResolver.Source.RUN
                 && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
@@ -183,7 +184,7 @@ public class TableExtractionStepHandler implements StepHandler {
         Refresh refresh = refreshes.forRun(ctx.runId());
         String model = describer.model();
         String title = FileNames.stem(ctx.originalFilename());
-        // An authored table's header is its first row (GFM by syntax, sheets checked by step 21);
+        // An authored table's header is its first row (GFM by syntax, sheets checked by step 210);
         // MinerU's is found by the normalizer.
         int headerRows = list.authored() ? 1 : ExtractedParts.FIND_HEADER;
         List<ToDescribe> todo = new ArrayList<>();
@@ -230,7 +231,7 @@ public class TableExtractionStepHandler implements StepHandler {
      * stored description is kept when it was written from the same content and the run's refresh
      * does not mark it as outdated; a FAILED or PENDING one is tried again.
      *
-     * @param complete every page of the table has rows, from MinerU or from step 26
+     * @param complete every page of the table has rows, from MinerU or from step 310
      */
     static DescriptionPlan plan(TableCandidate c, NormalizedTable grid, boolean complete, @Nullable Saved saved,
                                 String sha, Refresh refresh, String model) {

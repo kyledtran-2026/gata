@@ -25,7 +25,7 @@ import java.util.UUID;
 
 /**
  * Searches active chunks of one or more projects through three retrievals: the chunks' content
- * vectors, the vectors of the questions step 60 wrote for them, and keywords.
+ * vectors, the vectors of the questions step 600 wrote for them, and keywords.
  * <p>
  * The query is embedded in the ACTIVE space with each project's own instruction: projects that
  * share an instruction share one query vector, and projects with different instructions are

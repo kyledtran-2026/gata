@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Result of {@link ImageDescriber#describe}. Sealed so callers handle every case with an exhaustive
- * switch: a skipped image still gets a row in step 25 (marked as skipped), it just has no description.
+ * switch: a skipped image still gets a row in step 300 (marked as skipped), it just has no description.
  *
  * <p>A model answer that cannot be used (cut off at max-tokens, invalid JSON) is an outcome,
  * {@link Failed}, so its cost is stored with the image like a description's. A model server that

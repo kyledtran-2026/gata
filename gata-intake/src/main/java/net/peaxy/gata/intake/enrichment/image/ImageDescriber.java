@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  * Describes one image with the vision model and returns structured output.
  *
  * <p>This class works on bytes and context only. It does not read the object store or the database,
- * so it can be tested and used on its own. Step 25 loads each image under
+ * so it can be tested and used on its own. Step 300 loads each image under
  * {@code {run prefix}mineru/images/}, builds the context from the content list, calls this, and
  * stores the result.
  *
@@ -32,22 +32,22 @@ import java.util.regex.Pattern;
  * every bullet and icon as its own file, and a vision call takes seconds. Images that are
  * decorative but large (logos, header banners) are flagged by the model through
  * {@link ImageDescription#decorative()}. Images repeated across pages can only be found by looking at
- * the whole document, so step 25 handles that, not this class.
+ * the whole document, so step 300 handles that, not this class.
  *
  * <p><b>Kind.</b> The prompt defines every {@link ImageKind} and has the model go through them in a
  * fixed order, taking the first that fits. Images in manuals mix kinds: a general arrangement
  * drawing with a legend, a flowchart of text boxes, an HMI screen showing a grid. Asked only for
- * "the closest category", the vision model calls all of these TABLE, and step 27 would send them to
+ * "the closest category", the vision model calls all of these TABLE, and step 320 would send them to
  * table extraction. So TABLE comes late in the order, fits only a grid with nothing else in the
  * image, and the prompt says outright that a legend, parts list, or title block beside a drawing
  * leaves the image the drawing's kind. The kind is decided from what the image shows, not from the
- * caption; step 27 weighs the caption separately. The model chooses the kind after it has written
+ * caption; step 320 weighs the caption separately. The model chooses the kind after it has written
  * the description and visible text ({@link ImageDescription#FIELD_ORDER}).
  *
  * <p><b>Concurrency.</b> Model calls pass through one fair semaphore of
- * gata.enrichment.image.max-concurrent-calls permits. The limit lives here, not in step 25, because
+ * gata.enrichment.image.max-concurrent-calls permits. The limit lives here, not in step 300, because
  * this is a singleton: every run, and the test endpoint, share it, so the vision server never sees
- * more requests than it serves in parallel, and waiting images go in arrival order. Step 25 can
+ * more requests than it serves in parallel, and waiting images go in arrival order. Step 300 can
  * start all images of a run at once on virtual threads; the waiting is cheap. Skipped images never
  * take a permit.
  *
@@ -188,7 +188,7 @@ public class ImageDescriber {
      * @return the description; {@link ImageOutcome.Failed} when the model's answer is unusable
      * @throws LlmException.Unavailable when the model server is unavailable
      * @throws IllegalArgumentException when the content type is not an image or the image is empty or too large
-     * @throws CancellationException    when the thread is interrupted while waiting for a permit, as step 25
+     * @throws CancellationException    when the thread is interrupted while waiting for a permit, as step 300
      *                                  does when it stops the remaining images
      */
     public ImageOutcome describe(byte[] image, String mimeType, ImageContext context) {

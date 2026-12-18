@@ -16,9 +16,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * gata_run_split_words: the hyphenated forms of a run's document and what step 30 did with them.
+ * gata_run_split_words: the hyphenated forms of a run's document and what step 400 did with them.
  *
- * <p>Written like gata_chunks: every attempt of step 30 replaces the run's rows in one transaction,
+ * <p>Written like gata_chunks: every attempt of step 400 replaces the run's rows in one transaction,
  * with the rows as one JSON parameter.
  */
 @Repository
@@ -36,7 +36,7 @@ public class SplitWordRepository {
      *                  vocabularies differ
      * @param documents documents whose active run has the form
      * @param decided   the project's decision (gata_split_word_decisions), applied at the next run of
-     *                  step 30; null when the rules decide
+     *                  step 400; null when the rules decide
      * @param decidedBy MODEL or REVIEWER; null with {@code decided}
      */
     public record ProjectRow(String formKey, String form, String joined, List<String> decisions, List<String> rules,

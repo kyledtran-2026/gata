@@ -1,5 +1,5 @@
 # Retrieval evaluation over the authored-document samples (src/test/resources/authored-samples).
-# Upload every sample except no-header.csv into one project, wait for step 100, then run:
+# Upload every sample except no-header.csv into one project, wait for step 1000, then run:
 #   .\scripts\evaluate-search.ps1 -Set src\test\resources\retrieval-eval\authored.yaml
 #
 # To read authored recall next to PDF recall in one report, copy these questions into the PDF

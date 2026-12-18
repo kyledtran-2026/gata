@@ -31,7 +31,7 @@ class TableClassifierTest {
 
     private static final TestConventions CONVENTIONS = TestConventions.INSTANCE;
 
-    /** Classified as after step 25, with no image described as anything. */
+    /** Classified as after step 300, with no image described as anything. */
     private static TableClassification classify(ContentList list) {
         return classify(list, Map.of());
     }
@@ -45,7 +45,7 @@ class TableClassifierTest {
         return c.tables().getFirst();
     }
 
-    /** What step 25 stores for an image it described as a table. */
+    /** What step 300 stores for an image it described as a table. */
     private static ImageHint tableImage(int element, int callouts) {
         return new ImageHint(element, "TABLE", false, callouts);
     }
@@ -286,7 +286,7 @@ class TableClassifierTest {
     @Test
     void continuedPageAsAnImageJoinsItsTable() {
         // Table 2-38 on 2-144, its continued page 2-145 rendered as an image. Elements: table 0,
-        // page number 1, image 2, page number 3. The page joins whatever kind step 25 gave it.
+        // page number 1, image 2, page number 3. The page joins whatever kind step 300 gave it.
         ContentList list = contentList(
                 page(table("Table 2-38 Manual Operations Menu Display", partsList(3), 100, 400), pageNumber("2-144")),
                 page(image("Table 2-38 Manual Operations Menu Display - Continued", 100, 100, 900, 800), pageNumber("2-145")));

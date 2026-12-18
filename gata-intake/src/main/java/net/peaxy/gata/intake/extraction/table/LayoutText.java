@@ -7,7 +7,7 @@ import java.util.Set;
 
 /**
  * Turns a stored LAYOUT table (a form, a title block, a page laid out in boxes) into plain text that
- * step 30 places in its section like a paragraph.
+ * step 400 places in its section like a paragraph.
  *
  * <p>One line per printed row, header rows first, each line holding the row's filled cells once,
  * separated by " | ": MinerU repeats a merged cell in every column it spans, and a box layout has no

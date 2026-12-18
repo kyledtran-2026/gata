@@ -11,7 +11,7 @@ import java.util.Set;
  * extraction profile) or a project. A null value, or a kind missing from {@code perKind}, is not
  * set, and {@link QuestionSettings#resolve} takes it from the next layer down.
  *
- * <p>Checked the way the resolved settings are, so a layer that would fail at step 60 is refused
+ * <p>Checked the way the resolved settings are, so a layer that would fail at step 600 is refused
  * when it is saved. An empty {@code kinds} list is refused: it would turn questions off without
  * saying so, and {@code perChunk: 0} says it.
  *

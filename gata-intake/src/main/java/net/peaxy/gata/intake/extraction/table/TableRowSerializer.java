@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
  * columns ("Load (pounds)" over "24,000 / XX") go with the location, because without them the
  * column names do not say what the values are.
  *
- * <p>Pure: step 30 reads the table from gata_tables and gata_table_rows and passes it here.
+ * <p>Pure: step 400 reads the table from gata_tables and gata_table_rows and passes it here.
  */
 public final class TableRowSerializer {
 

@@ -1,12 +1,100 @@
--- GATA customer and project API keys, and their event log (claude/key-management-plan.md, step 1).
--- Configured platform keys (gata.security.api-keys) are never stored here.
--- Idempotent: every statement can be run again against a database that already has the objects.
+-- GATA schema 3/10: customers, projects, and the customer and project API keys of the admin API
+-- (claude/key-management-plan.md). Configured platform keys (gata.security.api-keys) are never
+-- stored here.
+
+-- ---------------------------------------------------------------------------
+-- Customers and projects
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE gata_customers (
+    id          UUID PRIMARY KEY DEFAULT uuidv7(),
+    name        VARCHAR(200) NOT NULL,
+    object_name VARCHAR(120) NOT NULL,
+    description VARCHAR(2000),
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at  TIMESTAMPTZ,
+    CONSTRAINT gata_customers_object_name_uk UNIQUE (object_name),
+    CONSTRAINT gata_customers_object_name_ck CHECK (object_name ~ '^[a-z0-9][a-z0-9._-]*$')
+);
+
+CREATE UNIQUE INDEX gata_customers_name_uk
+    ON gata_customers (lower(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TRIGGER gata_customers_updated
+    BEFORE UPDATE ON gata_customers
+    FOR EACH ROW EXECUTE FUNCTION gata_set_updated();
+
+COMMENT ON TABLE gata_customers IS
+    'Customers (top-level tenants). Soft deleted; the purge job removes them after the retention period.';
+COMMENT ON COLUMN gata_customers.id IS
+    'Customer id (UUIDv7).';
+COMMENT ON COLUMN gata_customers.name IS
+    'Display name. Unique (case-insensitive) among customers that are not deleted.';
+COMMENT ON COLUMN gata_customers.object_name IS
+    'Name used as the first part of object store keys: slug plus the first 8 hex characters of the id. Set on create and never changed.';
+COMMENT ON COLUMN gata_customers.description IS
+    'Optional description.';
+COMMENT ON COLUMN gata_customers.metadata IS
+    'Free-form metadata supplied by the API caller.';
+COMMENT ON COLUMN gata_customers.created IS
+    'When the row was created.';
+COMMENT ON COLUMN gata_customers.updated IS
+    'When the row was last updated (maintained by trigger).';
+COMMENT ON COLUMN gata_customers.deleted_at IS
+    'When the customer was soft deleted; NULL if active.';
+
+CREATE TABLE gata_projects (
+    id          UUID PRIMARY KEY DEFAULT uuidv7(),
+    customer_id UUID NOT NULL
+                REFERENCES gata_customers (id) ON DELETE CASCADE,
+    name        VARCHAR(200) NOT NULL,
+    object_name VARCHAR(120) NOT NULL,
+    description VARCHAR(2000),
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at  TIMESTAMPTZ,
+    CONSTRAINT gata_projects_object_name_uk UNIQUE (customer_id, object_name),
+    CONSTRAINT gata_projects_object_name_ck CHECK (object_name ~ '^[a-z0-9][a-z0-9._-]*$')
+);
+
+CREATE UNIQUE INDEX gata_projects_name_uk
+    ON gata_projects (customer_id, lower(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TRIGGER gata_projects_updated
+    BEFORE UPDATE ON gata_projects
+    FOR EACH ROW EXECUTE FUNCTION gata_set_updated();
+
+COMMENT ON TABLE gata_projects IS
+    'Projects: groups of documents belonging to one customer. Soft deleted.';
+COMMENT ON COLUMN gata_projects.id IS
+    'Project id (UUIDv7).';
+COMMENT ON COLUMN gata_projects.customer_id IS
+    'Owning customer.';
+COMMENT ON COLUMN gata_projects.name IS
+    'Display name. Unique (case-insensitive) per customer among projects that are not deleted.';
+COMMENT ON COLUMN gata_projects.object_name IS
+    'Name used as the second part of object store keys: slug plus the first 8 hex characters of the id. Set on create and never changed.';
+COMMENT ON COLUMN gata_projects.description IS
+    'Optional description.';
+COMMENT ON COLUMN gata_projects.metadata IS
+    'Free-form metadata supplied by the API caller.';
+COMMENT ON COLUMN gata_projects.created IS
+    'When the row was created.';
+COMMENT ON COLUMN gata_projects.updated IS
+    'When the row was last updated (maintained by trigger).';
+COMMENT ON COLUMN gata_projects.deleted_at IS
+    'When the project was soft deleted; NULL if active.';
 
 -- ---------------------------------------------------------------------------
 -- API keys
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS gata_api_keys (
+CREATE TABLE gata_api_keys (
     id              UUID PRIMARY KEY DEFAULT uuidv7(),
     customer_id     UUID NOT NULL
                     REFERENCES gata_customers (id) ON DELETE CASCADE,
@@ -49,21 +137,21 @@ CREATE TABLE IF NOT EXISTS gata_api_keys (
 );
 
 -- A title names one live key of a customer; a revoked key gives its title back.
-CREATE UNIQUE INDEX IF NOT EXISTS gata_api_keys_title_uk
+CREATE UNIQUE INDEX gata_api_keys_title_uk
     ON gata_api_keys (customer_id, lower(title))
     WHERE revoked_at IS NULL;
 
-CREATE INDEX IF NOT EXISTS gata_api_keys_customer_ix
+CREATE INDEX gata_api_keys_customer_ix
     ON gata_api_keys (customer_id, created);
 
 -- Keys that can still be used, by expiry: the expiringWithin filter and the expiry metric.
-CREATE INDEX IF NOT EXISTS gata_api_keys_expiry_ix
+CREATE INDEX gata_api_keys_expiry_ix
     ON gata_api_keys (expires_at)
     WHERE revoked_at IS NULL;
 
 -- A project key's project must belong to the key's customer. A check constraint cannot look at
 -- another table, and a composite foreign key would need a unique (id, customer_id) on projects.
-CREATE OR REPLACE FUNCTION gata_api_keys_project_customer() RETURNS trigger
+CREATE FUNCTION gata_api_keys_project_customer() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 BEGIN
     IF NEW.project_id IS NOT NULL AND NOT EXISTS (
@@ -79,7 +167,7 @@ $fn$;
 COMMENT ON FUNCTION gata_api_keys_project_customer() IS
     'Trigger function that refuses an API key whose project belongs to another customer.';
 
-CREATE OR REPLACE TRIGGER gata_api_keys_project_customer
+CREATE TRIGGER gata_api_keys_project_customer
     BEFORE INSERT OR UPDATE OF customer_id, project_id ON gata_api_keys
     FOR EACH ROW EXECUTE FUNCTION gata_api_keys_project_customer();
 
@@ -126,11 +214,7 @@ COMMENT ON COLUMN gata_api_keys.revoke_reason IS
 COMMENT ON COLUMN gata_api_keys.revoke_note IS
     'Free text about the revocation, for example where the key leaked.';
 
--- ---------------------------------------------------------------------------
--- Key events
--- ---------------------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS gata_api_key_events (
+CREATE TABLE gata_api_key_events (
     id          UUID PRIMARY KEY DEFAULT uuidv7(),
     key_id      UUID
                 REFERENCES gata_api_keys (id) ON DELETE CASCADE,
@@ -148,10 +232,10 @@ CREATE TABLE IF NOT EXISTS gata_api_key_events (
     CONSTRAINT gata_api_key_events_details_ck CHECK (jsonb_typeof(details) = 'object')
 );
 
-CREATE INDEX IF NOT EXISTS gata_api_key_events_key_ix
+CREATE INDEX gata_api_key_events_key_ix
     ON gata_api_key_events (key_id, created);
 
-CREATE INDEX IF NOT EXISTS gata_api_key_events_ref_ix
+CREATE INDEX gata_api_key_events_ref_ix
     ON gata_api_key_events (key_ref, created);
 
 COMMENT ON TABLE gata_api_key_events IS

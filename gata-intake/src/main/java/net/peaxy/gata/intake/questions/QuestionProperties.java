@@ -11,14 +11,14 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param defaultProfile         built-in question profile used by a project that selects none. Checked at
  *                               startup against the built-ins, so a typo stops the application instead of
- *                               failing every step 60 later.
+ *                               failing every step 600 later.
  * @param maxTokens              output limit of one call, the model's reasoning included. The answer itself
  *                               is at most 20 questions of 300 characters, about 1,500 tokens; the rest is
  *                               room for reasoning. A call that reaches it is a loop or an overlong reasoning
  *                               pass, retried once with another seed.
  * @param maxConcurrentCalls     chat calls this instance makes at once for questions, across all runs and
  *                               previews. Set it to what the chat server handles in parallel.
- * @param maxConsecutiveTimeouts chunks in a row whose call may time out before step 60 stops and retries.
+ * @param maxConsecutiveTimeouts chunks in a row whose call may time out before step 600 stops and retries.
  *                               A single timeout is the chunk's: it gets a FAILED set and the step goes
  *                               on. This many in a row are the server's or a gateway's, and going on would
  *                               only make every remaining chunk wait out the same timeout.

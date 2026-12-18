@@ -24,7 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Step 20: parse the document with MinerU 4 and store its artifacts under the run's
+ * Step 200: parse the document with MinerU 4 and store its artifacts under the run's
  * {@code mineru/} prefix.
  *
  * <p>MinerU parses PDFs and images at the configured tier, and Word, PowerPoint, OpenDocument,
@@ -56,7 +56,7 @@ public class ParseStepHandler implements StepHandler {
 
     @Override
     public int stepId() {
-        return 20;
+        return Steps.PARSE_MINERU;
     }
 
     @Override

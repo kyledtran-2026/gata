@@ -49,15 +49,16 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 26: read table pages again that MinerU left without rows, rendered as images, or read
- * unreliably, and store each page's grid in gata_table_extractions for step 27.
+ * Step 310: read table pages again that MinerU left without rows, rendered as images, or read
+ * unreliably, and store each page's grid in gata_table_extractions for step 320.
  *
- * <p>It builds the same structure and classification as step 27 (both are pure and take a second
+ * <p>It builds the same structure and classification as step 320 (both are pure and take a second
  * or two), normalizes the MinerU tables to find the unreliable ones, and reads the pages
  * {@link ReextractionTargets} selects. It is the first step to build the structure, so it records
- * the run's extraction profile; steps 27 and 30 then build the same one.
+ * the run's extraction profile; steps 320 and 400 then build the same one.
  *
  * <p><b>Reading.</b> Each page's table image (MinerU's crop of the table block, or the image block
  * read as a table) goes to {@link TableImageReader} as MinerU stored it. A table printed sideways
@@ -77,14 +78,14 @@ import java.util.concurrent.Future;
  * <p><b>Errors.</b> A missing or unreadable content list fails the step. A vision server that is
  * down, or an object store error, stops it with Retry; what finished is kept. A page that cannot
  * be read (image missing, unusable model answer) is stored as FAILED and the step continues; its
- * table stays without rows on that page in step 27.
+ * table stays without rows on that page in step 320.
  */
 @Component
 public class TableReextractionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(TableReextractionStepHandler.class);
 
-    static final int STEP_ID = 26;
+    static final int STEP_ID = Steps.REREAD_TABLE_PAGES;
 
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;

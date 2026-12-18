@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
  * Finds what a chunk's text points to ("perform paragraph 6-4.2", "see Table 7-8", "Figure FO-45,
  * Sheet 3", "SG818-SZ-MMM-040") and resolves it within the chunk's own document.
  *
- * <p>Pure: built from the structured document, so step 30 and tests use it the same way.
+ * <p>Pure: built from the structured document, so step 400 and tests use it the same way.
  *
  * <p><b>Tables and figures</b> are found by their label, as {@link Caption} parses one, and
  * resolved to the first table or figure of the document with that label (and sheet, when the

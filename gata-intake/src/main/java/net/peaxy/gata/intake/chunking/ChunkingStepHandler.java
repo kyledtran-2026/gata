@@ -31,11 +31,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 30: split the run's document into retrieval chunks and store them in gata_chunks.
+ * Step 400: split the run's document into retrieval chunks and store them in gata_chunks.
  *
- * <p>The structure is built with the run's extraction profile, the one steps 26 and 27 recorded, so
+ * <p>The structure is built with the run's extraction profile, the one steps 310 and 320 recorded, so
  * chunks and stored tables come from the same structure. Building it also:
  * <ul>
  * <li>rejoins words broken by a hyphen at a line end ({@code TextRepair}), with the project's
@@ -47,15 +48,15 @@ import java.util.concurrent.CancellationException;
  * The section tree is stored in gata_sections ({@link SectionRows}), the references in each chunk's
  * text (sections, tables, figures, other volumes) in gata_chunk_references ({@link ReferenceFinder}),
  * and the document's printed id on the run, so other documents' references to it resolve.
- * Tables come from step 27 and image descriptions from step 25. Chunk sizes come from the
+ * Tables come from step 320 and image descriptions from step 300. Chunk sizes come from the
  * profile's chunking rules, capped by the embedding model's input limit, and tokens are counted
  * with the model's own tokenizer.
  *
- * <p>An uploaded image (png, jpg) has no MinerU output: its step 25 description becomes its chunk
+ * <p>An uploaded image (png, jpg) has no MinerU output: its step 300 description becomes its chunk
  * ({@link #uploadedImage}).
  *
  * <p>No model is called, so every attempt rebuilds all of the run's chunks. A missing or unreadable
- * content list fails the step (step 20 or 21 finished, retrying changes nothing); an object store
+ * content list fails the step (step 200 or 210 finished, retrying changes nothing); an object store
  * error is a Retry.
  */
 @Component
@@ -63,7 +64,7 @@ public class ChunkingStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ChunkingStepHandler.class);
 
-    static final int STEP_ID = 30;
+    static final int STEP_ID = Steps.CHUNK;
 
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
@@ -102,7 +103,7 @@ public class ChunkingStepHandler implements StepHandler {
     @Override
     public StepResult execute(RunContext ctx) {
         long start = System.nanoTime();
-        // Decided by the upload's type, as step 25 decides it, so both steps agree on what the run is.
+        // Decided by the upload's type, as step 300 decides it, so both steps agree on what the run is.
         if (ContentTypeUtil.isImage(ctx.sourceContentType())) {
             return uploadedImage(ctx, start);
         }
@@ -119,7 +120,7 @@ public class ChunkingStepHandler implements StepHandler {
             return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
-        // Steps 26 and 27 record the profile; a run whose step list leaves both out records it here.
+        // Steps 310 and 320 record the profile; a run whose step list leaves both out records it here.
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);
         recordProfile(ctx, resolved);
         StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(),
@@ -157,19 +158,19 @@ public class ChunkingStepHandler implements StepHandler {
     }
 
     /**
-     * An uploaded image: no MinerU output, so no content list and no structure. Step 25 described
+     * An uploaded image: no MinerU output, so no content list and no structure. Step 300 described
      * the file itself as element 0, and that description becomes the run's FIGURE chunk (more than
      * one only if it is longer than a chunk), worded as a document's figure would be. The image is
-     * then found by search, and steps 60 and 70 give it questions and vectors like any chunk; the
+     * then found by search, and steps 600 and 700 give it questions and vectors like any chunk; the
      * view gata_chunk_images links the chunk to the image as DESCRIBES, so a hit brings the picture.
      *
-     * <p>The run records its extraction profile here, because step 60 reads its question settings
+     * <p>The run records its extraction profile here, because step 600 reads its question settings
      * from it: the document's own profile, else the project's pinned one, else built-in generic
      * ({@link ExtractionProfileResolver#forUploadedImage}). Its chunking rules size the chunk.
      *
-     * <p>An image step 25 skipped, judged decorative, or failed to describe gets no chunk, as a
+     * <p>An image step 300 skipped, judged decorative, or failed to describe gets no chunk, as a
      * document's figure would not. The step is still done, with the reason in its details: a failed
-     * description is retried by a FAILED refresh from step 25, which runs this step again.
+     * description is retried by a FAILED refresh from step 300, which runs this step again.
      */
     private StepResult uploadedImage(RunContext ctx, long start) {
         ExtractionProfileResolver.Resolved resolved = resolver.forUploadedImage(ctx.runId());
@@ -187,7 +188,7 @@ public class ChunkingStepHandler implements StepHandler {
         int stored = chunks.replace(ctx.runId(), drafts, tokens.sha256(), Chunker.VERSION);
         int sectionCount = sections.replace(ctx.runId(), SectionRows.of(Chunker.uploadedImageDocument(), drafts));
 
-        String noChunk = image.isEmpty() ? "step 25 wrote no row for the image" : image.get().noChunkReason();
+        String noChunk = image.isEmpty() ? "step 300 wrote no row for the image" : image.get().noChunkReason();
         Map<String, Object> details = sizeDetails(drafts, stored, settings);
         details.put("uploadedImage", image.map(ChunkSources.UploadedImage::status).orElse("NONE"));
         if (noChunk != null) {
@@ -215,7 +216,7 @@ public class ChunkingStepHandler implements StepHandler {
         }
     }
 
-    /** Count, kinds, and token sizes of the chunks, the details every step 30 attempt reports. */
+    /** Count, kinds, and token sizes of the chunks, the details every step 400 attempt reports. */
     static Map<String, Object> sizeDetails(List<ChunkDraft> drafts, int stored, ChunkSettings settings) {
         Map<ChunkKind, Integer> kinds = new EnumMap<>(ChunkKind.class);
         drafts.forEach(d -> kinds.merge(d.kind(), 1, Integer::sum));
@@ -270,7 +271,7 @@ public class ChunkingStepHandler implements StepHandler {
     /**
      * Tokens a chunk's embedded text may have with the configured model: its input limit, less the
      * special tokens it adds and the document template's own text. The same arithmetic as
-     * EmbeddingSpace.budget, from configuration, because step 70 embeds with the configured model.
+     * EmbeddingSpace.budget, from configuration, because step 700 embeds with the configured model.
      */
     int budget() {
         String templateText = embedding.documentTemplate().replace(EmbeddingSpec.TEXT, "");

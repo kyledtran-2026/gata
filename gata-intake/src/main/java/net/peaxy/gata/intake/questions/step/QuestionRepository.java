@@ -24,7 +24,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * SQL for step 60: gata_chunk_question_sets, gata_chunk_questions, and the run's recorded question
+ * SQL for step 600: gata_chunk_question_sets, gata_chunk_questions, and the run's recorded question
  * profile and settings. Deleting a set deletes its questions (foreign key) and their vectors
  * (trigger gata_chunk_questions_drop_vector), so no method here has to remember the vectors.
  *
@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 public class QuestionRepository {
 
     /**
-     * What step 60 needs about its run.
+     * What step 600 needs about its run.
      *
      * @param questionSettings the settings an earlier execution recorded; null before the first
      */

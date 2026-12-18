@@ -5,21 +5,21 @@
 
 .EXAMPLE
   .\scripts\refresh-runs.ps1 -RunId 0193..., 0193...
-  .\scripts\refresh-runs.ps1 -RunId 0193... -FromStep 30
+  .\scripts\refresh-runs.ps1 -RunId 0193... -FromStep 400
 
 .NOTES
   The defaults re-run structure-dependent work without new model calls:
-  - FromStep 27: tables and chunks are rebuilt from the content list, which is what code changes to
-    the structure, tables, or chunking affect. MinerU (20) and image descriptions (25) are not redone.
+  - FromStep 320: tables and chunks are rebuilt from the content list, which is what code changes to
+    the structure, tables, or chunking affect. MinerU (200) and image descriptions (300) are not redone.
   - Mode FAILED: only failed and missing model results are redone. Table descriptions whose content
-    is unchanged are kept, step 60 keeps its question sets for unchanged chunks, and step 70
+    is unchanged are kept, step 600 keeps its question sets for unchanged chunks, and step 700
     reuses vectors by embed_sha256. A run whose output changed does make model calls for the
     changed parts, which is itself a sign the change was not neutral.
   The API key is read from -ApiKey or the GATA_API_KEY environment variable.
 #>
 param(
     [Parameter(Mandatory)][string[]]$RunId,
-    [int]$FromStep = 27,
+    [int]$FromStep = 320,
     [ValidateSet("FAILED", "STALE", "ALL")][string]$Mode = "FAILED",
     [string]$BaseUrl = "http://localhost:8908",
     [string]$ApiKey = $env:GATA_API_KEY,
@@ -46,7 +46,7 @@ while ($pending.Count -gt 0) {
         if ($s.stepStatus -eq "FAILED") {
             Write-Host "Run ${id}: FAILED at step $($s.currentStep) $($s.currentStepCode): $($s.error)" -ForegroundColor Red
             $pending.Remove($id) | Out-Null
-        } elseif ($s.currentStep -eq 100 -and $s.stepStatus -eq "DONE") {
+        } elseif ($s.currentStep -eq 1000 -and $s.stepStatus -eq "DONE") {
             Write-Host "Run ${id}: done" -ForegroundColor Green
             $pending.Remove($id) | Out-Null
         }

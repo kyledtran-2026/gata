@@ -66,7 +66,7 @@ public final class ObjectKeys {
         return mineruPrefix(runPrefix) + "images/";
     }
 
-    /** Where step 21 writes the content list of a Markdown, text, CSV, or spreadsheet file. */
+    /** Where step 210 writes the content list of a Markdown, text, CSV, or spreadsheet file. */
     public static String textPrefix(String runPrefix) {
         return runPrefix + "text/";
     }

@@ -136,7 +136,7 @@ class CollapsedHeaderTest {
                 null, List.of("2-327"), 2, 1, List.of(part), TableCandidate.Signals.NONE, List.of(), null);
 
         // Every page has rows (complete), so only the fused header keeps the table from being described:
-        // step 26 found no reliable grid to replace it.
+        // step 310 found no reliable grid to replace it.
         DescriptionPlan plan = TableExtractionStepHandler.plan(real, grid, true, null, "sha",
                 new Refresh(Refresh.Mode.STALE, Instant.now()), "model");
 

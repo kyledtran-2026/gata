@@ -38,7 +38,7 @@ class StructureBuilderTextRepairTest {
 
     @Test
     void wordHtmlAndAuthoredFilesKeepTheirHyphens() {
-        // MinerU's native reading of a Word file: blocks without boxes. Step 21: authored.
+        // MinerU's native reading of a Word file: blocks without boxes. Step 210: authored.
         StructuredDocument word = StructureBuilder.build(contentList(page(
                 text("Remove the STA-TOR."), text("Inspect the STATOR windings."))), GENERIC);
         StructuredDocument authored = StructureBuilder.build(authoredContentList(page(

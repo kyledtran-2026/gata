@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.UUID;
 
-/** What chunk text refers to, with each target as of now, for checking step 30's references. */
+/** What chunk text refers to, with each target as of now, for checking step 400's references. */
 @RestController
 @RequestMapping("/api/v1")
 public class ChunkReferenceController {

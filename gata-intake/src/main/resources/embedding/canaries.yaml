@@ -9,7 +9,7 @@
 # this file changes the canaries of spaces registered later and never breaks an existing one.
 #
 # Documents are written the way chunks are embedded (header, blank line, text) and cover the kinds
-# step 30 produces. Queries go through the space's query template with its canary instruction.
+# step 400 produces. Queries go through the space's query template with its canary instruction.
 # Numbered in order: documents 1-10, then queries 11-16.
 
 documents:

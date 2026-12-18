@@ -23,7 +23,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * A sheet goes the whole way as step 27 takes it: step 21's blocks written as JSON, read back
+ * A sheet goes the whole way as step 320 takes it: step 210's blocks written as JSON, read back
  * AUTHORED, structured, classified, and normalized with one header row. Its column names are the
  * checked header, word for word, and every data row survives.
  */

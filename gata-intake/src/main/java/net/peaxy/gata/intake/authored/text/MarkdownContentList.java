@@ -35,7 +35,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Markdown to content-list blocks for step 21. Pure, so every rule is tested on strings.
+ * Markdown to content-list blocks for step 210. Pure, so every rule is tested on strings.
  *
  * <p>commonmark-java parses the file into a syntax tree (CommonMark with GFM tables and YAML front
  * matter), and each top-level node becomes blocks:
@@ -50,7 +50,7 @@ import java.util.regex.Pattern;
  *     spaces per level, and ordered items keeping their numbers, because "3. Remove the panel" is a
  *     procedure step.</li>
  * <li><b>Code blocks</b> (fenced or indented) become code, with the fence's language.</li>
- * <li><b>GFM tables</b> become tables, rendered to HTML, the form step 27 reads; a header row is
+ * <li><b>GFM tables</b> become tables, rendered to HTML, the form step 320 reads; a header row is
  *     part of the syntax, so the first row is always the header. An HTML {@code <table>} written
  *     into the file is passed on the same way.</li>
  * <li><b>Block quotes</b> are unwrapped. A GitHub alert ({@code > [!WARNING]}) becomes

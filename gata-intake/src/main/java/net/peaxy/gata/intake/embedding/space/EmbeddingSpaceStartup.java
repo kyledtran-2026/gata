@@ -60,6 +60,6 @@ public class EmbeddingSpaceStartup implements ApplicationRunner {
         if (check.mode() == LlmStartupCheckProperties.Mode.FAIL) {
             throw new IllegalStateException("Embedding space check failed (gata.llm.startup-check.mode=FAIL): " + problem);
         }
-        LOG.warn("Embedding space check: {}. Starting anyway (mode WARN); step 70 checks again before embedding.", problem);
+        LOG.warn("Embedding space check: {}. Starting anyway (mode WARN); step 700 checks again before embedding.", problem);
     }
 }

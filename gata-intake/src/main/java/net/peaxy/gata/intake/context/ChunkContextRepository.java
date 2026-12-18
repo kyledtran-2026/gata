@@ -19,10 +19,10 @@ import java.util.UUID;
 import java.util.function.ToIntFunction;
 
 /**
- * SQL for step 50: gata_chunk_contexts and the chunk header that carries the line.
+ * SQL for step 500: gata_chunk_contexts and the chunk header that carries the line.
  *
  * <p>A header change changes what is embedded, so the chunk's CONTENT vectors are deleted with it
- * and step 70 embeds the chunk again; its questions keep their vectors, because a question is
+ * and step 700 embeds the chunk again; its questions keep their vectors, because a question is
  * embedded alone.
  *
  * <p>A FAILED line has its failed model calls in gata_llm_failures, written and deleted with the

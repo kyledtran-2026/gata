@@ -24,7 +24,7 @@ class TableNormalizerTest {
 
     private static final String[] HEADER = {"PART NUMBER", "NOMENCLATURE", "QTY"};
 
-    /** The only table of the content list, as step 30 builds it. */
+    /** The only table of the content list, as step 400 builds it. */
     private static Unit.Table onlyTable(ContentList list) {
         StructuredDocument doc = StructureBuilder.build(list, TestConventions.INSTANCE);
         List<Unit.Table> tables = new ArrayList<>();

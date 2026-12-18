@@ -55,7 +55,7 @@ foreach ($c in $sample) {
     $lines.Add("")
     $lines.Add("- Section: $($p.chunk.sectionPath)")
     $lines.Add("- Chunk: ``$($p.chunk.chunkId)``, $($p.chunk.textTokens) tokens")
-    $lines.Add("- Step 60: $(if ($p.step60.generates) { 'generates' } else { 'skips' }) ($($p.step60.reason))")
+    $lines.Add("- Step 600: $(if ($p.questionStep.generates) { 'generates' } else { 'skips' }) ($($p.questionStep.reason))")
     $lines.Add("- Profile: $($p.profile.name) v$($p.profile.version); model $($p.model); prompt $($p.promptVersion)")
     $lines.Add("- $($p.durationMs) ms; output tokens $($p.outputTokens); reasoning $($p.reasoningChars) chars; dropped $($p.dropped)")
     $lines.Add("")

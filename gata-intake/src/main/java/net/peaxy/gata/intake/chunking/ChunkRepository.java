@@ -13,12 +13,12 @@ import java.util.UUID;
 /**
  * Writes a run's chunks to gata_chunks.
  *
- * <p>Every attempt of step 30 replaces all of the run's chunks in one transaction: a reader sees the
+ * <p>Every attempt of step 400 replaces all of the run's chunks in one transaction: a reader sees the
  * old set or the new one, never half. The rows go in as one JSON parameter, one statement for the
  * whole run. Project, document, and active are set by the table's trigger from the run, and the
  * embed hash is checked by a constraint against the database's own form of the embedded text.
  *
- * <p>Replacing the chunks deletes their vectors (ON DELETE CASCADE). Step 70 then embeds the new
+ * <p>Replacing the chunks deletes their vectors (ON DELETE CASCADE). Step 700 then embeds the new
  * chunks, reusing vectors of earlier runs of the document wherever the embedded text is unchanged.
  */
 @Repository

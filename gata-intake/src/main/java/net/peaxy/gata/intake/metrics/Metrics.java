@@ -337,7 +337,7 @@ public final class Metrics {
     /**
      * A run created in the period, with the step it spent most time in.
      *
-     * @param pages          null before step 30 has written chunks
+     * @param pages          null before step 400 has written chunks
      * @param secondsPerPage processing seconds per page; null without pages
      */
     public record SlowRun(UUID runId, String customer, String project, UUID documentId, String document,

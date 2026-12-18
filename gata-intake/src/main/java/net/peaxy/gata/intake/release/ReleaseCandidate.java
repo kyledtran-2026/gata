@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * An ACTIVE document of the project as a release sees it: its active run and what step 70 recorded
+ * An ACTIVE document of the project as a release sees it: its active run and what step 700 recorded
  * for that run in the release's embedding space.
  *
  * @param runId           the document's active run; null when no run has completed

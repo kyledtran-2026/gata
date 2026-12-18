@@ -14,7 +14,7 @@ import java.util.Optional;
  *
  * <p>MinerU writes every image it crops to its own file, so the WARNING sign printed on 120 pages
  * is 120 files whose bytes differ (each crop has its own edges and JPEG noise) and the file name,
- * which MinerU derives from the crop, does not repeat either. Step 25 would describe each one. Two
+ * which MinerU derives from the crop, does not repeat either. Step 300 would describe each one. Two
  * crops of the same icon look alike at low resolution, though: the image is scaled to 17x16 gray
  * pixels and each bit says whether a pixel is clearly brighter than its right neighbour (by more
  * than {@value #MIN_STEP} gray levels). Comparing neighbours ignores brightness and contrast, and

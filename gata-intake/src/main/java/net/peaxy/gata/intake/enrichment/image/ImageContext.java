@@ -7,7 +7,7 @@ import org.jspecify.annotations.Nullable;
  * ("feed pump" instead of "cylinder with pipes"); the prompt tells it not to add facts from here
  * that the image does not show.
  *
- * <p>Every field is optional. Step 50 fills them from the MinerU content list (caption, the text
+ * <p>Every field is optional. Step 500 fills them from the MinerU content list (caption, the text
  * blocks before and after the image, the heading path); the test endpoint takes them as parameters.
  *
  * @param documentTitle title of the document

@@ -32,15 +32,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 50: a one-sentence context line for each selected chunk, written by the chat model and
+ * Step 500: a one-sentence context line for each selected chunk, written by the chat model and
  * placed on its own row at the end of the chunk's header, so it is embedded and keyword-indexed
  * with the chunk ("Steps 8 to 14 of removing the PME hinge assembly of the LS4 platform").
  *
  * <ol>
  * <li><b>Off</b> ({@code gata.context.enabled=false}, the default): every line the run has is
- *     removed and the headers go back to what step 30 wrote.</li>
+ *     removed and the headers go back to what step 400 wrote.</li>
  * <li><b>Plan.</b> {@link ContextPlan}: keep, remove, or get a line per chunk.</li>
  * <li><b>Reuse.</b> A chunk whose base header and text match a chunk of an earlier run of the
  *     document gets a copy of its line, unless an ALL refresh asks for new ones: a re-run of an
@@ -50,8 +51,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *     stored as it returns, with the chunk's new header, embed hash, and token count.</li>
  * </ol>
  *
- * <p>A changed header deletes the chunk's CONTENT vectors, so step 70 embeds it again; a refresh
- * from step 50 of a finished run therefore re-embeds exactly the chunks whose line changed.
+ * <p>A changed header deletes the chunk's CONTENT vectors, so step 700 embeds it again; a refresh
+ * from step 500 of a finished run therefore re-embeds exactly the chunks whose line changed.
  *
  * <p><b>Errors.</b> A chat server that is down stops the step with Retry; stored lines stay, and
  * the error names the chunk it was on. An unusable answer, or a call that timed out, is stored as
@@ -67,7 +68,7 @@ public class ChunkContextStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ChunkContextStepHandler.class);
 
-    static final int STEP_ID = 50;
+    static final int STEP_ID = Steps.CONTEXT_LINES;
 
     private final ChunkContextRepository repository;
     private final ContextGenerator generator;
@@ -285,7 +286,7 @@ public class ChunkContextStepHandler implements StepHandler {
         return "DONE".equals(status);
     }
 
-    /** The chunk as errors and failure records name it, with the header step 30 wrote. */
+    /** The chunk as errors and failure records name it, with the header step 400 wrote. */
     private static String label(ContextPlan.Todo t) {
         return ItemLabels.chunk(t.chunk().ordinal(), t.baseHeader(), t.chunk().text());
     }
@@ -294,7 +295,7 @@ public class ChunkContextStepHandler implements StepHandler {
         return tokens.count(ChunkText.embedText(header, text));
     }
 
-    /** As step 30 computes it: the model's input limit, less special tokens and the document template's text. */
+    /** As step 400 computes it: the model's input limit, less special tokens and the document template's text. */
     private int budget() {
         String templateText = embedding.documentTemplate().replace(EmbeddingSpec.TEXT, "");
         return embedding.maxInputTokens() - embedding.specialTokens() - tokens.count(templateText);

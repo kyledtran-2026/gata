@@ -24,7 +24,7 @@ import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 
 /**
- * Splits a structured document into retrieval chunks (step 30). Pure: everything it needs is passed
+ * Splits a structured document into retrieval chunks (step 400). Pure: everything it needs is passed
  * in, so every rule is tested on hand-built documents.
  *
  * <p><b>Rules</b> (docs/intake/chunking.md):
@@ -57,7 +57,7 @@ public final class Chunker {
     /** Version of these rules, stored with every chunk. Raise it when a change alters chunk text. */
     public static final String VERSION = "1";
 
-    /** Element index of an uploaded image: step 25 describes the uploaded file itself as element 0. */
+    /** Element index of an uploaded image: step 300 describes the uploaded file itself as element 0. */
     public static final int UPLOADED_IMAGE_ELEMENT = 0;
 
     /**
@@ -120,7 +120,7 @@ public final class Chunker {
 
     /**
      * The structure of an uploaded image (png, jpg): a root section with no units and no pages. The
-     * image has no content list, so there is nothing to structure. Step 30 stores this root in
+     * image has no content list, so there is nothing to structure. Step 400 stores this root in
      * gata_sections with the image's chunks, so a hit on an uploaded image expands to its section
      * like any other hit.
      */
@@ -130,10 +130,10 @@ public final class Chunker {
     }
 
     /**
-     * The chunks of an uploaded image: its step 25 description as FIGURE text in the root section,
+     * The chunks of an uploaded image: its step 300 description as FIGURE text in the root section,
      * under the document line alone. The text is written exactly as for a figure inside a document,
      * so an uploaded picture and the same picture in a manual are found by the same words. One chunk
-     * unless the description is longer than a chunk. Empty for an image step 25 judged decorative or
+     * unless the description is longer than a chunk. Empty for an image step 300 judged decorative or
      * left without a description, which a document's figure would not get a chunk for either.
      *
      * @param documentLine the file name without its extension: an image has no printed id or title
@@ -334,7 +334,7 @@ public final class Chunker {
 
     /**
      * A FIGURE chunk's text: the figure's name (its caption, where it is, or "Image" for an upload),
-     * then step 25's title and description, the text read in the image, and its callouts. One
+     * then step 300's title and description, the text read in the image, and its callouts. One
      * definition for document figures and uploaded images, so both are worded alike.
      */
     static String figureText(String name, StoredImage image) {
@@ -353,8 +353,8 @@ public final class Chunker {
     }
 
     /**
-     * A table in the text, as the stored table step 27 wrote (named columns, repaired rows, rows
-     * re-read by step 26) when there is one, else as MinerU's grid.
+     * A table in the text, as the stored table step 320 wrote (named columns, repaired rows, rows
+     * re-read by step 310) when there is one, else as MinerU's grid.
      */
     private Item table(Unit.Table t, Place place) {
         StoredTable stored = sources.table(t.refs().getFirst().elementIndex());

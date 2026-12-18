@@ -12,7 +12,7 @@ import java.nio.file.Path;
 /**
  * Exact token counts from the model's own {@code tokenizer.json}, through DJL's binding of the
  * Hugging Face {@code tokenizers} library. Offline and independent of the embedding server, so
- * chunking (step 30) runs while the server is down, on an air-gapped host, or on a tablet.
+ * chunking (step 400) runs while the server is down, on an air-gapped host, or on a tablet.
  *
  * <p>The file must be the one the server loads (copy it from the server's model directory): its
  * SHA-256 is part of the embedding space's fingerprint.

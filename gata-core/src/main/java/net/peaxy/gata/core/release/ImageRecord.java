@@ -9,7 +9,7 @@ import java.util.UUID;
  *
  * @param file   {@code files/images/<sha256>.<ext>}; several images may share one file
  * @param sha256 SHA-256 of the file's bytes
- * @param kind   what step 25 judged the image to be (DIAGRAM, PHOTO, ...); a string, because the
+ * @param kind   what step 300 judged the image to be (DIAGRAM, PHOTO, ...); a string, because the
  *               set grows with the vision prompt and a reader only displays it
  * @param width  pixels of the file as released
  */

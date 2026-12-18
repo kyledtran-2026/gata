@@ -190,7 +190,7 @@ public class TableClassificationService {
         OrientationProbe.Result orientation = new OrientationProbe.Result(PartProbe.Orientation.UNKNOWN, 0, 0);
         String path = p.imagePath();
         if (path == null || path.startsWith("/") || path.contains("..") || path.contains("\\")) {
-            errors.add("no usable image path: " + path); // same rule as step 25: never leave the run's prefix
+            errors.add("no usable image path: " + path); // same rule as step 300: never leave the run's prefix
         } else {
             try (InputStream in = store.open(mineruPrefix + path.strip())) {
                 BufferedImage image = ImageIO.read(in);

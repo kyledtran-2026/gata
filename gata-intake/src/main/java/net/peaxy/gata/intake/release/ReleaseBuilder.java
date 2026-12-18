@@ -76,7 +76,7 @@ public class ReleaseBuilder {
 
     private static final Logger LOG = LoggerFactory.getLogger(ReleaseBuilder.class);
     private static final int FETCH_SIZE = 1000;
-    /** Document types whose pages refer to the PDF step 15 converted them to. */
+    /** Office document types whose page numbers refer to a converted PDF, copied when the run stored one. */
     private static final Set<String> CONVERTED = Set.of("doc", "docx", "ppt", "pptx", "odt", "odp", "rtf");
     /** Sources whose top-level items are pages without a file, cited by their link. */
     private static final Set<String> PAGE_SOURCES = Set.of("CONFLUENCE", "JIRA");
@@ -202,7 +202,7 @@ public class ReleaseBuilder {
         if (s.contentVectors() != s.chunks() || s.questionVectors() != s.questions()) {
             throw new IllegalStateException("The space lacks vectors of released chunks: " + s.chunks() + " chunks and "
                     + s.contentVectors() + " content vectors, " + s.questions() + " questions and " + s.questionVectors()
-                    + " question vectors. Run step 70 for the released documents.");
+                    + " question vectors. Run step 700 for the released documents.");
         }
 
         // ---- project

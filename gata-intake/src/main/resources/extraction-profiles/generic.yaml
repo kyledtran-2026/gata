@@ -39,7 +39,7 @@ chunking:
   exclude: [NAVIGATION, DECORATIVE_IMAGES]
   tableInlineMaxRows: 30
 
-# Hypothetical questions (step 60): no questions section, so each project's question settings,
+# Hypothetical questions (step 600): no questions section, so each project's question settings,
 # then the defaults, decide the counts for documents of this profile. A family that needs other
 # counts states only those in its own profile, for example:
 #

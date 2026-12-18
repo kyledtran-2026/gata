@@ -9,7 +9,7 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * How model steps treat a failure of one item ({@code gata.llm.items.*}). One setting for every
- * step (25, 26, 27, 50, 60), so they behave the same way.
+ * step (300, 310, 320, 500, 600), so they behave the same way.
  *
  * @param maxConsecutiveTimeouts items in a row whose call may time out before the step stops and
  *                               retries ({@link TimeoutStreak}). A single timeout is the item's: it

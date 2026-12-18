@@ -29,13 +29,13 @@ import java.util.UUID;
  * Generates questions for one chunk without storing anything, so an audience, a prompt, or a model
  * can be judged on real chunks before a collection is processed.
  *
- * <p>The request is the one step 60 sends: same generator, same prompt, same profile resolution.
- * The response also says whether step 60 would generate for this chunk at all, and how many, under
+ * <p>The request is the one step 600 sends: same generator, same prompt, same profile resolution.
+ * The response also says whether step 600 would generate for this chunk at all, and how many, under
  * the settings a new execution would resolve (the run's extraction profile, then the project's
- * settings, then the defaults), because a preview of a chunk step 60 skips would otherwise suggest
+ * settings, then the defaults), because a preview of a chunk step 600 skips would otherwise suggest
  * questions that will never exist.
  *
- * <p>Runs in the request thread and waits for the generator's permit like any step 60 call, so a
+ * <p>Runs in the request thread and waits for the generator's permit like any step 600 call, so a
  * preview during ingestion queues behind the chunks that were waiting first.
  */
 @Service
@@ -56,23 +56,23 @@ public class QuestionPreviewService {
     }
 
     /**
-     * Whether step 60 would generate for the chunk, and how many questions.
+     * Whether step 600 would generate for the chunk, and how many questions.
      *
-     * @param count        questions step 60 would ask for: the chunk's kind's count, 0 when none
+     * @param count        questions step 600 would ask for: the chunk's kind's count, 0 when none
      * @param settingsFrom the extraction profile the family settings come from, or why there are none
      * @param sources      where each setting comes from: FAMILY, PROJECT, or DEFAULT
      */
-    public record Step60(boolean generates, String reason, int count, QuestionSettings settings, String settingsFrom,
+    public record QuestionStep(boolean generates, String reason, int count, QuestionSettings settings, String settingsFrom,
                          Map<String, QuestionSettings.Layer> sources) {
     }
 
     /**
-     * @param perChunk   questions asked for: the request's, else step 60's count for the chunk, else the default
+     * @param perChunk   questions asked for: the request's, else step 600's count for the chunk, else the default
      * @param questions  empty when {@code error} is set
      * @param dropped    answers removed by cleaning
      * @param error      why the answer could not be used; null on success
      */
-    public record Preview(ChunkView chunk, ProfileView profile, Step60 step60, int perChunk, String model,
+    public record Preview(ChunkView chunk, ProfileView profile, QuestionStep questionStep, int perChunk, String model,
                           String promptVersion, long durationMs, List<String> questions, int dropped,
                           @Nullable String error, @Nullable Integer promptTokens, @Nullable Integer outputTokens,
                           int reasoningChars) {
@@ -133,26 +133,26 @@ public class QuestionPreviewService {
 
     private Preview preview(ChunkRow chunk, QuestionProfile profile, ProfileView profileView, @Nullable Integer perChunk) {
         int textTokens = tokens.count(chunk.text());
-        Step60 step60 = step60(chunk, textTokens);
-        int count = count(perChunk, step60, chunk);
+        QuestionStep questionStep = questionStep(chunk, textTokens);
+        int count = count(perChunk, questionStep, chunk);
         ChunkView view = new ChunkView(chunk.chunkId(), chunk.documentId(), chunk.document(), chunk.kind().name(),
                 chunk.sectionPath(), chunk.pageLabels(), chunk.active(), chunk.header(), chunk.text(), textTokens);
         if (chunk.text().isBlank()) {
-            return new Preview(view, profileView, step60, count, generator.model(), QuestionPrompt.version(profile), 0,
+            return new Preview(view, profileView, questionStep, count, generator.model(), QuestionPrompt.version(profile), 0,
                     List.of(), 0, "The chunk has no text to ask about", null, null, 0);
         }
         Outcome outcome = generator.generate(new QuestionGenerator.Input(chunk.header(), chunk.kind(), chunk.text()),
                 profile, count);
         return switch (outcome) {
-            case Result r -> new Preview(view, profileView, step60, count, r.model(), r.promptVersion(), r.durationMs(),
+            case Result r -> new Preview(view, profileView, questionStep, count, r.model(), r.promptVersion(), r.durationMs(),
                     r.questions(), r.dropped(), null, r.promptTokens(), r.outputTokens(), r.reasoningChars());
-            case Failure f -> new Preview(view, profileView, step60, count, f.model(), f.promptVersion(), f.durationMs(),
+            case Failure f -> new Preview(view, profileView, questionStep, count, f.model(), f.promptVersion(), f.durationMs(),
                     List.of(), 0, f.error(), null, f.outputTokens(), 0);
         };
     }
 
-    /** What a new step 60 execution would decide for the chunk. */
-    private Step60 step60(ChunkRow chunk, int textTokens) {
+    /** What a new step 600 execution would decide for the chunk. */
+    private QuestionStep questionStep(ChunkRow chunk, int textTokens) {
         QuestionOverrides family;
         String from;
         if (chunk.extractionProfileId() == null) {
@@ -180,11 +180,11 @@ public class QuestionPreviewService {
             generates = true;
             reason = "kind and length qualify";
         }
-        return new Step60(generates, reason, count, settings, from, new TreeMap<>(resolved.sources()));
+        return new QuestionStep(generates, reason, count, settings, from, new TreeMap<>(resolved.sources()));
     }
 
-    /** The request's count, else step 60's for this chunk, else the default for its kind, so a skipped chunk still previews. */
-    private static int count(@Nullable Integer requested, Step60 step60, ChunkRow chunk) {
+    /** The request's count, else step 600's for this chunk, else the default for its kind, so a skipped chunk still previews. */
+    private static int count(@Nullable Integer requested, QuestionStep questionStep, ChunkRow chunk) {
         if (requested != null) {
             if (requested < 1 || requested > QuestionSettings.MAX_PER_CHUNK) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -192,8 +192,8 @@ public class QuestionPreviewService {
             }
             return requested;
         }
-        if (step60.count() > 0) {
-            return step60.count();
+        if (questionStep.count() > 0) {
+            return questionStep.count();
         }
         int fallback = QuestionSettings.DEFAULT.countFor(chunk.kind());
         return fallback > 0 ? fallback : QuestionSettings.DEFAULT.perChunk();

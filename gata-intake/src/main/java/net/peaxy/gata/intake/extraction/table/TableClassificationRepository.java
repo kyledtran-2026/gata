@@ -8,8 +8,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
-/** The reads table classification needs besides the content list: step 25's results and the source file. */
+/** The reads table classification needs besides the content list: step 300's results and the source file. */
 @Repository
 public class TableClassificationRepository {
 
@@ -27,7 +28,7 @@ public class TableClassificationRepository {
         this.jdbc = jdbc;
     }
 
-    /** Step 25's result per image element of the run. SKIPPED and FAILED rows have no kind and no callouts. */
+    /** Step 300's result per image element of the run. SKIPPED and FAILED rows have no kind and no callouts. */
     public Map<Integer, ImageHint> imageHints(UUID runId) {
         Map<Integer, ImageHint> hints = new HashMap<>();
         jdbc.sql("""
@@ -46,15 +47,16 @@ public class TableClassificationRepository {
     }
 
     /**
-     * Whether step 25 finished for the run. Without it an empty set of image results could mean
+     * Whether step 300 finished for the run. Without it an empty set of image results could mean
      * either "no images" or "not described yet".
      */
     public boolean imagesDescribed(UUID runId) {
         return jdbc.sql("""
                         SELECT EXISTS (SELECT 1 FROM gata_ingestion_step_log
-                                       WHERE run_id = :runId AND step = 25 AND status = 'DONE')
+                                       WHERE run_id = :runId AND step = :describeImages AND status = 'DONE')
                         """)
                 .param("runId", runId)
+                .param("describeImages", Steps.DESCRIBE_IMAGES)
                 .query(Boolean.class)
                 .single();
     }

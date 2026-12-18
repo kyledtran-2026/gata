@@ -15,7 +15,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * What step 60 does with a run's chunks and the question sets they already have, decided without
+ * What step 600 does with a run's chunks and the question sets they already have, decided without
  * touching the database or the model, so every rule can be tested on its own. A chunk's count is
  * {@code settings.countFor(kind)}: each kind is compared with its own count.
  *

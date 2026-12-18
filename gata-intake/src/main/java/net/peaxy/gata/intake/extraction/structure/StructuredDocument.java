@@ -9,7 +9,7 @@ import java.util.stream.Collectors;
 
 /**
  * A document as a tree of sections holding units, built from a content list. This is the input of
- * table extraction (step 27), chunking (step 30), and the context for image descriptions (step 25's
+ * table extraction (step 320), chunking (step 400), and the context for image descriptions (step 300's
  * section path).
  *
  * @param title       the document's title, from the first title block
@@ -17,7 +17,7 @@ import java.util.stream.Collectors;
  * @param conventions name of the {@link DocumentConventions} that were applied
  * @param pageLabels  printed page label per 0-based page index
  * @param paginated   whether the document has pages: true for MinerU output, false for a Markdown,
- *                    text, CSV, or spreadsheet file, which step 21 puts on page 0 because it has none
+ *                    text, CSV, or spreadsheet file, which step 210 puts on page 0 because it has none
  * @param splitWords  hyphenated word forms found by {@link TextRepair} and what was done with each;
  *                    empty for a document without line breaks (authored files, MinerU's native
  *                    reading of Word, HTML, and slide files)

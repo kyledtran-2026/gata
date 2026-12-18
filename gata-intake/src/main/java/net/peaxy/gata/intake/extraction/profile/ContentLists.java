@@ -22,22 +22,22 @@ import java.util.stream.Stream;
  * the same way.
  *
  * <ul>
- * <li>Step 20 stores MinerU's output under the run's {@code mineru/} prefix. MinerU 4 returns
+ * <li>Step 200 stores MinerU's output under the run's {@code mineru/} prefix. MinerU 4 returns
  *     {@code structured_content.json}, read by {@link StructuredContentReader}. A run parsed by
  *     MinerU 3 has {@code <name>_content_list_v2.json} there instead, read by
  *     {@link ContentListReader}, so runs from before the upgrade still load.</li>
- * <li>Step 21 writes a Markdown, text, CSV, or spreadsheet file's list under {@code text/} in the
+ * <li>Step 210 writes a Markdown, text, CSV, or spreadsheet file's list under {@code text/} in the
  *     {@code content_list_v2.json} format.</li>
  * </ul>
  *
- * <p>The folder decides the {@link ContentList.Origin}. A document type's step list has step 20
- * or step 21, never both, so a run has at most one of them. {@code mineru/} is listed first, so
+ * <p>The folder decides the {@link ContentList.Origin}. A document type's step list has step 200
+ * or step 210, never both, so a run has at most one of them. {@code mineru/} is listed first, so
  * loading a MinerU run costs one listing.
  */
 @Component
 public class ContentLists {
 
-    /** Name suffix of a {@code content_list_v2.json}; step 21 writes {@code <document object name>} + this. */
+    /** Name suffix of a {@code content_list_v2.json}; step 210 writes {@code <document object name>} + this. */
     public static final String SUFFIX = "_content_list_v2.json";
 
     private final ObjectStoreService store;
@@ -57,7 +57,7 @@ public class ContentLists {
     }
 
     /**
-     * The run's content list, or empty if neither step 20 nor step 21 output is stored for the run.
+     * The run's content list, or empty if neither step 200 nor step 210 output is stored for the run.
      *
      * @throws net.peaxy.gata.intake.mineru.content.ContentListException the file is not a content list
      * @throws UncheckedIOException                                 the object store could not be read

@@ -9,7 +9,7 @@ import java.util.function.Supplier;
 
 /**
  * The limit on vision-model calls this instance makes at once, shared by every caller: image
- * descriptions (step 25), table re-extraction (step 26), and the test endpoints.
+ * descriptions (step 300), table re-extraction (step 310), and the test endpoints.
  *
  * <p>The vision server serves a fixed number of requests in parallel (llama.cpp {@code --parallel},
  * vLLM's batch). One semaphore per caller, each sized for the server, would let it see that many
@@ -18,7 +18,7 @@ import java.util.function.Supplier;
  * waiting here, where it is cheap on a virtual thread.
  *
  * <p>Fair, so calls are served in the order they started waiting, across runs and steps: a run in
- * step 26 does not starve another run's step 25.
+ * step 310 does not starve another run's step 300.
  */
 @Component
 public class VisionCallLimiter {

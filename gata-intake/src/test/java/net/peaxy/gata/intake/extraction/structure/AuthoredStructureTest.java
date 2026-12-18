@@ -16,7 +16,7 @@ import static net.peaxy.gata.intake.mineru.content.Fixtures.paragraph;
 import static net.peaxy.gata.intake.mineru.content.Fixtures.text;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The structure rules for authored content lists (step 21): headings by level, paragraphs kept apart. */
+/** The structure rules for authored content lists (step 210): headings by level, paragraphs kept apart. */
 class AuthoredStructureTest {
 
     private static final YAMLMapper YAML = new YAMLMapper();
@@ -87,7 +87,7 @@ class AuthoredStructureTest {
 
     @Test
     void withoutHeadingsParagraphsGoToTheProfile() {
-        // Plain text: step 21 writes no titles, so numbered paragraphs open sections as in a PDF.
+        // Plain text: step 210 writes no titles, so numbered paragraphs open sections as in a PDF.
         StructuredDocument doc = StructureBuilder.build(authoredContentList(page(
                 text("This guide covers the pump."),
                 text("2.3 Wiring"),

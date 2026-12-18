@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Finds a sheet's table and checks its header (step 21). Pure, so every rule is tested on
+ * Finds a sheet's table and checks its header (step 210). Pure, so every rule is tested on
  * hand-built grids.
  *
  * <p>Table data without a header is meaningless in a row chunk ("A-100 | 2 | 1.5" says nothing), so
@@ -18,7 +18,7 @@ import java.util.Locale;
  *     table's caption, which every row chunk repeats.</li>
  * <li>The next row is the header. When it has gaps (a horizontal merge, or a blank cell right of a
  *     group heading) and the row under it is short labels that fill every gap, the two rows are one
- *     header, joined per column as "GROUP / NAME", so step 27 always gets exactly one header row.</li>
+ *     header, joined per column as "GROUP / NAME", so step 320 always gets exactly one header row.</li>
  * <li>The header is <b>rejected</b> when there is no data under it; when a column holds values but
  *     has no heading; when a heading is longer than {@value #MAX_HEADER_CELL} characters (data, or
  *     several headings run together); or when it <b>looks like data</b>: in the columns whose values

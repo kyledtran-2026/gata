@@ -26,7 +26,7 @@ import java.util.UUID;
  *
  * <p>Inserts leave out project_id and active: the table's trigger copies them from the chunk, so
  * they cannot disagree with it. Inserts ignore a vector that already exists ({@code ON CONFLICT DO
- * NOTHING}), so a retried attempt or a backfill running next to step 70 never fails on one.
+ * NOTHING}), so a retried attempt or a backfill running next to step 700 never fails on one.
  */
 @Repository
 public class ChunkEmbeddingRepository {
@@ -79,7 +79,7 @@ public class ChunkEmbeddingRepository {
     }
 
     /**
-     * What step 70 did for a run in a space. Vector counts cover content and questions together.
+     * What step 700 did for a run in a space. Vector counts cover content and questions together.
      *
      * @param vectors         vectors the run has in the space after the attempt: embedded + reused + kept
      * @param embedded        made by calling the model in this attempt

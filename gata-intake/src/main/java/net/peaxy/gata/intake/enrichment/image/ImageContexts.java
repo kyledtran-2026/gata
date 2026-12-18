@@ -13,10 +13,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * What step 25 tells the vision model about where an image sits: the heading path above it and
+ * What step 300 tells the vision model about where an image sits: the heading path above it and
  * the text around it, read from the run's content list. Pure, so the rules are unit tested.
  *
- * <p>These are MinerU's raw headings, not the profile's sections: step 25 runs before the
+ * <p>These are MinerU's raw headings, not the profile's sections: step 300 runs before the
  * structure is built, and the model needs only a hint of where the image is.
  */
 final class ImageContexts {
@@ -88,7 +88,7 @@ final class ImageContexts {
 
     /**
      * The box on MinerU's 0..1000 page scale, or null for a block without one (an image in a Word,
-     * PowerPoint, or HTML file), which step 25 then always describes instead of comparing it as an icon.
+     * PowerPoint, or HTML file), which step 300 then always describes instead of comparing it as an icon.
      */
     static @Nullable List<Double> bbox(BBox box) {
         return box.equals(BBox.NONE) ? null : List.of((double) box.x0(), (double) box.y0(), (double) box.x1(), (double) box.y1());

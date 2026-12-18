@@ -10,6 +10,6 @@ public enum ChunkKind {
     TABLE_ROWS,
     /** A drawing table with its figure, and its rows or values (DrawingTableSerializer). */
     DRAWING,
-    /** A figure's caption with its step 25 description and callouts. */
+    /** A figure's caption with its step 300 description and callouts. */
     FIGURE
 }

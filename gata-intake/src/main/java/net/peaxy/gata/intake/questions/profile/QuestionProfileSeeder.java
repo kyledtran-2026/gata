@@ -6,9 +6,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * Stores the built-in question profiles at startup. An ApplicationRunner, so it finishes before
- * the worker starts (on ApplicationReadyEvent) and step 60 always finds the default profile. An
+ * the worker starts (on ApplicationReadyEvent) and step 600 always finds the default profile. An
  * invalid built-in or a default that names none stops startup, because both are configuration or
- * packaging errors that would otherwise fail every run at step 60.
+ * packaging errors that would otherwise fail every run at step 600.
  */
 @Component
 public class QuestionProfileSeeder implements ApplicationRunner {

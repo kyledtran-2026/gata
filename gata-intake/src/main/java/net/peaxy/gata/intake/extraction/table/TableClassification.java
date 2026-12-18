@@ -10,7 +10,7 @@ import java.util.function.Function;
 /**
  * Every table-like element of one document with its category, and the totals.
  *
- * @param notes what the result cannot show, such as image tables when step 25 has not run
+ * @param notes what the result cannot show, such as image tables when step 300 has not run
  */
 public record TableClassification(List<TableCandidate> tables, Summary summary, List<String> notes) {
 

@@ -22,6 +22,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Moves ingestion runs through their steps (Phase 1 design, section 6). Replaces PipelineService.
@@ -68,7 +69,7 @@ public class IngestionWorker {
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         Set<Integer> missing = runs.mappedStepIds().stream()
-                .filter(step -> step != 10 && !handlers.containsKey(step))  // step 10 is done by the upload itself
+                .filter(step -> step != Steps.UPLOAD && !handlers.containsKey(step))  // the upload itself does step 100
                 .collect(Collectors.toSet());
         if (!missing.isEmpty()) {
             throw new IllegalStateException("No StepHandler for steps " + missing + " used in gata_map_ingestion_steps");

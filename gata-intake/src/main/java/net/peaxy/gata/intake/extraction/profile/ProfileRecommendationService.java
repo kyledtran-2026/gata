@@ -100,7 +100,7 @@ public class ProfileRecommendationService {
         List<ParsedDocument> docs = repository.parsedDocuments(projectId, n);
         if (docs.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "No document of project " + projectId
-                    + " has been parsed yet. Upload samples (with the project held after step 20) and wait for parsing.");
+                    + " has been parsed yet. Upload samples (with the project held after step 200) and wait for parsing.");
         }
         List<ProfileRow> candidates = ExtractionProfileResolver.ordered(profiles.candidates(customerId));
         Map<UUID, List<DocumentScore>> perProfile = new LinkedHashMap<>();

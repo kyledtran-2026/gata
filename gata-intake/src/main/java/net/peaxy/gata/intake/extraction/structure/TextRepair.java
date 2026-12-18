@@ -49,7 +49,7 @@ import java.util.regex.Pattern;
  *
  * <p>Text repaired: prose, admonitions, list items, table and figure captions and footnotes, figure
  * text, contents entries, and section titles. Table cells are evidence for the vocabulary but are
- * not repaired: tables are stored by step 27 from their cells, and a cell is a value, not running
+ * not repaired: tables are stored by step 320 from their cells, and a cell is a value, not running
  * text. Code and equations are neither read nor repaired.
  *
  * <p>Only documents laid out on pages by MinerU from a PDF or an image have line breaks to repair;

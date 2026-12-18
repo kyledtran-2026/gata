@@ -13,7 +13,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-/** The context step 25 sends with an image, read from content-list blocks. */
+/** The context step 300 sends with an image, read from content-list blocks. */
 class ImageContextsTest {
 
     private static ElementRef ref(int i) {

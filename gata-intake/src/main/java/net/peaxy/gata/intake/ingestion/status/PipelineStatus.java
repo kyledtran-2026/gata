@@ -77,7 +77,7 @@ public final class PipelineStatus {
 
     /**
      * One step of a run's step list with its time from gata_run_step_times, all attempts together.
-     * Step 10 (upload) and step 100 (completed) have no attempts, so their counts are 0.
+     * Step 100 (upload) and step 1000 (completed) have no attempts, so their counts are 0.
      */
     public record StepTime(int position, int step, String stepCode, StepPhase phase, int attempts,
                            int failedAttempts, boolean running, @Nullable Long totalSeconds,

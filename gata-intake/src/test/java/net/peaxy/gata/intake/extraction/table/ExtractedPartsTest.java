@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Pages read again by step 26, put into their table by step 27. */
+/** Pages read again by step 310, put into their table by step 320. */
 class ExtractedPartsTest {
 
     private static final BBox BOX = new BBox(80, 100, 920, 900);

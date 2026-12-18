@@ -22,7 +22,7 @@ class TableExtractionPlanTest {
     private static final NormalizedTable NO_ROWS = new NormalizedTable(List.of("A", "B"), List.of(List.of("A", "B")),
             List.of(), 3, 3, 0, List.of());
 
-    /** Every page of the table has rows, from MinerU or from step 26. */
+    /** Every page of the table has rows, from MinerU or from step 310. */
     private static final boolean COMPLETE = true;
     /** A page of the table is still without rows. */
     private static final boolean INCOMPLETE = false;
@@ -41,11 +41,11 @@ class TableExtractionPlanTest {
         assertEquals(new DescriptionPlan.Skip(SkipReason.INCOMPLETE),
                 plan(TableCategory.REAL_INCOMPLETE, GRID, INCOMPLETE, null));
         assertEquals(new DescriptionPlan.Pending(), plan(TableCategory.REAL_INCOMPLETE, GRID, COMPLETE, null),
-                "an incomplete table whose missing pages step 26 read is described");
+                "an incomplete table whose missing pages step 310 read is described");
         assertEquals(new DescriptionPlan.Skip(SkipReason.INCOMPLETE),
-                plan(TableCategory.IMAGE_TABLE, NO_ROWS, INCOMPLETE, null), "an image table step 26 has not read");
+                plan(TableCategory.IMAGE_TABLE, NO_ROWS, INCOMPLETE, null), "an image table step 310 has not read");
         assertEquals(new DescriptionPlan.Pending(), plan(TableCategory.IMAGE_TABLE, GRID, COMPLETE, null),
-                "an image table step 26 read is described");
+                "an image table step 310 read is described");
         for (TableCategory c : List.of(TableCategory.DRAWING, TableCategory.LAYOUT)) {
             assertEquals(new DescriptionPlan.Skip(SkipReason.NOT_A_DATA_TABLE), plan(c, GRID, COMPLETE, null));
         }

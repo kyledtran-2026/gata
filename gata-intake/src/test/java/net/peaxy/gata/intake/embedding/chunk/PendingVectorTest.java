@@ -58,7 +58,7 @@ class PendingVectorTest {
 
         assertThat(EmbeddingStepHandler.oversized(pending, 150))
                 .startsWith("Question 3 of chunk 7 has 200 tokens")
-                .contains("step 60 problem");
+                .contains("step 600 problem");
         assertThat(EmbeddingStepHandler.oversized(pending, 50)).startsWith("Chunk 7 has 100 tokens");
         assertThat(EmbeddingStepHandler.oversized(pending, 500)).isNull();
     }

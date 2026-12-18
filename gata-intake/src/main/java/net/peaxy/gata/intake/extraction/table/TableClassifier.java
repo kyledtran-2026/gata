@@ -28,9 +28,9 @@ import java.util.stream.Collectors;
  * so each category can take its own path: real tables to description and chunking, incomplete ones
  * to re-extraction first, drawing tables to their figure, layout boxes to the text.
  *
- * <p>Input is the structure step 30 builds (so multi-page tables are already joined and captions
+ * <p>Input is the structure step 400 builds (so multi-page tables are already joined and captions
  * MinerU misplaced are on their blocks), the content list it was built from (for figures and
- * footers per page), and step 25's image results (for images the vision model saw as tables).
+ * footers per page), and step 300's image results (for images the vision model saw as tables).
  * Nothing here reads storage, so the rules can be tested and previewed on their own.
  *
  * <p>Rules for a MinerU table, in order; the first that applies decides:
@@ -55,7 +55,7 @@ import java.util.stream.Collectors;
  * <li>Otherwise a real table: REAL_INCOMPLETE when a page has no rows, else REAL_COMPLETE.</li>
  * </ol>
  *
- * <p><b>Images.</b> An image block step 25 described as a non-decorative TABLE is read as a table
+ * <p><b>Images.</b> An image block step 300 described as a non-decorative TABLE is read as a table
  * when its caption (as the structure placed it) is a "Table ..." label, or when it has no label and
  * the model found no callouts. A "Figure ..." caption keeps it a figure: the vision model calls
  * drawings with a legend, flowcharts of text boxes, and screens showing a grid TABLE, and the label
@@ -64,7 +64,7 @@ import java.util.stream.Collectors;
  *
  * <p>An image whose Table label repeats that of a real table ending at most
  * {@value #CONTINUATION_MAX_PAGE_GAP} pages before it is a page of that table MinerU rendered as an
- * image ("Table 2-38 ... - Continued"), whatever kind step 25 gave it. It joins the table as a part
+ * image ("Table 2-38 ... - Continued"), whatever kind step 300 gave it. It joins the table as a part
  * without rows, which makes the table REAL_INCOMPLETE, so re-extraction fills the page and the
  * table is described whole. Any other image read as a table is IMAGE_TABLE.
  *
@@ -72,11 +72,11 @@ import java.util.stream.Collectors;
  * none and the table has a Figure label, it is linked to the image with the same label and sheet
  * nearest to it, at most {@value #MAX_FIGURE_LINK_PAGES} pages away.
  *
- * <p><b>Authored files.</b> Every table of a list step 21 wrote (Markdown, CSV, spreadsheet) is a
+ * <p><b>Authored files.</b> Every table of a list step 210 wrote (Markdown, CSV, spreadsheet) is a
  * real table: REAL_COMPLETE, or LAYOUT when it has no cells. The rules above guess what a grid on a
  * printed page is; an author who wrote a table made it one, and a small sheet listing drawings
  * (DRAWN, CHECKED, SCALE columns) is data, not a title block. Its first row is its header, which
- * step 27 passes on to {@link TableNormalizer}.
+ * step 320 passes on to {@link TableNormalizer}.
  *
  * <p><b>Pages.</b> A table's page list holds the printed labels of its parts. A document without
  * pages (an authored file) has none, so its tables have an empty list rather than "1".
@@ -98,15 +98,15 @@ public final class TableClassifier {
     /** Words of a drawing title block, each counted once however often it occurs. */
     private static final Map<String, Pattern> TITLE_BLOCK_TERMS = titleBlockTerms();
 
-    static final String NO_IMAGE_HINTS = "Step 25 has not finished for this run, so tables that MinerU read as"
+    static final String NO_IMAGE_HINTS = "Step 300 has not finished for this run, so tables that MinerU read as"
             + " images are not counted.";
 
     private TableClassifier() {
     }
 
     /**
-     * @param images          step 25's result per image element index
-     * @param imagesDescribed step 25 has finished for the run; without it, image tables cannot be found
+     * @param images          step 300's result per image element index
+     * @param imagesDescribed step 300 has finished for the run; without it, image tables cannot be found
      */
     public static TableClassification classify(ContentList list, StructuredDocument doc, Map<Integer, ImageHint> images,
                                                boolean imagesDescribed) {
@@ -148,7 +148,7 @@ public final class TableClassifier {
 
     // ---------------------------------------------------------------- tables
 
-    /** @param authored the table is from a list step 21 wrote; see the class comment */
+    /** @param authored the table is from a list step 210 wrote; see the class comment */
     private static TableCandidate table(Unit.Table t, StructuredDocument doc, Map<Integer, PageFacts> pages,
                                         Map<Integer, String> breadcrumbs, boolean authored) {
         int page = t.firstPage();
@@ -261,7 +261,7 @@ public final class TableClassifier {
     // ---------------------------------------------------------------- images
 
     /**
-     * Why an image is read as a table, or null when it is not: step 25 must have called it a
+     * Why an image is read as a table, or null when it is not: step 300 must have called it a
      * non-decorative TABLE, and its caption must be a Table label, or it must have no label and no
      * callouts. A Figure label keeps it a figure whatever the model said.
      */
@@ -270,10 +270,10 @@ public final class TableClassifier {
             return null;
         }
         return switch (caption.kind()) {
-            case TABLE -> "MinerU image that step 25 described as a table, captioned as a table: " + caption.text();
+            case TABLE -> "MinerU image that step 300 described as a table, captioned as a table: " + caption.text();
             case FIGURE -> null;
             case null -> hint.callouts() == 0
-                    ? "Uncaptioned MinerU image that step 25 described as a table, with no callouts"
+                    ? "Uncaptioned MinerU image that step 300 described as a table, with no callouts"
                     : null;
         };
     }
@@ -475,7 +475,7 @@ public final class TableClassifier {
         return out;
     }
 
-    /** An image or chart large enough to be a drawing, unless step 25 called it decorative or it is read as a table. */
+    /** An image or chart large enough to be a drawing, unless step 300 called it decorative or it is read as a table. */
     private static boolean drawing(Block b, Map<Integer, ImageHint> images, Map<Integer, Caption> figureCaptions) {
         ImageHint hint = images.get(b.ref().elementIndex());
         if (hint != null && (hint.decorative()

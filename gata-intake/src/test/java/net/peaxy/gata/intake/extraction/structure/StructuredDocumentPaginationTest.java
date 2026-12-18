@@ -15,7 +15,7 @@ import static net.peaxy.gata.intake.mineru.content.Fixtures.paragraph;
 import static net.peaxy.gata.intake.mineru.content.Fixtures.title;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** MinerU documents have pages; authored ones (step 21) do not, so they have no page labels. */
+/** MinerU documents have pages; authored ones (step 210) do not, so they have no page labels. */
 class StructuredDocumentPaginationTest {
 
     private static final DocumentConventions GENERIC = new PatternConventions(

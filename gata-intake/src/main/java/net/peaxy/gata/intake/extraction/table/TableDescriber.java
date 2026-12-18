@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
  * Describes one normalized table with the chat model and returns structured output.
  *
  * <p>Works on the table and its context only; it reads neither the object store nor the database,
- * so it can be tested and used on its own. Step 27 builds the input and stores the result.
+ * so it can be tested and used on its own. Step 320 builds the input and stores the result.
  *
  * <p>The model sees the caption, where the table is, the headings printed over its columns
  * ({@link NormalizedTable#titles()}), its columns, its size, and its first rows
@@ -158,7 +158,7 @@ public class TableDescriber {
      * @throws LlmException.Unavailable when the model server is unavailable
      * @throws IllegalArgumentException        when the table has no rows
      * @throws CancellationException           when the thread is interrupted while waiting for a permit,
-     *                                         as step 27 does when it stops the remaining tables
+     *                                         as step 320 does when it stops the remaining tables
      */
     public Outcome describe(Input input) {
         if (input.table().rows().isEmpty()) {

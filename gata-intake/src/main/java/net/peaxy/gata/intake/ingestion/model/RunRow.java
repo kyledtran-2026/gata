@@ -1,13 +1,12 @@
 package net.peaxy.gata.intake.ingestion.model;
 
 import java.util.UUID;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 public record RunRow(UUID id, UUID versionId, int runNo, int currentStep, StepStatus stepStatus, String objectPrefix) {
 
-    public static final int COMPLETED_STEP = 100;
-
     public boolean completed() {
-        return currentStep == COMPLETED_STEP && stepStatus == StepStatus.DONE;
+        return currentStep == Steps.COMPLETED && stepStatus == StepStatus.DONE;
     }
 
     public boolean failed() {

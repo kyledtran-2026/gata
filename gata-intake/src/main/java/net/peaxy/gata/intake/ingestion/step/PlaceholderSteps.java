@@ -17,9 +17,9 @@ public class PlaceholderSteps {
         }
     }
 
-    /** Step 100. The worker marks the run complete and sets the document's active run when this returns. */
+    /** The last step. The worker marks the run complete and sets the document's active run when this returns. */
     @Bean
     StepHandler completedStep() {
-        return new NoOpStep(100);
+        return new NoOpStep(Steps.COMPLETED);
     }
 }

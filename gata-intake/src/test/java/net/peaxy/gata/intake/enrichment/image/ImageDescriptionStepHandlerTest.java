@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
@@ -40,7 +41,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * The step with the object store, describer, and repositories mocked. The content list is read
- * through a real {@link ContentLists} over the mocked store, so these tests also cover how step 25
+ * through a real {@link ContentLists} over the mocked store, so these tests also cover how step 300
  * finds and reads MinerU 4's {@code structured_content.json}.
  */
 class ImageDescriptionStepHandlerTest {
@@ -118,11 +119,11 @@ class ImageDescriptionStepHandlerTest {
         refreshes = mock(RunRefreshRepository.class);
         progress = new RecordingProgress();
         // A real ContentLists, not a mock: it decides which file is read, and that is part of what
-        // step 25 has to get right.
+        // step 300 has to get right.
         handler = new ImageDescriptionStepHandler(store, new ContentLists(store, JsonMapper.builder().build()),
                 describer, repo, PROPS, progress, refreshes);
 
-        // What step 20 leaves under mineru/: the archive, Structured Content, and the images.
+        // What step 200 leaves under mineru/: the archive, Structured Content, and the images.
         // thenAnswer, not thenReturn: each call needs a new stream, as the real store gives.
         stored(MINERU, "result.zip", "structured_content.json", "images/a.jpg", "images/b.jpg");
         when(store.open(anyString())).thenAnswer(inv -> {
@@ -262,7 +263,7 @@ class ImageDescriptionStepHandlerTest {
 
     @Test
     void missingContentListFailsTheRun() {
-        // Step 20 left nothing under mineru/, and step 21 nothing under text/.
+        // Step 200 left nothing under mineru/, and step 210 nothing under text/.
         stored(MINERU);
 
         StepResult result = handler.execute(context("application/pdf"));
@@ -330,7 +331,7 @@ class ImageDescriptionStepHandlerTest {
 
     private static RunContext context(String sourceContentType) {
         String ext = sourceContentType.equals("image/png") ? "png" : "pdf";
-        return new RunContext(RUN, "worker-1", 25, 1, PREFIX, UUID.randomUUID(), "router", "Router Setup." + ext, ext,
+        return new RunContext(RUN, "worker-1", Steps.DESCRIBE_IMAGES, 1, PREFIX, UUID.randomUUID(), "router", "Router Setup." + ext, ext,
                 1, "acme-1/manuals-2/router/v1/source/router." + ext, 1000, sourceContentType, null, null, () -> true);
     }
 }

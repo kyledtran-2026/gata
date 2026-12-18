@@ -13,18 +13,18 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * What step 50 does with each chunk of a run: keep its context line, remove it, or get one (copied
+ * What step 500 does with each chunk of a run: keep its context line, remove it, or get one (copied
  * from an earlier run of the document, or written by the model). Pure, so every rule is tested
  * without a database or a model.
  *
  * <ul>
  * <li>A chunk not selected (step off, another kind, too short) loses any line it has: its header
- *     goes back to the base header step 30 wrote.</li>
+ *     goes back to the base header step 400 wrote.</li>
  * <li>A selected chunk keeps a DONE line unless the refresh says to redo it (STALE: another model
  *     or prompt version; ALL: written before the refresh was requested).</li>
  * <li>A FAILED line is tried again on every execution, as other model results are.</li>
  * <li>The rest get a line. The base header is the stored one when the chunk has a row, else the
- *     header as step 30 wrote it.</li>
+ *     header as step 400 wrote it.</li>
  * </ul>
  */
 public final class ContextPlan {

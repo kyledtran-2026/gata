@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Sheets to content-list blocks for step 21: per sheet, a heading when it has a real name, then its
+ * Sheets to content-list blocks for step 210: per sheet, a heading when it has a real name, then its
  * table or its paragraphs. Pure.
  *
  * <ul>
@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  *     under it. A CSV has no sheet name and gets none.</li>
  * <li>A table's caption is its title rows, else the sheet's name, else the file name: every row
  *     chunk starts with it, so a row found alone still says what it is from.</li>
- * <li>The table goes out as HTML with the header as its first row, the form step 27 reads, which
+ * <li>The table goes out as HTML with the header as its first row, the form step 320 reads, which
  *     takes exactly that one row as the header of an authored table.</li>
  * <li>A rejected sheet is left out and reported in {@link Result#skipped()}; the step fails only
  *     when no sheet gives anything.</li>

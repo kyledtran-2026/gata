@@ -8,7 +8,7 @@ import java.util.List;
 
 /**
  * GATA-IN's embeddings: the core {@link EmbeddingClient} for the configured model, plus the query
- * instruction a project uses. Kept as a service so step 70, canary checks, and search keep one
+ * instruction a project uses. Kept as a service so step 700, canary checks, and search keep one
  * injection point; the requests and checks themselves are the client's, shared with GATA-CHAT.
  */
 @Service

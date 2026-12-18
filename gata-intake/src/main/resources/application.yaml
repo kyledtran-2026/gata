@@ -123,7 +123,7 @@ gata:
     staging-max-age: 24h
 
   authored:
-    # Step 21 (Markdown, text, CSV, spreadsheets): largest file read, and most cells in one sheet.
+    # Step 210 (Markdown, text, CSV, spreadsheets): largest file read, and most cells in one sheet.
     max-bytes: ${AUTHORED_MAX_BYTES:50MB}
     max-cells: ${AUTHORED_MAX_CELLS:1000000}
 
@@ -159,8 +159,8 @@ gata:
     # Max concurrent executions per step id; steps not listed use default.
     concurrency:
       default: ${WORKER_CONCURRENCY:1}
-      "20": ${MINERU_CONCURRENCY:1}   # MinerU parsing; one GPU in development
-      "70": ${EMBEDDING_CONCURRENCY:1} # embedding (step 70); the server batches requests itself
+      "200": ${MINERU_CONCURRENCY:1}    # MinerU parsing; one GPU in development
+      "700": ${EMBEDDING_CONCURRENCY:1} # embedding; the server batches requests itself
 
   purge:
     soft-delete-retention: 30d
@@ -280,7 +280,7 @@ gata:
       max-cell-chars: 200
       # Chat calls at once for table descriptions, across all runs of this instance.
       max-concurrent-calls: ${CHAT_CONCURRENCY:1}
-      # Longest row chunk the serializer writes (step 30), header lines included.
+      # Longest row chunk the serializer writes (step 400), header lines included.
       chunk-max-chars: ${LLM_EXTRACTION_TABLE_CHUNK_MAX_CHARS:1500}
       max-tokens: ${LLM_EXTRACTION_TABLE_MAX_TOKENS:6144}
 
@@ -315,7 +315,7 @@ gata:
     max-forms: 500
 
   context:
-    # Step 50 context lines: one chat call per selected chunk. Off until the evaluation asks for it.
+    # Step 500 context lines: one chat call per selected chunk. Off until the evaluation asks for it.
     enabled: ${CONTEXT_LINES_ENABLED:false}
     kinds: [ TEXT ]
     min-tokens: 40

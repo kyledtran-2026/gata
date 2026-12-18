@@ -38,7 +38,7 @@ class ReleaseDecisionTest {
         assertEquals(ExclusionReason.QUESTIONS_MISSING, partQuestions.exclusion().orElseThrow());
         ReleaseCandidate noQuestions = new ReleaseCandidate(UUID.randomUUID(), "a", true, UUID.randomUUID(), 1,
                 UUID.randomUUID(), 10, 10, 0, 0);
-        assertTrue(noQuestions.exclusion().isEmpty(), "step 60 off: no questions is complete");
+        assertTrue(noQuestions.exclusion().isEmpty(), "step 600 off: no questions is complete");
     }
 
     @Test

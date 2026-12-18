@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Which table pages step 26 reads again, and why. Pure: it takes the classification and the
+ * Which table pages step 310 reads again, and why. Pure: it takes the classification and the
  * normalized MinerU grids, so the selection can be tested and previewed without a model.
  *
  * <ul>
@@ -19,7 +19,7 @@ import java.util.Map;
  * <li><b>Image tables.</b> The one image of an {@code IMAGE_TABLE}.</li>
  * <li><b>Unreliable tables.</b> Every page of a real or drawing table whose MinerU grid has a
  *     ColumnMismatch or CollapsedHeader issue. The whole table is read, not only the bad pages: a
- *     re-read page next to MinerU's pages can split columns differently, and step 27 uses the
+ *     re-read page next to MinerU's pages can split columns differently, and step 320 uses the
  *     re-read table only when it comes out reliable as a whole. Layout boxes are left alone; a
  *     form's long instruction line looks like a collapsed header but is not a problem.</li>
  * </ul>
@@ -34,7 +34,7 @@ import java.util.Map;
  * first page is read with its own header and passes it on to the pages after it.
  *
  * <p>Pages without a usable image path cannot be read and are left out. Targets come grouped by table,
- * pages in order, because step 26 reads a table's first page before the others and gives its
+ * pages in order, because step 310 reads a table's first page before the others and gives its
  * header to the pages after it.
  */
 public final class ReextractionTargets {
@@ -110,7 +110,7 @@ public final class ReextractionTargets {
     }
 
     /**
-     * A relative path that stays under the run's MinerU prefix, the rule step 25 applies to image
+     * A relative path that stays under the run's MinerU prefix, the rule step 300 applies to image
      * paths: never absolute, never with "..", never with a backslash.
      */
     static boolean safePath(@Nullable String path) {

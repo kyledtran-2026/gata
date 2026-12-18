@@ -8,7 +8,7 @@ import java.util.Map;
 
 /**
  * Blocks in MinerU's {@code content_list_v2.json} shape, as the maps and lists that
- * {@link net.peaxy.gata.intake.mineru.content.ContentListReader} walks. Step 21's converters build a
+ * {@link net.peaxy.gata.intake.mineru.content.ContentListReader} walks. Step 210's converters build a
  * document with these, and the step writes them as one page of JSON.
  *
  * <p>No {@code bbox} is written. A block without one reads as {@code BBox.NONE}, which the layout

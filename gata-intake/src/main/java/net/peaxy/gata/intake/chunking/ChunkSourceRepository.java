@@ -24,7 +24,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Reads what step 30 builds chunks from: the run's tables and rows (gata_tables, gata_table_rows)
+ * Reads what step 400 builds chunks from: the run's tables and rows (gata_tables, gata_table_rows)
  * and image descriptions (gata_images). Three queries per run, whatever the number of tables; one
  * for an uploaded image.
  */
@@ -76,8 +76,8 @@ public class ChunkSourceRepository {
     }
 
     /**
-     * Step 25's row for an uploaded image, element {@value Chunker#UPLOADED_IMAGE_ELEMENT}, whatever
-     * its status. Empty when step 25 wrote none, as for a step list without step 25.
+     * Step 300's row for an uploaded image, element {@value Chunker#UPLOADED_IMAGE_ELEMENT}, whatever
+     * its status. Empty when step 300 wrote none, as for a step list without step 300.
      */
     public Optional<UploadedImage> uploadedImage(UUID runId) {
         return jdbc.sql("""

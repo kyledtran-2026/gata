@@ -110,13 +110,13 @@ for i, c in enumerate(sample, 1):
         failures += 1
         continue
     p = load(f"{i}.json")
-    chunk, step60, profile = p["chunk"], p["step60"], p["profile"]
+    chunk, question_step, profile = p["chunk"], p["questionStep"], p["profile"]
     body += [
         f"## {i}. {chunk['kind']}: {chunk['document']}, pages {', '.join(chunk['pageLabels'] or [])}",
         "",
         f"- Section: {text(chunk['sectionPath'])}",
         f"- Chunk: `{chunk['chunkId']}`, {chunk['textTokens']} tokens",
-        f"- Step 60: {'generates' if step60['generates'] else 'skips'} ({text(step60['reason'])})",
+        f"- Step 600: {'generates' if question_step['generates'] else 'skips'} ({text(question_step['reason'])})",
         f"- Profile: {profile['name']} v{text(profile['version'])}; model {p['model']}; prompt {p['promptVersion']}",
         f"- {p['durationMs']} ms; output tokens {text(p['outputTokens'])}; "
         f"reasoning {p['reasoningChars']} chars; dropped {p['dropped']}",

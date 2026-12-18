@@ -13,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Re-runs a run from a step, with a refresh mode that tells the model steps which stored results
@@ -21,8 +22,8 @@ import java.util.UUID;
  * start over from parsing.
  *
  * <p>Every step from {@code fromStep} on runs again, not only the model steps, because later steps
- * are built from earlier results: chunks (30) include image and table descriptions, and embeddings
- * (70) are made from chunks. While the refresh runs the run is not completed, but the document
+ * are built from earlier results: chunks (400) include image and table descriptions, and embeddings
+ * (700) are made from chunks. While the refresh runs the run is not completed, but the document
  * keeps it as its active run, so its existing data stays searchable until it is replaced.
  *
  * <p><b>Step list.</b> A run copies its document type's step list when it is created, so changing
@@ -43,8 +44,12 @@ public class RunRefreshService {
 
     private static final Logger LOG = LoggerFactory.getLogger(RunRefreshService.class);
 
-    /** Parsing; refreshing from it or earlier would change element indexes under the stored results. */
-    static final int PARSE_STEP = 20;
+    /**
+     * The first step after parsing. Refreshing from parsing (MinerU or the authored-file converter)
+     * or earlier would change element indexes under the stored results, so fromStep must be at
+     * least this.
+     */
+    static final int FIRST_AFTER_PARSING = Steps.DESCRIBE_IMAGES;
 
     /** A run of a project refresh that was put back to {@code fromStep}. */
     public record RequestedRun(UUID runId, UUID documentId, String document) {
@@ -128,9 +133,10 @@ public class RunRefreshService {
         if (mode == Refresh.Mode.NONE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode must be STALE, ALL, or FAILED");
         }
-        if (fromStep <= PARSE_STEP) {
+        if (fromStep < FIRST_AFTER_PARSING) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fromStep must come after parsing (step "
-                    + PARSE_STEP + "); upload with incrementRun=true to start a new run from the beginning");
+                    + FIRST_AFTER_PARSING + " or later); upload with incrementRun=true to start a new run from the"
+                    + " beginning");
         }
     }
 

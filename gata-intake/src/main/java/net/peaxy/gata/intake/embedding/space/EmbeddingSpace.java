@@ -37,7 +37,7 @@ public record EmbeddingSpace(short id, String name, EmbeddingSpec spec, String q
     public enum Variant {
         /** The chunk's own text, variant_no 0. */
         CONTENT,
-        /** A hypothetical question written for the chunk by step 60, variant_no = question_no. */
+        /** A hypothetical question written for the chunk by step 600, variant_no = question_no. */
         QUESTION;
 
         /** Lowercase, as it appears in index names. */
@@ -142,7 +142,7 @@ public record EmbeddingSpace(short id, String name, EmbeddingSpec spec, String q
     }
 
     /**
-     * Builds one of the space's partial HNSW indexes. CONCURRENTLY, so step 70 can keep writing
+     * Builds one of the space's partial HNSW indexes. CONCURRENTLY, so step 700 can keep writing
      * vectors while it builds; it must therefore run outside a transaction.
      */
     public String createIndexSql(Variant variant) {

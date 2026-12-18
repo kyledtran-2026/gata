@@ -3,7 +3,7 @@ package net.peaxy.gata.intake.authored;
 import java.util.List;
 import java.util.Map;
 
-/** Reads the block maps step 21's converters produce, so tests state what they expect in a line. */
+/** Reads the block maps step 210's converters produce, so tests state what they expect in a line. */
 public final class Blocks {
 
     private Blocks() {

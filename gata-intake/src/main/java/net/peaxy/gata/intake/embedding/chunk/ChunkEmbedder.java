@@ -16,7 +16,7 @@ import java.util.function.BooleanSupplier;
 
 /**
  * Embeds pending vectors, chunk content and questions alike, into a space batch by batch, storing
- * each batch as soon as the model returns it. Shared by step 70 and the backfill, so both send
+ * each batch as soon as the model returns it. Shared by step 700 and the backfill, so both send
  * exactly the same model inputs.
  *
  * <p>Inputs go through the space's own document template, not the configured one: a space's

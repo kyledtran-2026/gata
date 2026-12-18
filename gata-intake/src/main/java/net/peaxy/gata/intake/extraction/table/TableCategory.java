@@ -24,6 +24,6 @@ public enum TableCategory {
      */
     LAYOUT,
 
-    /** An image block that step 25 described as a table. The whole table has to be read from the image. */
+    /** An image block that step 300 described as a table. The whole table has to be read from the image. */
     IMAGE_TABLE
 }

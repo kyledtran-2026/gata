@@ -124,14 +124,14 @@ public record ExtractionProfile(String name, String description, Structure struc
     }
 
     /**
-     * Read by the chunker (step 30). The embedding model's input limit caps {@code maxTokens}.
+     * Read by the chunker (step 400). The embedding model's input limit caps {@code maxTokens}.
      *
      * @param targetTokens       a chunk is closed once it reaches this many tokens
      * @param maxTokens          no chunk's embedded text exceeds this
      * @param minTokens          a leaf section with less content is joined with its next sibling
      * @param overlapTokens      tokens repeated between the parts of a split oversized unit
      * @param tableInlineMaxRows tables with at most this many rows stay in their section's text;
-     *                           larger ones get chunks of their own (table extraction, step 27)
+     *                           larger ones get chunks of their own (table extraction, step 320)
      */
     public record Chunking(int targetTokens, int maxTokens, int minTokens, int overlapTokens, Set<Exclusion> exclude,
                            int tableInlineMaxRows) {

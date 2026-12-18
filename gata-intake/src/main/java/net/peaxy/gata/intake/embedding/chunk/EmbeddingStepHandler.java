@@ -26,9 +26,10 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 70: embed the run's chunks, and the questions step 60 wrote for them, into the configured
+ * Step 700: embed the run's chunks, and the questions step 600 wrote for them, into the configured
  * model's embedding space.
  *
  * <ol>
@@ -40,7 +41,7 @@ import java.util.Map;
  *     and storing its vectors would mix two models in one space.</li>
  * <li><b>Refresh.</b> Vectors of a space do not go stale: its identity is fixed and the canary check
  *     proves the server. A refresh ALL deletes the run's vectors stored before it was requested and
- *     embeds them again without reuse; STALE and FAILED keep every vector. A question step 60
+ *     embeds them again without reuse; STALE and FAILED keep every vector. A question step 600
  *     regenerated has lost its vector already (trigger gata_chunk_questions_drop_vector), so it is
  *     pending like any new one.</li>
  * <li><b>Reuse.</b> A chunk whose embedded text matches an earlier chunk of the document, and a
@@ -60,7 +61,7 @@ public class EmbeddingStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(EmbeddingStepHandler.class);
 
-    static final int STEP_ID = 70;
+    static final int STEP_ID = Steps.EMBED;
 
     private final EmbeddingSpaceService spaces;
     private final ChunkEmbeddingRepository repository;
@@ -97,7 +98,7 @@ public class EmbeddingStepHandler implements StepHandler {
                         + ") is RETIRED; configure the ACTIVE space's model, or restart to make it BUILDING again");
             }
             List<String> skipped = skippedSpaces(space);
-            CheckRow check = spaces.requirePassingCheck(space.id(), CheckContext.STEP_70);
+            CheckRow check = spaces.requirePassingCheck(space.id(), CheckContext.EMBED_STEP);
 
             Refresh refresh = refreshes.forRun(ctx.runId());
             int deleted = refresh.mode() == Refresh.Mode.ALL
@@ -118,7 +119,7 @@ public class EmbeddingStepHandler implements StepHandler {
 
             Counts counts = repository.counts(ctx.runId(), space.id());
             if (!counts.complete()) {
-                // Something without a vector after a full attempt: step 30 or 60 replaced it meanwhile.
+                // Something without a vector after a full attempt: step 400 or 600 replaced it meanwhile.
                 return StepResult.retry("After the attempt " + (counts.chunks() - counts.contentVectors()) + " of "
                         + counts.chunks() + " chunks and " + (counts.questions() - counts.questionVectors()) + " of "
                         + counts.questions() + " questions still have no vector in embedding space " + space.id()
@@ -176,9 +177,9 @@ public class EmbeddingStepHandler implements StepHandler {
             if (v.tokenCount() > budget) {
                 return v.label() + " has " + v.tokenCount() + " tokens, over the embedding model's budget of " + budget
                         + (v.variant() == EmbeddingSpace.Variant.CONTENT
-                        ? ". Step 30 keeps chunks within the budget, so this is a chunker problem: rerun step 30 after"
+                        ? ". Step 400 keeps chunks within the budget, so this is a chunker problem: rerun step 400 after"
                         + " fixing it."
-                        : ". Questions are at most 300 characters, so this is a step 60 problem: rerun step 60 after"
+                        : ". Questions are at most 300 characters, so this is a step 600 problem: rerun step 600 after"
                         + " fixing it.");
             }
         }

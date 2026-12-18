@@ -112,7 +112,7 @@ class StructuredContentReaderTest {
         Block.Table t = assertInstanceOf(Block.Table.class, list.blocks().toList().getFirst());
         assertEquals(List.of(new Span.Text("Figure 1-12 Actuator"), new Span.Text("Table 1-47 Torque")), t.caption().spans());
         assertEquals("NOTE: dry threads", t.footnote().plain());
-        assertEquals("", t.html()); // only a picture: step 26 reads it from the crop
+        assertEquals("", t.html()); // only a picture: step 310 reads it from the crop
         assertEquals("images/page_0_table_1.jpg", t.imagePath());
     }
 

@@ -50,7 +50,7 @@ public record ItemRef(Type type, String key, String label, @Nullable UUID chunkI
         return "element:" + elementIndex;
     }
 
-    /** One page of a table read again from its page image (step 26). */
+    /** One page of a table read again from its page image (step 310). */
     public static ItemRef tablePage(UUID tableId, int pageIdx, String label) {
         return new ItemRef(Type.TABLE_PAGE, "table:" + tableId + ":page:" + pageIdx, label, null, null, pageIdx);
     }

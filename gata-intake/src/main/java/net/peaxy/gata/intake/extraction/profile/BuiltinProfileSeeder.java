@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Stores the built-in profiles at startup. Runs as an ApplicationRunner, so it finishes before
- * the worker starts (on ApplicationReadyEvent) and step 30 always finds them. An invalid built-in
+ * the worker starts (on ApplicationReadyEvent) and step 400 always finds them. An invalid built-in
  * profile stops startup, because it is a packaging error.
  */
 @Component

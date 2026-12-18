@@ -32,9 +32,10 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.function.Function;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 21: convert a file that carries its own structure into a content list in MinerU's
+ * Step 210: convert a file that carries its own structure into a content list in MinerU's
  * {@code content_list_v2.json} format and store it under the run's {@code text/} prefix.
  *
  * <table>
@@ -47,7 +48,7 @@ import java.util.function.Function;
  * </table>
  *
  * <p>Every later step reads the list through {@link ContentLists}, which marks it AUTHORED from that
- * folder, so tables (27), chunking (30), questions (60), and embedding (70) run unchanged. The whole
+ * folder, so tables (320), chunking (400), questions (600), and embedding (700) run unchanged. The whole
  * file is one page, because it has none.
  *
  * <p><b>Sheets.</b> Each sheet's header is checked ({@link net.peaxy.gata.intake.authored.sheet.SheetTables}).
@@ -60,7 +61,7 @@ import java.util.function.Function;
  *
  * <p><b>Errors.</b> Fail, because trying again cannot change the outcome: a file larger than
  * gata.authored.max-bytes or with more cells than gata.authored.max-cells, a missing source object,
- * an extension step 21 has no converter for, a file with no text or no usable sheet, broken CSV
+ * an extension step 210 has no converter for, a file with no text or no usable sheet, broken CSV
  * quoting, and a damaged or password-protected workbook. Retry: any other object store error, and a
  * temporary file that cannot be written.
  */
@@ -69,9 +70,9 @@ public class AuthoredParseStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(AuthoredParseStepHandler.class);
 
-    static final int STEP_ID = 21;
+    static final int STEP_ID = Steps.PARSE_AUTHORED;
 
-    /** Extensions with a converter, as registered in gata_doctypes with step 21 in their step list. */
+    /** Extensions with a converter, as registered in gata_doctypes with step 210 in their step list. */
     static final Set<String> EXTENSIONS = Set.of("md", "markdown", "txt", "csv", "tsv", "xlsx", "xls");
 
     /**
@@ -104,11 +105,11 @@ public class AuthoredParseStepHandler implements StepHandler {
         long start = System.nanoTime();
         String ext = ctx.fileExt();
         if (!EXTENSIONS.contains(ext)) {
-            return StepResult.fail("Step 21 has no converter for ." + ext + "; its step list should use MinerU (step 20) instead");
+            return StepResult.fail("Step 210 has no converter for ." + ext + "; its step list should use MinerU (step 200) instead");
         }
         long limit = props.maxBytes().toBytes();
         if (ctx.sourceSize() > limit) {
-            return StepResult.fail("%s is %,d bytes; step 21 reads files up to %,d bytes (gata.authored.max-bytes)"
+            return StepResult.fail("%s is %,d bytes; step 210 reads files up to %,d bytes (gata.authored.max-bytes)"
                     .formatted(ctx.originalFilename(), ctx.sourceSize(), limit));
         }
 

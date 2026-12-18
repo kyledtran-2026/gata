@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Run state changes for the worker (Phase 1 design, section 6). Every update after the claim is
@@ -44,7 +45,7 @@ public class RunRepository {
                         WITH candidates AS (
                             SELECT id
                             FROM gata_ingestion_runs
-                            WHERE ((step_status = 'DONE' AND current_step <> 100
+                            WHERE ((step_status = 'DONE' AND current_step <> gata_last_step()
                                     AND (hold_after_step IS NULL
                                          OR steps[array_position(steps, current_step) + 1] <= hold_after_step))
                                 OR (step_status = 'PENDING' AND next_attempt_at <= now())
@@ -101,7 +102,7 @@ public class RunRepository {
     }
 
     /**
-     * Marks the current step DONE. At step 100 this also sets completed_at and makes the run the
+     * Marks the current step DONE. At the last step this also sets completed_at and makes the run the
      * document's active run, unless the document already points to a run of a newer version.
      */
     @Transactional
@@ -109,7 +110,7 @@ public class RunRepository {
         Optional<Integer> step = jdbc.sql("""
                         UPDATE gata_ingestion_runs
                         SET step_status = 'DONE', attempts = 0, locked_by = NULL, lease_expires_at = NULL,
-                            completed_at = CASE WHEN current_step = 100 THEN now() END
+                            completed_at = CASE WHEN current_step = gata_last_step() THEN now() END
                         WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
                         RETURNING current_step
                         """)
@@ -120,7 +121,7 @@ public class RunRepository {
         if (step.isEmpty()) {
             return false;
         }
-        if (step.get() == 100) {
+        if (step.get() == Steps.COMPLETED) {
             jdbc.sql("""
                             UPDATE gata_documents d
                             SET active_run_id = r.id
@@ -188,7 +189,7 @@ public class RunRepository {
                 """, runId, workerId);
     }
 
-    /** Records the extraction profile version step 30 uses, so the run can be explained and repeated later. */
+    /** Records the extraction profile version step 400 uses, so the run can be explained and repeated later. */
     public boolean setExtractionProfile(UUID runId, String workerId, UUID profileId) {
         return jdbc.sql("""
                         UPDATE gata_ingestion_runs

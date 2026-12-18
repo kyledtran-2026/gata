@@ -17,7 +17,7 @@ import java.util.Map;
  *                     instances on one host never share an id (which would let them renew each other's leases)
  * @param maxAttempts  attempts per step before the run is marked FAILED
  * @param retryBackoff wait before retry n is retryBackoff × n
- * @param concurrency  "default" plus step ids as keys, for example {default: 4, "20": 1}
+ * @param concurrency  "default" plus step ids as keys, for example {default: 4, "200": 1}
  */
 @Validated
 @ConfigurationProperties("gata.worker")

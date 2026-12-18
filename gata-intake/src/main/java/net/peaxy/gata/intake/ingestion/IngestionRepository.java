@@ -249,7 +249,7 @@ public class IngestionRepository {
     }
 
     /**
-     * Creates a run at step 10 (upload) with status DONE, so the worker picks it up next. The step
+     * Creates a run at step 100 (upload) with status DONE, so the worker picks it up next. The step
      * list and the project's hold point are copied inside the INSERT, so they are the values at
      * this moment; changing either later does not affect the run.
      */
@@ -257,7 +257,7 @@ public class IngestionRepository {
         return jdbc.sql("""
                         INSERT INTO gata_ingestion_runs (version_id, run_no, steps, current_step, step_status, object_prefix,
                                                          hold_after_step)
-                        SELECT :versionId, :runNo, m.steps, 10, 'DONE', :objectPrefix,
+                        SELECT :versionId, :runNo, m.steps, gata_first_step(), 'DONE', :objectPrefix,
                                (SELECT s.hold_after_step
                                 FROM gata_document_versions v
                                 JOIN gata_documents d ON d.id = v.document_id

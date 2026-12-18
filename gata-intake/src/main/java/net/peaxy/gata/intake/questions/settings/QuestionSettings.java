@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * The question settings step 60 works with: how many questions each kind of chunk gets, which kinds
+ * The question settings step 600 works with: how many questions each kind of chunk gets, which kinds
  * get any, and how short a chunk may be. Every value is set; {@link #resolve} builds them from the
  * document family's {@link QuestionOverrides}, then the project's, then {@link #DEFAULT}, value by
  * value.
@@ -91,7 +91,7 @@ public record QuestionSettings(int perChunk, Map<ChunkKind, Integer> perKind, Se
         return perKind.getOrDefault(kind, perChunk);
     }
 
-    /** Whether step 60 generates anything with these settings. */
+    /** Whether step 600 generates anything with these settings. */
     public boolean enabled() {
         return kinds.stream().anyMatch(k -> countFor(k) > 0);
     }

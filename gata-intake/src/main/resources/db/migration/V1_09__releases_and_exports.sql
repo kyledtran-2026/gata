@@ -1,48 +1,40 @@
--- GATA releases: versioned snapshots of a project that GATA-CHAT loads (claude/release-format.md),
--- the runs they pin, the evaluation set each project's releases carry, the per-project keys that
--- open the sync API, and the feedback GATA-CHAT sends back.
--- Idempotent: can be run again without errors or duplicates.
-
--- ---------------------------------------------------------------------------
--- Documents: whether a release may leave one out
--- ---------------------------------------------------------------------------
-
-ALTER TABLE gata_documents
-    ADD COLUMN IF NOT EXISTS release_required BOOLEAN NOT NULL DEFAULT true;
-
-COMMENT ON COLUMN gata_documents.release_required IS
-    'True when a release of the project cannot be built without this document: a required document that does not qualify (no completed run, missing vectors) fails the build. False lets a QA or VALIDATION release leave it out and be marked incomplete.';
+-- GATA schema 9/10: what leaves GATA-IN. Releases (versioned snapshots of a project that GATA-CHAT
+-- loads, claude/release-format.md) and the runs they pin, the evaluation set each project's releases
+-- carry, the per-project keys that open the sync API, the feedback GATA-CHAT sends back, and export
+-- jobs.
 
 -- ---------------------------------------------------------------------------
 -- Releases
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS gata_releases (
-    id                UUID PRIMARY KEY DEFAULT uuidv7(),
-    project_id        UUID NOT NULL
-                      REFERENCES gata_projects (id) ON DELETE CASCADE,
-    sequence          INTEGER NOT NULL,
-    name              VARCHAR(300) NOT NULL,
-    channel           VARCHAR(12) NOT NULL,
-    status            VARCHAR(10) NOT NULL DEFAULT 'BUILDING',
-    complete          BOOLEAN,
-    space_id          SMALLINT
-                      REFERENCES gata_embedding_spaces (id) ON DELETE SET NULL,
-    space_fingerprint CHAR(64) NOT NULL,
-    build_version     VARCHAR(60) NOT NULL,
-    worker_id         VARCHAR(200) NOT NULL,
-    settings          JSONB NOT NULL DEFAULT '{}'::jsonb,
-    manifest          JSONB,
-    package_key       VARCHAR(1024),
-    package_size      BIGINT,
-    package_sha256    CHAR(64),
-    key_id            CHAR(16),
-    error             TEXT,
-    created           TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated           TIMESTAMPTZ NOT NULL DEFAULT now(),
-    finished_at       TIMESTAMPTZ,
-    published_at      TIMESTAMPTZ,
-    retired_at        TIMESTAMPTZ,
+CREATE TABLE gata_releases (
+    id                 UUID PRIMARY KEY DEFAULT uuidv7(),
+    project_id         UUID NOT NULL
+                       REFERENCES gata_projects (id) ON DELETE CASCADE,
+    sequence           INTEGER NOT NULL,
+    name               VARCHAR(300) NOT NULL,
+    channel            VARCHAR(12) NOT NULL,
+    status             VARCHAR(10) NOT NULL DEFAULT 'BUILDING',
+    complete           BOOLEAN,
+    space_id           SMALLINT
+                       REFERENCES gata_embedding_spaces (id) ON DELETE SET NULL,
+    space_fingerprint  CHAR(64) NOT NULL,
+    build_version      VARCHAR(64) NOT NULL,
+    worker_id          VARCHAR(200) NOT NULL,
+    settings           JSONB NOT NULL DEFAULT '{}'::jsonb,
+    manifest           JSONB,
+    manifest_bytes     BYTEA,
+    manifest_signature BYTEA,
+    package_key        VARCHAR(1024),
+    package_size       BIGINT,
+    package_sha256     CHAR(64),
+    key_id             CHAR(16),
+    error              TEXT,
+    created            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at        TIMESTAMPTZ,
+    published_at       TIMESTAMPTZ,
+    retired_at         TIMESTAMPTZ,
     CONSTRAINT gata_releases_sequence_uk UNIQUE (project_id, sequence),
     CONSTRAINT gata_releases_sequence_ck CHECK (sequence > 0),
     CONSTRAINT gata_releases_name_ck
@@ -63,20 +55,23 @@ CREATE TABLE IF NOT EXISTS gata_releases (
     CONSTRAINT gata_releases_key_id_ck CHECK (key_id IS NULL OR key_id ~ '^[0-9a-f]{16}$'),
     CONSTRAINT gata_releases_production_ck CHECK (channel <> 'PRODUCTION' OR complete IS DISTINCT FROM false),
     CONSTRAINT gata_releases_published_ck CHECK (status <> 'PUBLISHED' OR published_at IS NOT NULL),
-    CONSTRAINT gata_releases_retired_ck CHECK ((status = 'RETIRED') = (retired_at IS NOT NULL))
+    CONSTRAINT gata_releases_retired_ck CHECK ((status = 'RETIRED') = (retired_at IS NOT NULL)),
+    CONSTRAINT gata_releases_manifest_bytes_ck
+        CHECK ((manifest IS NULL) = (manifest_bytes IS NULL)
+               AND (manifest_signature IS NULL OR manifest_bytes IS NOT NULL))
 );
 
 -- One build per project at a time: a second concurrent build is a constraint error, not a race.
-CREATE UNIQUE INDEX IF NOT EXISTS gata_releases_building_uk
+CREATE UNIQUE INDEX gata_releases_building_uk
     ON gata_releases (project_id)
     WHERE status = 'BUILDING';
 
 -- What the sync API lists: a project's published releases by sequence.
-CREATE INDEX IF NOT EXISTS gata_releases_published_ix
+CREATE INDEX gata_releases_published_ix
     ON gata_releases (project_id, sequence)
     WHERE status = 'PUBLISHED';
 
-CREATE OR REPLACE TRIGGER gata_releases_updated
+CREATE TRIGGER gata_releases_updated
     BEFORE UPDATE ON gata_releases
     FOR EACH ROW EXECUTE FUNCTION gata_set_updated();
 
@@ -108,6 +103,10 @@ COMMENT ON COLUMN gata_releases.settings IS
     'Build settings in effect, as a JSON object (image max edge and quality), so a release can be explained after the configuration changed.';
 COMMENT ON COLUMN gata_releases.manifest IS
     'The package''s manifest.json as written; NULL until BUILT. The API reads counts, exclusions, and evaluation from it.';
+COMMENT ON COLUMN gata_releases.manifest_bytes IS
+    'manifest.json exactly as written to the package: what the signature signs and what GET .../manifest serves. Set with manifest.';
+COMMENT ON COLUMN gata_releases.manifest_signature IS
+    'manifest.sig exactly as written to the package; NULL for an unsigned release.';
 COMMENT ON COLUMN gata_releases.package_key IS
     'Bucket-relative object key of the package: releases/<customer>/<project>/r<sequence>/<file name>.';
 COMMENT ON COLUMN gata_releases.package_size IS
@@ -129,11 +128,7 @@ COMMENT ON COLUMN gata_releases.published_at IS
 COMMENT ON COLUMN gata_releases.retired_at IS
     'When the release was retired; NULL unless RETIRED.';
 
--- ---------------------------------------------------------------------------
--- What each release holds, and the runs it pins
--- ---------------------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS gata_release_documents (
+CREATE TABLE gata_release_documents (
     release_id       UUID NOT NULL
                      REFERENCES gata_releases (id) ON DELETE CASCADE,
     document_id      UUID NOT NULL
@@ -153,7 +148,7 @@ CREATE TABLE IF NOT EXISTS gata_release_documents (
 );
 
 -- The pin trigger looks up a run being deleted.
-CREATE INDEX IF NOT EXISTS gata_release_documents_run_ix
+CREATE INDEX gata_release_documents_run_ix
     ON gata_release_documents (run_id)
     WHERE included;
 
@@ -176,7 +171,7 @@ COMMENT ON COLUMN gata_release_documents.version_no IS
 COMMENT ON COLUMN gata_release_documents.run_id IS
     'Released run, whose chunks are in the package. No foreign key, for the same reason; the trigger on gata_ingestion_runs keeps it from being deleted while the release is not RETIRED.';
 
-CREATE OR REPLACE FUNCTION gata_ingestion_runs_pinned() RETURNS trigger
+CREATE FUNCTION gata_ingestion_runs_pinned() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE
     release_name TEXT;
@@ -200,7 +195,7 @@ $fn$;
 COMMENT ON FUNCTION gata_ingestion_runs_pinned() IS
     'Trigger function that refuses to delete a run a live release (BUILDING, BUILT, or PUBLISHED) includes, so every chunk key in feedback about that release still resolves. A foreign key cannot express this: a retired release keeps its document list but must stop blocking deletion. It guards the deletion of runs (cleanup, purging old versions); deleting a whole project removes its releases and feedback with it, so nothing is left to resolve.';
 
-CREATE OR REPLACE TRIGGER gata_ingestion_runs_pinned
+CREATE TRIGGER gata_ingestion_runs_pinned
     BEFORE DELETE ON gata_ingestion_runs
     FOR EACH ROW EXECUTE FUNCTION gata_ingestion_runs_pinned();
 
@@ -208,7 +203,7 @@ CREATE OR REPLACE TRIGGER gata_ingestion_runs_pinned
 -- Evaluation sets
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS gata_evaluation_sets (
+CREATE TABLE gata_evaluation_sets (
     project_id   UUID PRIMARY KEY
                  REFERENCES gata_projects (id) ON DELETE CASCADE,
     question_set JSONB NOT NULL,
@@ -222,7 +217,7 @@ CREATE TABLE IF NOT EXISTS gata_evaluation_sets (
     CONSTRAINT gata_evaluation_sets_questions_ck CHECK (questions > 0)
 );
 
-CREATE OR REPLACE TRIGGER gata_evaluation_sets_updated
+CREATE TRIGGER gata_evaluation_sets_updated
     BEFORE UPDATE ON gata_evaluation_sets
     FOR EACH ROW EXECUTE FUNCTION gata_set_updated();
 
@@ -243,7 +238,7 @@ COMMENT ON COLUMN gata_evaluation_sets.updated IS
 -- Sync keys
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS gata_sync_keys (
+CREATE TABLE gata_sync_keys (
     id           UUID PRIMARY KEY DEFAULT uuidv7(),
     project_id   UUID NOT NULL
                  REFERENCES gata_projects (id) ON DELETE CASCADE,
@@ -260,7 +255,7 @@ CREATE TABLE IF NOT EXISTS gata_sync_keys (
     CONSTRAINT gata_sync_keys_revoked_ck CHECK (revoked_at IS NULL OR revoked_at >= created)
 );
 
-CREATE INDEX IF NOT EXISTS gata_sync_keys_active_ix
+CREATE INDEX gata_sync_keys_active_ix
     ON gata_sync_keys (project_id)
     WHERE revoked_at IS NULL;
 
@@ -287,12 +282,12 @@ COMMENT ON COLUMN gata_sync_keys.revoked_at IS
 -- Feedback
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS gata_feedback_imports (
+CREATE TABLE gata_feedback_imports (
     bundle_id      UUID PRIMARY KEY,
     project_id     UUID NOT NULL
                    REFERENCES gata_projects (id) ON DELETE CASCADE,
     application    VARCHAR(100) NOT NULL,
-    build_version  VARCHAR(60) NOT NULL,
+    build_version  VARCHAR(64) NOT NULL,
     install_id     VARCHAR(200) NOT NULL,
     arrived_via    VARCHAR(10) NOT NULL,
     sync_key_id    UUID
@@ -335,7 +330,7 @@ COMMENT ON COLUMN gata_feedback_imports.new_records IS
 COMMENT ON COLUMN gata_feedback_imports.imported_at IS
     'When the bundle was first imported.';
 
-CREATE TABLE IF NOT EXISTS gata_feedback (
+CREATE TABLE gata_feedback (
     feedback_id       UUID PRIMARY KEY,
     bundle_id         UUID NOT NULL
                       REFERENCES gata_feedback_imports (bundle_id) ON DELETE CASCADE,
@@ -362,10 +357,10 @@ CREATE TABLE IF NOT EXISTS gata_feedback (
     CONSTRAINT gata_feedback_results_ck CHECK (jsonb_typeof(results) = 'array')
 );
 
-CREATE INDEX IF NOT EXISTS gata_feedback_release_ix
+CREATE INDEX gata_feedback_release_ix
     ON gata_feedback (release_id);
 
-CREATE INDEX IF NOT EXISTS gata_feedback_project_ix
+CREATE INDEX gata_feedback_project_ix
     ON gata_feedback (project_id, asked_at DESC);
 
 COMMENT ON TABLE gata_feedback IS
@@ -402,3 +397,66 @@ COMMENT ON COLUMN gata_feedback.user_ref IS
     'Pseudonymous user id chosen by GATA-CHAT; never a name or an address. NULL when GATA-CHAT sends none.';
 COMMENT ON COLUMN gata_feedback.results IS
     'The chunks shown, as the record''s results array: chunk id, stable key (documentId, documentVersion, ordinal), embedSha256, rank, score, lists, cited, relevant.';
+
+-- ---------------------------------------------------------------------------
+-- Export jobs
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE gata_export_jobs (
+    id               UUID PRIMARY KEY DEFAULT uuidv7(),
+    scope            VARCHAR(10) NOT NULL,
+    customer_id      UUID NOT NULL
+                     REFERENCES gata_customers (id) ON DELETE CASCADE,
+    project_id       UUID
+                     REFERENCES gata_projects (id) ON DELETE CASCADE,
+    status           VARCHAR(10) NOT NULL DEFAULT 'PENDING',
+    locked_by        VARCHAR(200),
+    lease_expires_at TIMESTAMPTZ,
+    object_key       VARCHAR(1024),
+    size_bytes       BIGINT,
+    error            TEXT,
+    created          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at     TIMESTAMPTZ,
+    CONSTRAINT gata_export_jobs_scope_ck CHECK (
+        (scope = 'CUSTOMER' AND project_id IS NULL)
+        OR (scope = 'PROJECT' AND project_id IS NOT NULL)),
+    CONSTRAINT gata_export_jobs_status_ck CHECK (status IN ('PENDING', 'RUNNING', 'DONE', 'FAILED'))
+);
+
+CREATE INDEX gata_export_jobs_open_ix
+    ON gata_export_jobs (created)
+    WHERE status IN ('PENDING', 'RUNNING');
+
+CREATE TRIGGER gata_export_jobs_updated
+    BEFORE UPDATE ON gata_export_jobs
+    FOR EACH ROW EXECUTE FUNCTION gata_set_updated();
+
+COMMENT ON TABLE gata_export_jobs IS
+    'Background export jobs that build a customer or project bundle in the object store.';
+COMMENT ON COLUMN gata_export_jobs.id IS
+    'Export id (UUIDv7).';
+COMMENT ON COLUMN gata_export_jobs.scope IS
+    'CUSTOMER (all projects of the customer) or PROJECT (one project).';
+COMMENT ON COLUMN gata_export_jobs.customer_id IS
+    'Customer being exported, or the owner of the exported project.';
+COMMENT ON COLUMN gata_export_jobs.project_id IS
+    'Project being exported; NULL for a customer export.';
+COMMENT ON COLUMN gata_export_jobs.status IS
+    'PENDING, RUNNING, DONE, or FAILED.';
+COMMENT ON COLUMN gata_export_jobs.locked_by IS
+    'Worker id holding the lease while RUNNING.';
+COMMENT ON COLUMN gata_export_jobs.lease_expires_at IS
+    'When the lease ends; a RUNNING job past this time can be claimed again.';
+COMMENT ON COLUMN gata_export_jobs.object_key IS
+    'Bucket-relative key of the finished bundle.';
+COMMENT ON COLUMN gata_export_jobs.size_bytes IS
+    'Size of the finished bundle in bytes.';
+COMMENT ON COLUMN gata_export_jobs.error IS
+    'Error message if the export failed.';
+COMMENT ON COLUMN gata_export_jobs.created IS
+    'When the export was requested.';
+COMMENT ON COLUMN gata_export_jobs.updated IS
+    'When the row was last updated (maintained by trigger).';
+COMMENT ON COLUMN gata_export_jobs.completed_at IS
+    'When the bundle was finished.';

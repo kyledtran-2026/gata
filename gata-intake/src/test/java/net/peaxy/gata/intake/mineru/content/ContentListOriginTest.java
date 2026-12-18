@@ -51,7 +51,7 @@ class ContentListOriginTest {
         assertThat(list.origin()).isEqualTo(AUTHORED);
         assertThat(list.blocks().toList()).singleElement()
                 .isInstanceOfSatisfying(Block.Paragraph.class, p -> assertThat(p.text().plain()).isEqualTo("Hello"));
-        // Step 21 writes no bbox; such a block reads as BBox.NONE, which the layout rules leave alone.
+        // Step 210 writes no bbox; such a block reads as BBox.NONE, which the layout rules leave alone.
         assertThat(list.blocks().findFirst().orElseThrow().ref().bbox()).isEqualTo(BBox.NONE);
     }
 }

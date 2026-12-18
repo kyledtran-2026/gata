@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * A project's ingestion settings, the hold workflow, and a document's own profile.
@@ -27,7 +28,8 @@ import java.util.UUID;
  * <p>The hold workflow:
  *
  * <ol>
- * <li>Set {@code holdAfterStep} to 20. Runs created from then on stop after parsing.</li>
+ * <li>Set {@code holdAfterStep} to 200 (parse_mineru) or 210 (parse_authored). Runs created from then on
+ *     stop after parsing.</li>
  * <li>Upload sample documents and wait until they are held.</li>
  * <li>Ask for a profile recommendation, compare previews, and set {@code candidateProfileIds}
  *     (saving a new profile first if none fits).</li>
@@ -36,7 +38,7 @@ import java.util.UUID;
  *
  * <p>A run copies the hold point when it is created, so changing the setting affects new uploads
  * only; releasing is what lets existing runs continue. Profiles are not copied: a run takes its
- * profile when step 30 starts, from the document's profile or the project's candidates at that time.
+ * profile when step 400 starts, from the document's profile or the project's candidates at that time.
  */
 @Service
 public class IngestionSettingsService {
@@ -119,9 +121,10 @@ public class IngestionSettingsService {
     public SettingsResponse update(UUID projectId, UpdateRequest request) {
         ProjectRef project = project(projectId);
         Integer hold = request.holdAfterStep();
-        if (hold != null && (hold <= 10 || hold >= 100 || !settings.stepExists(hold))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "holdAfterStep must be a pipeline step after 10 (upload) and before 100 (completed), for example 20");
+        if (hold != null && (hold <= Steps.FIRST || hold >= Steps.LAST || !settings.stepExists(hold))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "holdAfterStep must be a pipeline step after "
+                    + Steps.FIRST + " (upload) and before " + Steps.LAST + " (completed), for example "
+                    + Steps.PARSE_MINERU + " to stop after parsing");
         }
         List<UUID> requested = request.candidateProfileIds() == null ? List.of() : request.candidateProfileIds();
         if (requested.contains(null)) { // List.copyOf below would throw a NullPointerException, a 500

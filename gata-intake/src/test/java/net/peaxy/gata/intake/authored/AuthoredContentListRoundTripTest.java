@@ -22,14 +22,14 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** What step 21 writes is a content list the existing reader and structure builder accept. */
+/** What step 210 writes is a content list the existing reader and structure builder accept. */
 class AuthoredContentListRoundTripTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final DocumentConventions GENERIC = new PatternConventions(
             BuiltinProfiles.load(new YAMLMapper()).get(BuiltinProfiles.FALLBACK).profile());
 
-    /** Written as step 21 writes it (one page of JSON) and read back as ContentLists reads it. */
+    /** Written as step 210 writes it (one page of JSON) and read back as ContentLists reads it. */
     private static ContentList stored(List<Map<String, Object>> blocks) {
         byte[] bytes = JSON.writeValueAsBytes(List.of(blocks));
         return ContentListReader.read(new ByteArrayInputStream(bytes), JSON, ContentList.Origin.AUTHORED);
@@ -62,7 +62,7 @@ class AuthoredContentListRoundTripTest {
                 b -> assertThat(b).isInstanceOfSatisfying(Block.Title.class, t -> assertThat(t.level()).isEqualTo(2)),
                 b -> assertThat(b).isInstanceOfSatisfying(Block.Table.class, t -> {
                     assertThat(HtmlTable.parse(t.html()).rows()).containsExactly(List.of("Part", "Qty"), List.of("A-100", "2"));
-                    assertThat(t.imagePath()).isNull(); // nothing for step 26 to read again
+                    assertThat(t.imagePath()).isNull(); // nothing for step 310 to read again
                     assertThat(t.caption().isBlank()).isTrue();
                 }),
                 b -> assertThat(b).isInstanceOfSatisfying(Block.Code.class, c -> {

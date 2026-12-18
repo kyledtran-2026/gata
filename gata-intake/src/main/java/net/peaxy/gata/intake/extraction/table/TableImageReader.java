@@ -24,11 +24,11 @@ import java.util.regex.Pattern;
  * Reads one table page from its image with the vision model and returns the grid as printed.
  *
  * <p>Works on bytes and context only, like {@link ImageDescriber}:
- * step 26 loads and turns the image, calls this, and stores the result.
+ * step 310 loads and turns the image, calls this, and stores the result.
  *
  * <p><b>Same grid as MinerU.</b> The model is asked for the page exactly as MinerU's HTML would
  * give it: header rows included, a cell spanning rows repeated in each, a cell spanning columns in
- * its first column with the others empty. Step 27 then puts the page into the table as if MinerU
+ * its first column with the others empty. Step 320 then puts the page into the table as if MinerU
  * had read it, and {@link TableNormalizer} does the same repairs on it (header reprints, rows cut
  * by the page break, merged cells carried down) with no code of its own for re-extracted pages.
  *

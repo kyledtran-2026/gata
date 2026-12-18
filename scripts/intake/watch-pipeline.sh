@@ -16,7 +16,7 @@
 #
 # A lease shown in red has run out: the worker holding the run stopped heartbeating, and another
 # instance takes the run over on its next poll. "Silent" is the time since an item last finished,
-# for steps that report item progress (25, 27).
+# for steps that report item progress (300, 320).
 #
 # Needs curl and python3.
 set -euo pipefail

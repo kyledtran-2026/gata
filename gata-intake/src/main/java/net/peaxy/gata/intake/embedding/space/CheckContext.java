@@ -5,8 +5,8 @@ public enum CheckContext {
     /** Right after a space's canaries were stored: proves the server reproduces its own vectors. */
     REGISTER,
     STARTUP,
-    /** Start of an embedding attempt (step 70). */
-    STEP_70,
+    /** Start of an attempt of the embedding step (700). */
+    EMBED_STEP,
     BACKFILL,
     /** POST /api/v1/embedding-spaces/{id}/check. */
     MANUAL

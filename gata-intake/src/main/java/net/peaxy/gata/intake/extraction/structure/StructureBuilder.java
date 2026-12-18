@@ -58,7 +58,7 @@ import java.util.stream.Collectors;
  *     native reading of Word, HTML, or slides.</li> *
  * </ul>
  *
- * <p><b>Authored files.</b> A content list step 21 wrote from a Markdown, text, CSV, or spreadsheet
+ * <p><b>Authored files.</b> A content list step 210 wrote from a Markdown, text, CSV, or spreadsheet
  * file ({@link ContentList#authored()}) carries its author's structure, so three rules differ:
  *
  * <ul>
@@ -93,7 +93,7 @@ public final class StructureBuilder {
     static final int MAX_ADMONITION_PARAGRAPHS = 4;
     /** Longest title an out-of-sequence numbered heading may have and still be kept as a heading. */
     static final int MAX_OUT_OF_SEQUENCE_TITLE = 120;
-    /** Uncaptioned images smaller than this share of the page are icons until step 25 says otherwise. */
+    /** Uncaptioned images smaller than this share of the page are icons until step 300 says otherwise. */
     static final double DECORATIVE_MAX_PAGE_FRACTION = 0.004;
     /**
      * A new page-label prefix counts when at least {@code LABEL_MIN_SAME} of the {@code LABEL_WINDOW}
@@ -123,7 +123,7 @@ public final class StructureBuilder {
 
     /**
      * @param splitWordDecisions the project's JOIN or KEEP per hyphenated form key ("hydrau-lic"),
-     *                           applied ahead of the vocabulary rules; step 30 passes them
+     *                           applied ahead of the vocabulary rules; step 400 passes them
      */
     public static StructuredDocument build(ContentList list, DocumentConventions conventions,
                                            Map<String, SplitWord.Decision> splitWordDecisions) {
@@ -134,10 +134,10 @@ public final class StructureBuilder {
      * Whether the document's pages are worth naming in chunks and table rows.
      *
      * <ul>
-     * <li>Step 21 (Markdown, text, CSV, spreadsheets) puts the whole file on page 0: no pages.</li>
-     * <li>Step 20 on a PDF or an image: real pages, and every block has a box.</li>
-     * <li>Step 20 on a deck: one page per slide, so "Page 3" is slide 3.</li>
-     * <li>Step 20 on a Word, OpenDocument text, RTF, EPUB, or HTML file: MinerU reads it natively and
+     * <li>Step 210 (Markdown, text, CSV, spreadsheets) puts the whole file on page 0: no pages.</li>
+     * <li>Step 200 on a PDF or an image: real pages, and every block has a box.</li>
+     * <li>Step 200 on a deck: one page per slide, so "Page 3" is slide 3.</li>
+     * <li>Step 200 on a Word, OpenDocument text, RTF, EPUB, or HTML file: MinerU reads it natively and
      *     puts it all on one page without boxes, so "Page 1" on every chunk would say nothing.</li>
      * </ul>
      * The rule is read from the list itself, so no step needs the file type: more than one page,

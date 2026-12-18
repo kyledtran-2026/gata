@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Puts the pages step 26 read into a table and normalizes it, for step 27. Pure.
+ * Puts the pages step 310 read into a table and normalizes it, for step 320. Pure.
  *
  * <p>A re-read page goes to {@link TableNormalizer} as an EXTRACTED part, as if MinerU had read it:
  * its grid has the same shape as MinerU's HTML, so the normalizer's repairs apply to it unchanged.
@@ -32,7 +32,7 @@ import java.util.Map;
  * </ol>
  *
  * <p><b>Header.</b> The normalizer finds a MinerU table's header rows itself. A table whose header
- * is known (an authored table: its first row, by the GFM syntax or by step 21's check) is given the
+ * is known (an authored table: its first row, by the GFM syntax or by step 210's check) is given the
  * count instead, so a first data row that looks like a heading is never taken into the header.
  */
 public final class ExtractedParts {
@@ -45,7 +45,7 @@ public final class ExtractedParts {
 
     /**
      * @param grid             the normalized table
-     * @param reextractedPages pages whose rows came from step 26, in page order
+     * @param reextractedPages pages whose rows came from step 310, in page order
      * @param complete         every page has rows: no part is left without them
      */
     public record Result(NormalizedTable grid, List<Integer> reextractedPages, boolean complete) {

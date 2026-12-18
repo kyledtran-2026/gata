@@ -36,12 +36,13 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
- * Step 25: describe every image of the run with the vision model and store the results in
+ * Step 300: describe every image of the run with the vision model and store the results in
  * gata_images.
  *
- * <p>Images come from the run's content list ({@link ContentLists}, the same one steps 26 to 30
+ * <p>Images come from the run's content list ({@link ContentLists}, the same one steps 310 to 400
  * read), which gives each image its caption, page, bounding box and the text around it, and its
  * element index. When the upload itself is an image (png, jpg), there is no MinerU output and the
  * source file is described as element 0.
@@ -50,7 +51,7 @@ import java.util.concurrent.Future;
  * The real limit is in {@link ImageDescriber}: one fair semaphore per instance
  * (gata.enrichment.image.max-concurrent-calls) shared by every run, so the vision server sees a
  * steady number of requests and images wait in arrival order. How many runs do this step at the
- * same time is set by gata.worker.concurrency."25", as for every step.
+ * same time is set by gata.worker.concurrency."300", as for every step.
  *
  * <p><b>Progress.</b> The number of image files to describe in this attempt is recorded when the
  * attempt starts, and each finished image (described, skipped as too small, or failed) counts one,
@@ -84,7 +85,7 @@ public class ImageDescriptionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ImageDescriptionStepHandler.class);
 
-    static final int STEP_ID = 25;
+    static final int STEP_ID = Steps.DESCRIBE_IMAGES;
     /** Images up to this share of the page (MinerU's 0..1000 scale) are compared by fingerprint. */
     static final double ICON_MAX_PAGE_FRACTION = 0.025;
 
@@ -120,7 +121,7 @@ public class ImageDescriptionStepHandler implements StepHandler {
         try {
             Optional<List<ImageElement>> found = elements(ctx);
             if (found.isEmpty()) {
-                // Step 20 finished, so its output must exist. Retrying will not make it appear.
+                // Step 200 finished, so its output must exist. Retrying will not make it appear.
                 return StepResult.fail("Content list not found under " + ctx.runPrefix());
             }
             elements = found.get();

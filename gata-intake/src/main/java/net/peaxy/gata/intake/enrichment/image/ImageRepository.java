@@ -97,7 +97,7 @@ public class ImageRepository {
     }
 
     /**
-     * Deletes rows for elements that are no longer in the content list, which happens when step 20
+     * Deletes rows for elements that are no longer in the content list, which happens when step 200
      * ran again and MinerU produced different output.
      */
     public int deleteOthers(UUID runId, Collection<Integer> keep) {

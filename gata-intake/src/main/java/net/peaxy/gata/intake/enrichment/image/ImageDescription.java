@@ -10,8 +10,8 @@ import java.util.Map;
  * What the vision model says about one image. This is the JSON shape the model must return.
  *
  * <p>The fields are kept apart, rather than packed into one paragraph, because each has its own use:
- * {@code decorative} lets step 50 skip images that carry no information, {@code kind} lets
- * retrieval filter by image type and step 27 find tables MinerU read as images, {@code visibleText}
+ * {@code decorative} lets step 500 skip images that carry no information, {@code kind} lets
+ * retrieval filter by image type and step 320 find tables MinerU read as images, {@code visibleText}
  * goes to full-text search, where part numbers and codes match exactly, and {@code labels} answers
  * questions like "which component is labeled C".
  *

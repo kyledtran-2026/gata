@@ -71,7 +71,7 @@ public class TableRepository {
     }
 
     /**
-     * One table as step 27 stores it.
+     * One table as step 320 stores it.
      *
      * @param elementIndexes element index of each part, first part first
      * @param label          "Table 7-83" or "Figure 2-57" from the caption; null when it has none
@@ -167,7 +167,7 @@ public class TableRepository {
     }
 
     /**
-     * Deletes tables no longer found, which happens when step 20 ran again or the rules changed,
+     * Deletes tables no longer found, which happens when step 200 ran again or the rules changed,
      * and the failure records of their descriptions.
      */
     @Transactional

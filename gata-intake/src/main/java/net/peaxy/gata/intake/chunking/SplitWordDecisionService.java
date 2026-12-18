@@ -24,8 +24,8 @@ import java.util.regex.Pattern;
  * keeps the reviewer's decisions.
  *
  * <p>Decisions belong to the project, not to a run: a form is judged once and every document of the
- * project gets the same answer the next time step 30 runs for it. Nothing is re-chunked here; a
- * refresh from step 30 applies the decisions.
+ * project gets the same answer the next time step 400 runs for it. Nothing is re-chunked here; a
+ * refresh from step 400 applies the decisions.
  *
  * <p>One request decides at most {@code gata.split-words.max-forms} forms, most printed first, and
  * reports how many remain, so a large project is decided by calling again. Forms the model did not

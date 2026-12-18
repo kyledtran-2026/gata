@@ -123,7 +123,7 @@ public class EmbeddingSpaceService {
                     return get(existing.get().id());
                 });
                 LOG.info("Embedding space {} ({}) was RETIRED; it is BUILDING again. Its vectors were removed when it"
-                        + " was retired, so documents need embedding (step 70) before it can be activated.",
+                        + " was retired, so documents need embedding (step 700) before it can be activated.",
                         space.id(), space.name());
             }
             warnOnQueryFormatDrift(space);
@@ -164,7 +164,7 @@ public class EmbeddingSpaceService {
                 space.status(), canaries.size(), space.fingerprint());
         if (space.status() == SpaceStatus.BUILDING) {
             repository.findActive().ifPresent(active -> LOG.warn("Embedding space {} ({}) is ACTIVE and serves"
-                    + " searches; the configured model's space {} is BUILDING. Embed the documents again (step 70),"
+                    + " searches; the configured model's space {} is BUILDING. Embed the documents again (step 700),"
                     + " then POST /api/v1/embedding-spaces/{}/activate.", active.id(), active.name(), space.id(), space.id()));
         }
         // The first check embeds the canaries a second time: it proves the server is deterministic
@@ -205,7 +205,7 @@ public class EmbeddingSpaceService {
     }
 
     /**
-     * A passing check of the space, run now: what step 70 and backfills call before embedding.
+     * A passing check of the space, run now: what step 700 and backfills call before embedding.
      *
      * @throws EmbeddingSpaceException.CanaryMismatch when the server's vectors differ
      */
@@ -241,7 +241,7 @@ public class EmbeddingSpaceService {
             long missing = repository.countActiveMissingVectors(spaceId);
             if (missing > 0) {
                 throw new EmbeddingSpaceException.NotReady(missing + " vectors of active chunks and their questions"
-                        + " are missing in embedding space " + spaceId + "; embed them (step 70 or a backfill) before"
+                        + " are missing in embedding space " + spaceId + "; embed them (step 700 or a backfill) before"
                         + " activating it");
             }
             repository.activate(spaceId);

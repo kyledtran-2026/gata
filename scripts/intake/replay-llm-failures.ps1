@@ -6,7 +6,7 @@
 
 .EXAMPLE
   .\scripts\replay-llm-failures.ps1 -RunId 01a28250-... -Server http://localhost:8789/v1
-  .\scripts\replay-llm-failures.ps1 -ProjectId 0193... -Step 60 -Server https://other/v1 -Model qwen3-14b -TargetApiKey $k
+  .\scripts\replay-llm-failures.ps1 -ProjectId 0193... -Step 600 -Server https://other/v1 -Model qwen3-14b -TargetApiKey $k
   .\scripts\replay-llm-failures.ps1 -ProjectId 0193... -Kind TRUNCATED -Limit 20 -Server ... -SaveTo .\replays
 
 .NOTES

@@ -18,7 +18,7 @@ public final class Fixtures {
         return ContentListReader.fromTree(Arrays.asList(pages));
     }
 
-    /** A content list as step 21 writes it: authored, every block on page 0. */
+    /** A content list as step 210 writes it: authored, every block on page 0. */
     public static ContentList authoredContentList(List<?>... pages) {
         return ContentListReader.fromTree(Arrays.asList(pages), ContentList.Origin.AUTHORED);
     }
@@ -44,7 +44,7 @@ public final class Fixtures {
         return title(text, 400, 100);
     }
 
-    /** A heading as step 21 writes it: the author's level, no box. */
+    /** A heading as step 210 writes it: the author's level, no box. */
     public static Map<String, Object> heading(String text, int level) {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("type", "title");
@@ -52,7 +52,7 @@ public final class Fixtures {
         return b;
     }
 
-    /** A paragraph as step 21 writes it: no box. */
+    /** A paragraph as step 210 writes it: no box. */
     public static Map<String, Object> text(String text) {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("type", "paragraph");

@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Embeds every vector active chunks lack in a space, their content and their questions: what a new
  * model's BUILDING space needs before it can be activated, and what an ACTIVE space needs after a
- * run's step 70 failed.
+ * run's step 700 failed.
  *
  * <p>Runs in the request, page by page, with a canary check first. One backfill per instance at a
  * time: a second request is refused rather than queued, so two never send the same inputs.
@@ -76,7 +76,7 @@ public class EmbeddingBackfillService {
                 }
                 ChunkEmbedder.Result r = embedder.embed(space, page, StepProgress.Tracker.NONE, () -> true);
                 if (r.embedded() == 0) {
-                    break; // every insert conflicted: step 70 is storing the same vectors; leave the rest to it
+                    break; // every insert conflicted: step 700 is storing the same vectors; leave the rest to it
                 }
                 embedded += r.embedded();
                 inputTokens += r.inputTokens();

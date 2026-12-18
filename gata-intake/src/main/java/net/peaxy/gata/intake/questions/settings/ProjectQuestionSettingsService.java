@@ -24,8 +24,8 @@ import java.util.UUID;
  * A project's question settings: the middle layer between a document family's own settings and the
  * defaults ({@link QuestionSettings#resolve}).
  *
- * <p>Changing them affects runs whose step 60 has not yet recorded settings, and runs refreshed
- * from step 60 with STALE or ALL; a retry or a FAILED refresh keeps the settings it recorded, as it
+ * <p>Changing them affects runs whose step 600 has not yet recorded settings, and runs refreshed
+ * from step 600 with STALE or ALL; a retry or a FAILED refresh keeps the settings it recorded, as it
  * keeps its question profile. Lowering a count trims existing sets on the next refresh without a
  * model call; raising one regenerates them.
  */
