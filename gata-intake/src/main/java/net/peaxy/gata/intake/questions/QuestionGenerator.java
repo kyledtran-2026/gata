@@ -141,8 +141,9 @@ public class QuestionGenerator {
                         answer = llm.chatJsonCompletion(system, user, schema, GeneratedQuestions.class,
                                 options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE));
                     } catch (LlmException.Truncated again) {
+                        // A new exception for the longer message; the retry's call goes with it.
                         throw new LlmException.Truncated(again.getMessage() + " (also after a retry with another seed)",
-                                again.outputTokens());
+                                again.outputTokens()).attach(again.call());
                     }
                 }
             } catch (LlmException.Rejected unusable) {

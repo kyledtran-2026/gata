@@ -25,8 +25,8 @@ Code is in core when it **defines the contract** between GATA-IN and GATA-CHAT, 
 
 | Package | Contents | Why it is shared |
 |---|---|---|
-| `net.peaxy.gata.core.util` | `Hashes`, `UuidV7` | Fingerprints and ids that appear in releases |
-| `net.peaxy.gata.core.llm` | `OpenAiCompatibleClient`, `LlmException` | The same HTTP behavior, retries and error classes against vLLM or llama-server |
+| `net.peaxy.gata.core.util` | `Hashes`, `UuidV7`, `Durations` | Fingerprints and ids that appear in releases; elapsed times written the same way in `OpenAiCompatibleClient` errors and worker failure messages |
+| `net.peaxy.gata.core.llm` | `OpenAiCompatibleClient`, `LlmException`, `LlmCall` | The same HTTP behavior, retries and error classes against vLLM or llama-server; a failure carries the call as sent, so either application can record it |
 | `net.peaxy.gata.core.embedding` | `EmbeddingSpec`, `QuerySpec`, `Vectors`, `Canary`, `CanaryResult`, `EmbeddingClient` | Query vectors must be made the way the stored document vectors were, and GATA-CHAT runs the same canary check when it loads a release |
 | `net.peaxy.gata.core.search` | `Rrf`, `Ranking`, `Ranked`, `SearchMode`, `QueryCodes` | Evaluation scores from GATA-IN only hold if GATA-CHAT ranks the same way |
 | `net.peaxy.gata.core.release` | Release records (`ReleaseManifest`, `ChunkRecord`, ...), `ReleaseJson`, `VectorCodec`, `PackageWriter`/`ReleaseWriter`, `PackageReader`/`ReleasePackage`, `ReleaseValidator`, `ManifestSigner`/`ManifestVerifier`/`SigningKeys`, `EmbedText`, `ReleaseException`; JSON Schemas under `resources/.../release/schema/` | The release format ([release-format.md](release-format.md)): GATA-IN writes packages, GATA-CHAT reads, verifies and validates them with the same code |

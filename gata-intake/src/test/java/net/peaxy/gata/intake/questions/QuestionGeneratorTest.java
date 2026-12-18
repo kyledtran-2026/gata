@@ -30,7 +30,7 @@ class QuestionGeneratorTest {
             ChunkKind.TEXT, "BYPASS DN OT, NOFLY, DN TRV LIM. When the platform has reached an overtravel condition ...");
 
     private final LlmService llm = mock(LlmService.class);
-    private final QuestionGenerator generator = new QuestionGenerator(llm, new QuestionProperties("technician", 4096, 1));
+    private final QuestionGenerator generator = new QuestionGenerator(llm, new QuestionProperties("technician", 4096, 1, 3));
 
     // ---------------------------------------------------------------- cleaning
 

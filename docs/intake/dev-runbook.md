@@ -6,16 +6,14 @@ The curl commands are bash: Git Bash on Windows (installed with Git for Windows)
 
 ## 0. Build and run
 
-All commands run from the repository root: the application reads `deploy/.env` and `deploy/models` relative to its working directory ([modules.md](../modules.md)).
+All commands run from the repository root: the application reads `deploy/.env` and `deploy/models` relative to its working directory (`claude/modules.md`).
 
 ```powershell
 mvn test                                        # unit tests of gata-core and gata-intake
 mvn test -pl gata-intake -am -Pintegration      # integration tests; needs Postgres, MinIO and the model servers
 mvn -pl gata-intake -am spring-boot:run         # run from Maven
 .\build.ps1                                     # jar plus image peaxy/gata-intake:<build>  (./build.sh on Ubuntu)
-.\build-chat.ps1                                # the same for GATA-CHAT: image peaxy/gata-chat-onprem:<build>
-docker compose -f deploy/compose.yaml --profile app up -d   # both images, as services peaxy-gata-intake and peaxy-gata-chat
-docker compose -f deploy/compose.yaml --profile app up -d peaxy-gata-chat   # only GATA-CHAT
+docker compose -f deploy/compose.yaml --profile app up -d   # the image as service peaxy-gata-intake
 ```
 
 In IntelliJ, run `GataIntakeApplication` from module `gata-intake` with working directory `$PROJECT_DIR$`, and set the same working directory in the JUnit run configuration template.
@@ -227,6 +225,8 @@ curl -s -X POST -H "$H" $GATA/api/v1/runs/$RUN_ID/release | jq '{currentStep, st
 curl -s -X POST -H "$H" $GATA/api/v1/projects/$PROJECT_ID/ingestion/release | jq
 ```
 
+To find out why a run failed before retriggering it, see section 13.
+
 ## 10. Evaluate retrieval
 
 Put the project id in the question set's `projects:` list, then post it:
@@ -256,7 +256,7 @@ Both deletes answer 409 while a run of theirs is in progress.
 
 ## 12. Customer and project keys
 
-A customer key reaches every project of its customer; a project key reaches one project. Each is `READ` or `WRITE`, expires, and is shown only once, in the answer that creates it. Only a platform key or a customer `WRITE` key of the same customer creates keys, and a key never creates one with a higher level or a later expiry than its own. The rules are in [key-management-plan.md](key-management-plan.md).
+A customer key reaches every project of its customer; a project key reaches one project. Each is `READ` or `WRITE`, expires, and is shown only once, in the answer that creates it. Only a platform key or a customer `WRITE` key of the same customer creates keys, and a key never creates one with a higher level or a later expiry than its own. The rules are in `claude/key-management-plan.md`.
 
 Which key is this?
 
@@ -336,3 +336,101 @@ curl -s -H "$H" $GATA/api/v1/platform-keys | jq
 ```
 
 They change only in `deploy/.env`. To rotate one: add the new `sha256:` entry next to the old one, restart, move the operators and scripts to the new key, remove the old entry, restart again.
+
+## 13. Debugging and known errors
+
+### Reading a run's error
+
+The pipeline endpoints read the `gata_run_status` view, which is `gata_ingestion_runs` joined with its document, project and step names, so a failed run's error needs no SQL:
+
+| Instead of | Call |
+|---|---|
+| `select * from gata_ingestion_runs` | `GET /api/v1/pipeline/runs` (newest first; filter with `state`, `projectId`, `documentId`; page with `before`) |
+| `... where step_status = 'FAILED'` | `GET /api/v1/pipeline/runs?state=FAILED` |
+| `... where id = '<run>'` | `GET /api/v1/pipeline/runs/{runId}` |
+| `select * from gata_ingestion_step_log where run_id = '<run>'` | `GET /api/v1/pipeline/runs/{runId}/attempts` |
+
+```bash
+# Every run that needs attention, with its error
+curl -s -H "$H" "$GATA/api/v1/pipeline/runs?state=FAILED&state=RETRY_WAIT" \
+  | jq '.[] | {runId, document, state, step: "\(.step) \(.stepCode)", attempts, retryInSeconds, error}'
+
+# One run's attempts: each try of each step, with its own error and details
+curl -s -H "$H" $GATA/api/v1/pipeline/runs/$RUN_ID/attempts \
+  | jq '.[] | {step, stepCode, attempt, status, durationSeconds, error, details}'
+```
+
+`error` on the run is the last error; the attempts show every one. The MinerU task id and instance (`mineru_task_id`, `mineru_instance`) are only in `gata_ingestion_runs`.
+
+A key sees only the runs of its own customer or project, so a run missing from these answers with a customer or project key may belong to another one; a platform key sees every run.
+
+### How MinerU failures end a run
+
+Step 20 maps every MinerU failure to one of four kinds (`MineruException`), and the kind decides whether the worker tries again:
+
+| Kind | Cause | What the worker does |
+|---|---|---|
+| `Unavailable` | Connection error, timeout, HTTP 5xx or 429, no healthy instance | Tries again after a delay; after `gata.worker.max-attempts` the run is FAILED with `Gave up after N attempts: ...` |
+| `TaskLost` | MinerU no longer knows the task (restart, expiry) or it passed `gata.mineru.task-timeout` | Submits the document again |
+| `TaskFailed` | MinerU reports that the parse failed | FAILED at once: trying the same document again gives the same answer until the cause is fixed |
+| `Protocol` | Unexpected response, usually a version or configuration mismatch | FAILED at once |
+
+After fixing the cause, continue the run from step 20 with `POST /api/v1/runs/{runId}/retrigger` (section 9).
+
+### `No healthy MinerU instance among [http://...]`
+
+```
+Gave up after 3 attempts: No healthy MinerU instance among [http://mineru-api-gata:8002]
+```
+
+Before each submission GATA calls `GET /v1/health` on every URL in `GATA_MINERU_INSTANCES`, allowing `gata.mineru.health-timeout` (3 s), and counts an instance only if it answers 200. None did, so the step failed as `Unavailable` until its attempts ran out.
+
+The GATA log names the reason for each instance as `MinerU service at <url> is not reachable: <exception>`; no such line means MinerU answered, but not with 200.
+
+| Exception in the log | Cause | Fix |
+|---|---|---|
+| `UnknownHostException`, `UnresolvedAddressException` | GATA runs on the host (IntelliJ, `java -jar`) and the URL uses the compose service name, which only containers on the compose network resolve | `GATA_MINERU_INSTANCES=http://localhost:${MINERU_PORT}` in `deploy/.env` |
+| `ConnectException` | Nothing listens at that host and port: MinerU is down, or the URL uses the wrong port | See the port rule below |
+| `HttpTimeoutException` | MinerU is up but slow to answer: the GPU is busy, or the server is still loading models (about three minutes at `standard`) | Wait; if it recurs, raise `gata.mineru.health-timeout` |
+
+The port in the URL depends on where GATA runs. `MINERU_PORT` is only the host side of the mapping `"${MINERU_PORT}:8000"`; the server inside the container always listens on 8000, and container-to-container traffic never passes through the mapping:
+
+| GATA runs in | `GATA_MINERU_INSTANCES` |
+|---|---|
+| The `peaxy-gata-intake` container | `http://mineru-api-gata:8000`, whatever `MINERU_PORT` is |
+| IntelliJ or `java -jar` on the host | `http://localhost:${MINERU_PORT}` |
+| Another machine | `http://<gpu-host>:${MINERU_PORT}` |
+
+Check from the same place GATA runs:
+
+```bash
+docker ps --filter name=mineru-api-gata --format '{{.Names}}  {{.Status}}'      # Up ... (healthy)
+curl -si http://localhost:${MINERU_PORT:-8000}/v1/health                         # from the host
+docker exec gata-intake curl -si http://mineru-api-gata:8000/v1/health           # from the app container
+curl -s $GATA/actuator/health | jq '.components'                                  # what GATA itself sees
+```
+
+### `parse_failed: Engine core initialization failed`
+
+```
+MinerU could not parse the document (task job_...): parse_failed: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+```
+
+GATA reached MinerU and the task was accepted, but MinerU failed inside. At `standard` the API server starts its own vLLM engine for the 1.2B VLM when the first PDF or image needs it, and that engine did not start. MinerU reports this as a failed parse, so the step ends as `TaskFailed` without retries.
+
+The cause is in MinerU's log, above the line GATA reports:
+
+```bash
+docker logs mineru-api-gata 2>&1 | grep -n -B60 "Engine core initialization failed" | less
+nvidia-smi                                   # on the host: what else holds GPU memory
+docker exec mineru-api-gata nvidia-smi       # the container sees the GPU
+```
+
+| Root cause in the MinerU log | Meaning | Fix |
+|---|---|---|
+| `Free memory on device ... is less than desired GPU memory utilization`, `No available memory for the cache blocks`, `CUDA out of memory` | Not enough free VRAM: the engine asks for about 6 GB plus the small models, and another model server on the same GPU already holds it | Give MinerU its share of the GPU (stop or shrink the other server), or run MinerU on another GPU |
+| `No CUDA GPUs are available`, `Found no NVIDIA driver`, `nvidia-smi` fails in the container | The container does not see the GPU | NVIDIA Container Toolkit (Linux) or WSL2 GPU support (Docker Desktop), then recreate the container |
+| `CUDA driver version is insufficient` | Host driver older than the image's CUDA | Update the host NVIDIA driver |
+| Compute capability, FlashInfer or kernel errors | GPU too old for the image's vLLM build | A newer GPU, or the `basic` tier |
+
+To confirm that vLLM is the problem rather than the document, set `MINERU_TIER=basic` in `deploy/.env` (small models only, no VLM), run `docker compose -f deploy/compose.yaml --profile mineru up -d`, and retrigger. A run that parses at `basic` has a GPU problem at `standard`. `basic` reads complex layouts less well, so return to `standard` once the GPU is fixed.

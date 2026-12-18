@@ -271,6 +271,26 @@ public class RunRepository {
                 .update();
     }
 
+    /**
+     * Time from the start of attempt 1 of the step to now. The database clock is used for both ends,
+     * so clock skew between GATA and Postgres can't distort it. A retriggered step starts a new
+     * attempt 1, and the latest one counts.
+     */
+    public Optional<Duration> timeSinceFirstAttempt(UUID runId, int step) {
+        return jdbc.sql("""
+                    SELECT extract(epoch FROM now() - started_at)
+                    FROM gata_ingestion_step_log
+                    WHERE run_id = :runId AND step = :step AND attempt = 1
+                    ORDER BY started_at DESC
+                    LIMIT 1
+                    """)
+                .param("runId", runId)
+                .param("step", step)
+                .query(Double.class)
+                .optional()
+                .map(seconds -> Duration.ofMillis(Math.round(seconds * 1000)));
+    }
+
     /** Step ids used in any step list, for the startup check that each has a handler. */
     public Set<Integer> mappedStepIds() {
         return Set.copyOf(jdbc.sql("SELECT DISTINCT unnest(steps) FROM gata_map_ingestion_steps")

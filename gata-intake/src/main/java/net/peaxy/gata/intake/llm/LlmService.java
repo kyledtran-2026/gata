@@ -3,20 +3,28 @@ package net.peaxy.gata.intake.llm;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
+import net.peaxy.gata.core.llm.LlmCall;
+import net.peaxy.gata.core.llm.LlmCall.CallResponse;
+import net.peaxy.gata.core.llm.LlmCall.CapturedImage;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.core.llm.OpenAiCompatibleClient;
+import net.peaxy.gata.core.util.Durations;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,12 +39,19 @@ import java.util.Map;
  *
  * <p>The request body is built as a map, not a record, so that optional sampling fields are left
  * out when unset (the server default applies) and {@code extra-params} are added as they are.
+ *
+ * <p><b>Recorded calls.</b> Every call is recorded as an {@link LlmCall}: the body as sent and the
+ * first choice as returned. A failure carries it ({@link LlmException#call()}), and so does a
+ * {@link Completion}, because some failures are only found after a good call (an answer with no
+ * usable question). Inline images are replaced by placeholders in the recorded body.
  */
 @Service
 @EnableConfigurationProperties({LlmProperties.class, LlmChatProperties.class, LlmVisionProperties.class})
 public class LlmService implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(LlmService.class);
+
+    static final String PATH = "/chat/completions";
 
     // ---------------------------------------------------------------- wire format
 
@@ -78,13 +93,32 @@ public class LlmService implements AutoCloseable {
      * @param outputTokens   tokens generated, reasoning included, when the server reported usage
      * @param reasoningChars length of the reasoning the server returned apart from the answer; 0 when
      *                       the model did not reason or the server folds reasoning into nothing
+     * @param call           the call as made, for a failure found in the parsed answer; null only in
+     *                       tests that build a Completion by hand
      */
     public record Completion<T>(T value, @Nullable Integer promptTokens, @Nullable Integer outputTokens,
-                                int reasoningChars) {
+                                int reasoningChars, @Nullable LlmCall call) {
+
+        /** For tests that build an answer without a call. */
+        public Completion(T value, @Nullable Integer promptTokens, @Nullable Integer outputTokens, int reasoningChars) {
+            this(value, promptTokens, outputTokens, reasoningChars, null);
+        }
     }
 
     /** What one call returned, before the content is parsed. */
-    private record Raw(String content, @Nullable Usage usage, int reasoningChars) {
+    private record Raw(String content, @Nullable Usage usage, int reasoningChars, LlmCall call) {
+    }
+
+    /**
+     * Messages as sent, and as recorded: the same, except that each inline image is a placeholder
+     * in the recorded copy. Building both up front costs one digest per image, and spares walking
+     * the body afterwards to find the data URLs again.
+     */
+    private record Prompt(List<Message> sent, List<Message> recorded, List<CapturedImage> images) {
+
+        static Prompt text(List<Message> messages) {
+            return new Prompt(messages, messages, List.of());
+        }
     }
 
     // ---------------------------------------------------------------- service
@@ -105,7 +139,8 @@ public class LlmService implements AutoCloseable {
 
     /** Text in, text out, with the chat model. */
     public String chat(String systemPrompt, String userMessage) {
-        return complete(chatClient, chatSettings, messages(systemPrompt, userMessage), null, LlmCallOptions.DEFAULT);
+        return call(chatClient, chatSettings, Prompt.text(messages(systemPrompt, userMessage)), null,
+                LlmCallOptions.DEFAULT).content();
     }
 
     /**
@@ -119,21 +154,19 @@ public class LlmService implements AutoCloseable {
     /** {@link #chatJson(String, String, JsonSchema, Class)} with per-call options. */
     public <T> T chatJson(String systemPrompt, String userMessage, JsonSchema schema, Class<T> type,
                           LlmCallOptions options) {
-        String content = complete(chatClient, chatSettings, messages(systemPrompt, userMessage),
-                schema.toResponseFormat(), options);
-        return parseJson(content, type);
+        return chatJsonCompletion(systemPrompt, userMessage, schema, type, options).value();
     }
 
     /**
      * {@link #chatJson(String, String, JsonSchema, Class, LlmCallOptions)}, returning the tokens the
-     * call used and how much reasoning the model wrote, for callers that report cost per item.
+     * call used, how much reasoning the model wrote, and the call itself, for callers that report
+     * cost per item or record a failure found in the answer.
      */
     public <T> Completion<T> chatJsonCompletion(String systemPrompt, String userMessage, JsonSchema schema,
                                                 Class<T> type, LlmCallOptions options) {
-        Raw raw = call(chatClient, chatSettings, messages(systemPrompt, userMessage), schema.toResponseFormat(), options);
-        T value = parseJson(raw.content(), type);
-        return new Completion<>(value, raw.usage() == null ? null : raw.usage().promptTokens(),
-                raw.usage() == null ? null : raw.usage().completionTokens(), raw.reasoningChars());
+        Raw raw = call(chatClient, chatSettings, Prompt.text(messages(systemPrompt, userMessage)),
+                schema.toResponseFormat(), options);
+        return completion(raw, parseJson(raw, type));
     }
 
     /**
@@ -141,8 +174,8 @@ public class LlmService implements AutoCloseable {
      * data URL, so the model server never needs network access to fetch it.
      */
     public String describeImage(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
-        return complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType), null,
-                LlmCallOptions.DEFAULT);
+        return call(visionClient, visionSettings, imagePrompt(systemPrompt, userPrompt, image, mimeType), null,
+                LlmCallOptions.DEFAULT).content();
     }
 
     /**
@@ -157,9 +190,19 @@ public class LlmService implements AutoCloseable {
     /** {@link #describeImageJson(String, String, byte[], String, JsonSchema, Class)} with per-call options. */
     public <T> T describeImageJson(String systemPrompt, String userPrompt, byte[] image, String mimeType,
                                    JsonSchema schema, Class<T> type, LlmCallOptions options) {
-        String content = complete(visionClient, visionSettings, imageMessages(systemPrompt, userPrompt, image, mimeType),
+        return describeImageJsonCompletion(systemPrompt, userPrompt, image, mimeType, schema, type, options).value();
+    }
+
+    /**
+     * {@link #describeImageJson(String, String, byte[], String, JsonSchema, Class, LlmCallOptions)},
+     * returning what the call cost and the call itself, as {@link #chatJsonCompletion} does.
+     */
+    public <T> Completion<T> describeImageJsonCompletion(String systemPrompt, String userPrompt, byte[] image,
+                                                         String mimeType, JsonSchema schema, Class<T> type,
+                                                         LlmCallOptions options) {
+        Raw raw = call(visionClient, visionSettings, imagePrompt(systemPrompt, userPrompt, image, mimeType),
                 schema.toResponseFormat(), options);
-        return parseJson(content, type);
+        return completion(raw, parseJson(raw, type));
     }
 
     /** Chat model name, recorded with each table description so a model change can be detected. */
@@ -231,7 +274,7 @@ public class LlmService implements AutoCloseable {
                 : List.of(new Message("system", systemPrompt), new Message("user", userMessage));
     }
 
-    private List<Message> imageMessages(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
+    private Prompt imagePrompt(String systemPrompt, String userPrompt, byte[] image, String mimeType) {
         if (mimeType == null || !mimeType.startsWith("image/")) {
             throw new IllegalArgumentException("Not an image content type: " + mimeType);
         }
@@ -243,9 +286,15 @@ public class LlmService implements AutoCloseable {
             throw new IllegalArgumentException("userPrompt is blank");
         }
         String dataUrl = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(image);
+        CapturedImage captured = CapturedImage.of(sha256(image), mimeType, image.length);
+        return new Prompt(imageMessages(systemPrompt, userPrompt, dataUrl),
+                imageMessages(systemPrompt, userPrompt, captured.placeholder()), List.of(captured));
+    }
+
+    private static List<Message> imageMessages(String systemPrompt, String userPrompt, String imageUrl) {
         // Image first, then the instruction: the usual order for vision models.
         List<Map<String, Object>> parts = List.of(
-                Map.of("type", "image_url", "image_url", Map.of("url", dataUrl)),
+                Map.of("type", "image_url", "image_url", Map.of("url", imageUrl)),
                 Map.of("type", "text", "text", userPrompt));
         List<Message> messages = new ArrayList<>();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
@@ -255,41 +304,62 @@ public class LlmService implements AutoCloseable {
         return messages;
     }
 
-    private String complete(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, List<Message> messages,
-                            @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
-        return call(client, s, messages, responseFormat, options).content();
-    }
-
-    private Raw call(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, List<Message> messages,
+    private Raw call(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, Prompt prompt,
                      @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
         long start = System.nanoTime();
         int maxTokens = options.maxTokens() != null ? options.maxTokens() : s.maxTokens();
-        ChatResponse response = client.post("/chat/completions", requestBody(s, messages, responseFormat, options),
-                ChatResponse.class);
+        Map<String, Object> body = requestBody(s, prompt.sent(), responseFormat, options);
+        // The record is made from the same settings and options, so it differs from what is sent
+        // only in the image placeholders. Built before sending: the body map is not touched again.
+        JsonNode recorded = json.valueToTree(prompt.images().isEmpty() ? body
+                : requestBody(s, prompt.recorded(), responseFormat, options));
 
-        if (response.choices() == null || response.choices().isEmpty() || response.choices().getFirst().message() == null) {
-            throw new LlmException.Rejected("Model " + s.model() + " returned no choices");
+        ChatResponse response;
+        try {
+            response = client.post(PATH, body, ChatResponse.class);
+        } catch (LlmException e) {
+            // Nothing came back (timeout, connection error, HTTP error); the error says why.
+            throw e.attach(new LlmCall(client.baseUrl(), PATH, recorded, prompt.images(), null,
+                    Durations.since(start)));
         }
-        Choice choice = response.choices().getFirst();
+
+        Choice choice = response.choices() == null || response.choices().isEmpty() ? null : response.choices().getFirst();
+        ResponseMessage message = choice == null ? null : choice.message();
+        Usage usage = response.usage();
+        LlmCall call = new LlmCall(client.baseUrl(), PATH, recorded, prompt.images(), new CallResponse(
+                choice == null ? null : choice.finishReason(),
+                usage == null ? null : usage.promptTokens(),
+                usage == null ? null : usage.completionTokens(),
+                message == null ? null : message.content(),
+                message == null ? null : message.reasoningContent()), Durations.since(start));
+
+        if (message == null) {
+            throw new LlmException.Rejected("Model " + s.model() + " returned no choices").attach(call);
+        }
         // "length" means the output hit max_tokens: the text is incomplete and must not be stored.
         if ("length".equals(choice.finishReason())) {
             throw new LlmException.Truncated("Model %s output was cut off at max-tokens (%d): %s"
-                    .formatted(s.model(), maxTokens, truncationShape(choice.message())),
-                    response.usage() == null ? null : response.usage().completionTokens());
+                    .formatted(s.model(), maxTokens, truncationShape(message)),
+                    usage == null ? null : usage.completionTokens()).attach(call);
         }
-        String content = choice.message().content();
+        String content = message.content();
         if (content == null || content.isBlank()) {
             throw new LlmException.Rejected("Model " + s.model() + " returned empty content (finish_reason="
-                    + choice.finishReason() + ")");
+                    + choice.finishReason() + ")").attach(call);
         }
         if (LOG.isDebugEnabled()) {
-            LOG.debug("{} answered in {} ms ({} prompt, {} completion tokens)", s.model(),
-                    (System.nanoTime() - start) / 1_000_000,
-                    response.usage() == null ? "?" : response.usage().promptTokens(),
-                    response.usage() == null ? "?" : response.usage().completionTokens());
+            LOG.debug("{} answered in {} ({} prompt, {} completion tokens)", s.model(),
+                    Durations.human(call.duration()),
+                    usage == null ? "?" : usage.promptTokens(),
+                    usage == null ? "?" : usage.completionTokens());
         }
-        String reasoning = choice.message().reasoningContent();
-        return new Raw(content.strip(), response.usage(), reasoning == null ? 0 : reasoning.length());
+        String reasoning = message.reasoningContent();
+        return new Raw(content.strip(), usage, reasoning == null ? 0 : reasoning.length(), call);
+    }
+
+    private static <T> Completion<T> completion(Raw raw, T value) {
+        return new Completion<>(value, raw.usage() == null ? null : raw.usage().promptTokens(),
+                raw.usage() == null ? null : raw.usage().completionTokens(), raw.reasoningChars(), raw.call());
     }
 
     /**
@@ -333,9 +403,9 @@ public class LlmService implements AutoCloseable {
         return "reasoning %d chars, content %d chars, ending \"%s\"".formatted(reasoning, content.length(), tail);
     }
 
-    private <T> T parseJson(String content, Class<T> type) {
+    private <T> T parseJson(Raw raw, Class<T> type) {
         // Servers enforce the schema, but some models still wrap JSON in a markdown fence.
-        String body = content;
+        String body = raw.content();
         if (body.startsWith("```")) {
             body = body.replaceFirst("^```[a-zA-Z]*\\s*", "").replaceFirst("\\s*```$", "");
         }
@@ -343,7 +413,15 @@ public class LlmService implements AutoCloseable {
             return json.readValue(body, type);
         } catch (JacksonException e) {
             throw new LlmException.Rejected("Model output is not valid " + type.getSimpleName() + " JSON: "
-                    + OpenAiCompatibleClient.abbreviate(content), e);
+                    + OpenAiCompatibleClient.abbreviate(raw.content()), e).attach(raw.call());
+        }
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is part of every JDK", e);
         }
     }
 }

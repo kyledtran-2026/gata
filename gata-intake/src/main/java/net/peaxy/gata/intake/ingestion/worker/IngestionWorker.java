@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
 import jakarta.annotation.PreDestroy;
+import net.peaxy.gata.core.util.Durations;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
@@ -101,7 +102,7 @@ public class IngestionWorker {
             if (run.attempt() > props.maxAttempts()) {
                 // A run whose worker kept dying mid-step (each expired lease counts as an attempt).
                 runs.markFailed(run.runId(), workerId, "Step " + run.step() + " did not finish after "
-                        + props.maxAttempts() + " attempts");
+                        + props.maxAttempts() + " attempts" + over(run));
                 continue;
             }
             if (!executor.trySubmit(run.step(), () -> execute(run))) {
@@ -155,8 +156,8 @@ public class IngestionWorker {
                 LOG.error("Run {} step {} threw; will retry", claimed.runId(), claimed.step(), e);
                 result = StepResult.retry(e.toString());
             }
-            LOG.info("Run {} step {} attempt {}: {} in {} ms", claimed.runId(), claimed.step(), claimed.attempt(),
-                    result.getClass().getSimpleName(), (System.nanoTime() - start) / 1_000_000);
+            LOG.info("Run {} step {} attempt {}: {} in {}", claimed.runId(), claimed.step(), claimed.attempt(),
+                    result.getClass().getSimpleName(), Durations.human(Durations.since(start)));
             apply(claimed, logId, result);
         } catch (CancellationException e) {
             // Clear the interrupt flag first: the JDBC driver or pool may refuse work on an interrupted thread.
@@ -189,7 +190,7 @@ public class IngestionWorker {
                 if (claimed.attempt() >= props.maxAttempts()) {
                     runs.finishAttempt(logId, AttemptOutcome.GAVE_UP, retry.reason(), "{}");
                     yield runs.markFailed(claimed.runId(), workerId, "Gave up after " + claimed.attempt()
-                            + " attempts: " + retry.reason());
+                            + " attempts" + over(claimed) + ": " + retry.reason());
                 }
                 runs.finishAttempt(logId, AttemptOutcome.RETRY, retry.reason(), "{}");
                 Duration delay = props.retryBackoff().multipliedBy(claimed.attempt());
@@ -204,6 +205,17 @@ public class IngestionWorker {
             LOG.warn("Run {} step {}: result not saved because another worker owns the run now",
                     claimed.runId(), claimed.step());
         }
+    }
+
+    /**
+     * " over 12 min 41 s": the time from the start of the step's first attempt to now, backoff
+     * waits included, so the error says how long the run was kept trying. Empty when the log has
+     * no first attempt, so a missing row never blocks marking the run FAILED.
+     */
+    private String over(ClaimedRun claimed) {
+        return runs.timeSinceFirstAttempt(claimed.runId(), claimed.step())
+                .map(d -> " over " + Durations.human(d))
+                .orElse("");
     }
 
     private void heartbeatLoop(UUID runId, AtomicBoolean leaseHeld) {
