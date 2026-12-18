@@ -84,34 +84,41 @@ gata_llm_failures (
     chunk_id         UUID,                      -- set for CHUNK items, so the chunk can be joined
     element_index    INTEGER,                   -- set for content-list items (IMAGE, TABLE)
     page_idx         INTEGER,                   -- 0-based page, when the item has one
-    call_no          INTEGER NOT NULL,          -- 1 for the first call, 2 for the retry with another seed
+    call_no          SMALLINT NOT NULL,         -- 1 for the first call, 2 for the retry with another seed
     kind             VARCHAR(20) NOT NULL,      -- TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, TIMED_OUT
     error            TEXT    NOT NULL,
-    model            VARCHAR(200) NOT NULL,
+    model            VARCHAR(200) NOT NULL,     -- the model the request named
     prompt_version   VARCHAR(64)  NOT NULL,
+    server           VARCHAR(500) NOT NULL,     -- base URL the request went to, including /v1
     request          JSONB   NOT NULL,          -- the /chat/completions body as sent, images replaced (below)
-    images           JSONB   NOT NULL DEFAULT '{}'::jsonb,  -- placeholder -> object key
+    images           JSONB   NOT NULL DEFAULT '{}'::jsonb,  -- placeholder -> {key, mimeType, bytes}
     response         JSONB,                     -- NULL when nothing came back (timeout)
     duration_ms      BIGINT  NOT NULL,
     created          TIMESTAMPTZ NOT NULL DEFAULT now()
 )
 ```
 
-Indexes: `(ingestion_run_id, step)`, `(chunk_id)`, `(step, kind, model)` for cross-project analysis.
+`chunk_id` references `gata_chunks` with `ON DELETE CASCADE`, so a refresh from chunking takes the records of the old chunks with it. `(ingestion_run_id, step, item_key, call_no)` is unique; its index serves lookups by run, step and item. Further indexes: `(chunk_id)`, `(step, kind, model)` for cross-project analysis.
 
 ### What is stored
 
 - **One row per failed call.** A cut-off call and its retry with another seed are two rows (`call_no` 1 and 2): the two calls failed differently, and comparing models needs both.
-- **The request as sent.** `LlmService` builds the body, sends it, and attaches it to the result: `LlmException` and `Completion` both carry an `LlmCall` (request body, response summary, duration). So a failure found after a successful call ("no usable question") is recorded as faithfully as one the server caused. The seed and temperature of a retry are in the body.
+- **The request as sent.** `LlmService` builds the body, sends it, and attaches it to the result: `LlmException` and `Completion` both carry an `LlmCall` (server, request body, response, duration). So a failure found after a successful call ("no usable question") is recorded as faithfully as one the server caused. The seed and temperature of a retry are in the body.
+- **Kinds come from types, not messages.** `FailedCall.kindOf` maps `Truncated` to TRUNCATED, a rejection caused by the JSON parser to INVALID_JSON, and other rejections to REJECTED; `TimedOut` is TIMED_OUT, and a step's own check of a good answer is NO_USABLE_ANSWER.
 - **The response, whole.** `finish_reason`, `usage`, the full `content` and the full `reasoning_content`. Both are bounded by the call's `max_tokens`, so a runaway generation is at most a few tens of kilobytes, and its whole text is what shows the loop.
 - **Images by reference.** A vision request carries images as base64 data URLs of up to `max-image-size` (20 MB); base64 does not compress. The stored request has a placeholder in place of each image, `gata-image:sha256:<hex>`, and `images` maps each placeholder to the object key the step read it from. The API puts the images back (section 5).
 - **Item keys** are stable across attempts and refreshes of the run: the chunk id for CHUNK, `element:<index>` for IMAGE and TABLE, `table:<id>:page:<idx>` for TABLE_PAGE.
 
 ### Lifetime
 
-Rows are the run's: deleted with the run (cascade), and deleted for an item when the item later succeeds, so the table holds what is **still** failed, as the item tables do. The step that stores a successful item result deletes that item's failure rows in the same transaction.
+Rows are the run's: deleted with the run (cascade), and deleted for an item when the item later succeeds, so the table holds what is **still** failed, as the item tables do. When an item fails again, its rows are replaced by the new attempt's calls.
 
-`LlmFailureRecorder` (intake) is the one way in: `record(runId, step, ItemRef, LlmCall, kind, error)` and `clear(runId, step, itemKey)`. `ItemRef` is a record of the item columns, built by each step (`QuestionStepHandler.label` makes the CHUNK label).
+`LlmFailureRepository` (intake, `net.peaxy.gata.intake.llm.failure`) is the one way in. Each step calls it from the repository method that stores the item's result, in that method's transaction, so the failure records and the item tables never disagree:
+
+- `replace(runId, step, ItemRef, promptVersion, List<FailedCall>, imageKeys)` when the item fails: the item's earlier rows go, one row per failed call is written.
+- `clear(runId, step, itemKey)`, `clearChunks(step, chunkIds)`, `clearStep(runId, step)` wherever the step deletes results: on success, when a plan drops items, when a step's results are all deleted.
+
+A step collects its item's `FailedCall`s (kind, error, `LlmCall`) as it works; a step's outcome record carries them to the repository (`QuestionGenerator.Failure.calls`). `ItemRef` is built by the step: `ItemRef.chunk(chunkId, label)` with `QuestionStepHandler.label`, `ItemRef.image`, `ItemRef.table`, `ItemRef.tablePage`. `imageKeys` maps each image's SHA-256 to the object key the step read it from.
 
 ### What is not stored
 
@@ -126,13 +133,14 @@ All under `/api/v1`, read-only, with the access rule of the run or project. The 
 | `GET /runs/{runId}/llm-failures?step=&kind=` | `@Access(RUN, runId, READ)` | List: id, step, item type, label, chunk id, call no, kind, error, model, created |
 | `GET /runs/{runId}/llm-failures/{failureId}` | `@Access(RUN, runId, READ)` | The full record, request and response included, images as placeholders |
 | `GET /runs/{runId}/llm-failures/{failureId}/request?model=&inlineImages=true` | `@Access(RUN, runId, READ)` | Only the request body, ready to POST to any OpenAI-compatible `/v1/chat/completions` |
-| `GET /projects/{projectId}/llm-failures?step=&kind=&model=&limit=&before=` | `@Access(PROJECT, projectId, READ)` | The list for every active run of the project, newest first, paged by `before` |
+| `GET /projects/{projectId}/llm-failures?step=&kind=&model=&limit=&before=` | `@Access(PROJECT, projectId, READ)` | The list for every run of the project's documents, newest first: `{failures, next}`, where `next` is the `before` of the next page (null on the last). `limit` 1 to 500, default 50 |
 
 - `model` replaces only the `model` field. Prompt, schema and sampling stay as sent, so a run against another model is a fair comparison.
-- `inlineImages=true` (the default) reads each referenced object and writes the data URL back into the body. An object no longer in the store is a 409 naming its key.
+- `inlineImages=true` (the default) reads each referenced object and writes the data URL back into the body. An object no longer in the store, or an image recorded without its key, is a 409; `inlineImages=false` still returns the request, images as placeholders.
+- Every run's failures are listed, not only active runs': a run that FAILED or is being redone is where failures are most often looked for.
 - A failure id that is not of the run in the path is 404, so a run key cannot read another run's failures by guessing ids.
 
-`scripts/replay-llm-failures.ps1` takes a project or run, a target server and an optional model, sends each failed request there, and prints per failure the original kind and what the target returned (`finish_reason`, tokens, time, whether the content parses against the request's schema). It is how a model is evaluated on the failures before it is switched to.
+`scripts/replay-llm-failures.ps1` takes a project or run, a target server and an optional model, sends each failed request there, and prints per failure the original kind and what the target returned: OK, TRUNCATED, INVALID_JSON, MISSING_FIELDS (valid JSON without a property the schema requires), EMPTY, an HTTP status or TIMEOUT, with `finish_reason`, tokens and time. Requests pass through as raw text, so PowerShell never re-serializes them; `-SaveTo` keeps each request and response as files. It is how a model is evaluated on the failures before it is switched to.
 
 ## 6. Status, metrics and gap filling
 

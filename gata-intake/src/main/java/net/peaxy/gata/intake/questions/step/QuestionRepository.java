@@ -2,6 +2,8 @@ package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.core.util.Hashes;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import net.peaxy.gata.intake.questions.step.QuestionPlan.StoredSet;
@@ -25,6 +27,10 @@ import java.util.stream.Collectors;
  * SQL for step 60: gata_chunk_question_sets, gata_chunk_questions, and the run's recorded question
  * profile and settings. Deleting a set deletes its questions (foreign key) and their vectors
  * (trigger gata_chunk_questions_drop_vector), so no method here has to remember the vectors.
+ *
+ * <p>A FAILED set has its failed model calls in gata_llm_failures. They are written and deleted
+ * with the set, in the same transaction, so a chunk has failure records exactly while its set is
+ * FAILED.
  *
  * <p>Lists of ids are bound as one Postgres array literal and cast in SQL, as in
  * ChunkSearchRepository: a collection parameter would be expanded into one placeholder per id.
@@ -51,10 +57,12 @@ public class QuestionRepository {
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final LlmFailureRepository failures;
 
-    public QuestionRepository(JdbcClient jdbc, JsonMapper json) {
+    public QuestionRepository(JdbcClient jdbc, JsonMapper json, LlmFailureRepository failures) {
         this.jdbc = jdbc;
         this.json = json;
+        this.failures = failures;
     }
 
     public Optional<RunInfo> run(UUID runId) {
@@ -140,18 +148,22 @@ public class QuestionRepository {
         return out;
     }
 
-    /** Deletes the given sets, with their questions and question vectors. */
+    /** Deletes the given sets, with their questions, question vectors and failure records. */
+    @Transactional
     public int deleteSets(Collection<UUID> chunkIds) {
         if (chunkIds.isEmpty()) {
             return 0;
         }
+        failures.clearChunks(QuestionStepHandler.STEP_ID, chunkIds);
         return jdbc.sql("DELETE FROM gata_chunk_question_sets WHERE chunk_id = ANY (CAST(:ids AS uuid[]))")
                 .param("ids", ids(chunkIds))
                 .update();
     }
 
-    /** Deletes every set of the run: questions turned off for its extraction profile. */
+    /** Deletes every set of the run and its failure records: questions turned off for its extraction profile. */
+    @Transactional
     public int deleteRunSets(UUID runId) {
+        failures.clearStep(runId, QuestionStepHandler.STEP_ID);
         return jdbc.sql("DELETE FROM gata_chunk_question_sets WHERE ingestion_run_id = :runId")
                 .param("runId", runId)
                 .update();
@@ -192,7 +204,8 @@ public class QuestionRepository {
      * (embed_sha256), written by the same model and prompt version and asked for at least
      * {@code count} questions; the newest when there are several. The copy keeps the first
      * {@code count} questions. Two statements in one transaction: the sets, then their questions.
-     * Called once per count, since chunks of different kinds ask for different counts.
+     * Called once per count, since chunks of different kinds ask for different counts. A chunk
+     * that receives a copy had no set, so it has no failure records to clear.
      *
      * @return chunks that received a set
      */
@@ -245,12 +258,14 @@ public class QuestionRepository {
 
     /**
      * Stores what the model gave for one chunk, replacing any set it has. One transaction, so a
-     * set is never visible without its questions.
+     * set is never visible without its questions, and a FAILED set never without its failed calls.
      *
      * @param requested the count asked of the model for this chunk's kind
+     * @param item      the chunk as failure records name it
      */
     @Transactional
-    public void store(UUID runId, UUID chunkId, UUID profileId, int requested, QuestionGenerator.Outcome outcome) {
+    public void store(UUID runId, UUID chunkId, UUID profileId, int requested, QuestionGenerator.Outcome outcome,
+                      ItemRef item) {
         deleteSets(List.of(chunkId));
         switch (outcome) {
             case QuestionGenerator.Result r -> {
@@ -286,23 +301,26 @@ public class QuestionRepository {
                             .update();
                 }
             }
-            case QuestionGenerator.Failure f -> jdbc.sql("""
-                            INSERT INTO gata_chunk_question_sets (chunk_id, ingestion_run_id, status,
-                                question_profile_id, requested, generated, model, prompt_version, duration_ms,
-                                output_tokens, error)
-                            VALUES (:chunkId, :runId, 'FAILED', :profileId, :requested, 0, :model, :promptVersion,
-                                :durationMs, :outputTokens, :error)
-                            """)
-                    .param("chunkId", chunkId)
-                    .param("runId", runId)
-                    .param("profileId", profileId)
-                    .param("requested", requested)
-                    .param("model", f.model())
-                    .param("promptVersion", f.promptVersion())
-                    .param("durationMs", (int) Math.min(Integer.MAX_VALUE, f.durationMs()))
-                    .param("outputTokens", f.outputTokens())
-                    .param("error", f.error())
-                    .update();
+            case QuestionGenerator.Failure f -> {
+                jdbc.sql("""
+                                INSERT INTO gata_chunk_question_sets (chunk_id, ingestion_run_id, status,
+                                    question_profile_id, requested, generated, model, prompt_version, duration_ms,
+                                    output_tokens, error)
+                                VALUES (:chunkId, :runId, 'FAILED', :profileId, :requested, 0, :model, :promptVersion,
+                                    :durationMs, :outputTokens, :error)
+                                """)
+                        .param("chunkId", chunkId)
+                        .param("runId", runId)
+                        .param("profileId", profileId)
+                        .param("requested", requested)
+                        .param("model", f.model())
+                        .param("promptVersion", f.promptVersion())
+                        .param("durationMs", (int) Math.min(Integer.MAX_VALUE, f.durationMs()))
+                        .param("outputTokens", f.outputTokens())
+                        .param("error", f.error())
+                        .update();
+                failures.replace(runId, QuestionStepHandler.STEP_ID, item, f.promptVersion(), f.calls());
+            }
         }
     }
 

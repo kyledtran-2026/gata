@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.LlmService.Completion;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.questions.profile.QuestionProfile;
 import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import org.jspecify.annotations.Nullable;
@@ -36,6 +37,10 @@ import java.util.regex.Pattern;
  * question, {@code gata.questions.max-tokens} bounds the call, and a cut-off call is retried once
  * with a new seed and a temperature of at least {@value #RETRY_MIN_TEMPERATURE}. A second cut-off,
  * or an answer with no usable question, is a {@link Failure}: the chunk is still found by its content.
+ *
+ * <p><b>Failed calls.</b> A {@link Failure} carries every call that failed for the chunk, in
+ * order: a cut-off and its failed retry are two. A cut-off whose retry succeeds gives a Result, and
+ * the cut-off is not kept: only items that are still failed have records.
  */
 @Service
 public class QuestionGenerator {
@@ -85,9 +90,20 @@ public class QuestionGenerator {
      * A model answer that could not be used (cut off twice, invalid JSON, no usable question).
      *
      * @param outputTokens tokens the model generated in its last call, when the server reported them
+     * @param calls        the calls that failed, in order, to be stored with the failed set
      */
     public record Failure(String error, String model, String promptVersion, long durationMs,
-                          @Nullable Integer outputTokens) implements Outcome {
+                          @Nullable Integer outputTokens, List<FailedCall> calls) implements Outcome {
+
+        public Failure {
+            calls = List.copyOf(calls);
+        }
+
+        /** A failure without recorded calls, for tests and for failures that never reached a model. */
+        public Failure(String error, String model, String promptVersion, long durationMs,
+                       @Nullable Integer outputTokens) {
+            this(error, model, promptVersion, durationMs, outputTokens, List.of());
+        }
     }
 
     /** Questions after cleaning, and how many answers were removed. */
@@ -131,31 +147,37 @@ public class QuestionGenerator {
         try {
             long start = System.nanoTime();
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());
+            List<FailedCall> failed = new ArrayList<>(2);
             Completion<GeneratedQuestions> answer;
             try {
+                answer = llm.chatJsonCompletion(system, user, schema, GeneratedQuestions.class, options);
+            } catch (LlmException.Truncated cutOff) {
+                FailedCall.add(failed, cutOff);
+                LOG.info("Questions cut off at {} tokens; retrying with another seed", props.maxTokens());
                 try {
-                    answer = llm.chatJsonCompletion(system, user, schema, GeneratedQuestions.class, options);
-                } catch (LlmException.Truncated cutOff) {
-                    LOG.info("Questions cut off at {} tokens; retrying with another seed", props.maxTokens());
-                    try {
-                        answer = llm.chatJsonCompletion(system, user, schema, GeneratedQuestions.class,
-                                options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE));
-                    } catch (LlmException.Truncated again) {
-                        // A new exception for the longer message; the retry's call goes with it.
-                        throw new LlmException.Truncated(again.getMessage() + " (also after a retry with another seed)",
-                                again.outputTokens()).attach(again.call());
-                    }
+                    answer = llm.chatJsonCompletion(system, user, schema, GeneratedQuestions.class,
+                            options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE));
+                } catch (LlmException.Rejected again) {
+                    FailedCall.add(failed, again);
+                    String error = again instanceof LlmException.Truncated
+                            ? again.getMessage() + " (also after a retry with another seed)" : again.getMessage();
+                    return new Failure(error, llm.chatModel(), version, elapsed(start), tokens(again), failed);
                 }
             } catch (LlmException.Rejected unusable) {
-                Integer tokens = unusable instanceof LlmException.Truncated t ? t.outputTokens() : null;
-                return new Failure(unusable.getMessage(), llm.chatModel(), version, elapsed(start), tokens);
+                FailedCall.add(failed, unusable);
+                return new Failure(unusable.getMessage(), llm.chatModel(), version, elapsed(start), tokens(unusable),
+                        failed);
             }
             long durationMs = elapsed(start);
             Cleaned cleaned = clean(answer.value().questions(), perChunk);
             if (cleaned.questions().isEmpty()) {
-                return new Failure("The model returned no usable question (" + answer.value().questions().size()
-                        + " answers, all duplicates or fragments)", llm.chatModel(), version, durationMs,
-                        answer.outputTokens());
+                String error = "The model returned no usable question (" + answer.value().questions().size()
+                        + " answers, all duplicates or fragments)";
+                if (answer.call() != null) {
+                    // The answer is kept whole in the record, so the dropped questions can be seen.
+                    failed.add(new FailedCall(FailedCall.Kind.NO_USABLE_ANSWER, error, answer.call()));
+                }
+                return new Failure(error, llm.chatModel(), version, durationMs, answer.outputTokens(), failed);
             }
             return new Result(cleaned.questions(), cleaned.dropped(), llm.chatModel(), version, durationMs,
                     answer.promptTokens(), answer.outputTokens(), answer.reasoningChars());
@@ -195,6 +217,10 @@ public class QuestionGenerator {
             }
         }
         return new Cleaned(List.copyOf(kept), raw.size() - kept.size());
+    }
+
+    private static @Nullable Integer tokens(LlmException.Rejected e) {
+        return e instanceof LlmException.Truncated t ? t.outputTokens() : null;
     }
 
     private static long elapsed(long start) {

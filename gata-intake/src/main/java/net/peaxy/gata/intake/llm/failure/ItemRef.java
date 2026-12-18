@@ -1,0 +1,52 @@
+package net.peaxy.gata.intake.llm.failure;
+
+import org.jspecify.annotations.Nullable;
+
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * The item a model call was for, as a failure record names it: a key that finds it again, a label
+ * people recognize in the document, and the columns that join it to its table.
+ *
+ * @param key           stable within the run across attempts and refreshes (see the factories)
+ * @param label         for example {@code chunk 42 "3.2 Hydraulic reservoir" ("Remove the four…")}
+ * @param chunkId       set for CHUNK items
+ * @param elementIndex  content-list element, for IMAGE and TABLE items
+ * @param pageIdx       0-based page, when the item has one
+ */
+public record ItemRef(Type type, String key, String label, @Nullable UUID chunkId, @Nullable Integer elementIndex,
+                      @Nullable Integer pageIdx) {
+
+    /** What kind of item; the value stored in gata_llm_failures.item_type. */
+    public enum Type { CHUNK, IMAGE, TABLE, TABLE_PAGE }
+
+    public ItemRef {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(label, "label");
+        if ((type == Type.CHUNK) != (chunkId != null)) {
+            throw new IllegalArgumentException("A chunk id is required for CHUNK items and only for them");
+        }
+    }
+
+    /** A chunk, keyed by its id: chunks are recreated only by a refresh from chunking, which deletes their rows. */
+    public static ItemRef chunk(UUID chunkId, String label) {
+        return new ItemRef(Type.CHUNK, chunkId.toString(), label, chunkId, null, null);
+    }
+
+    /** An image, keyed by its content-list element: the element index is stable while the content list is. */
+    public static ItemRef image(int elementIndex, @Nullable Integer pageIdx, String label) {
+        return new ItemRef(Type.IMAGE, "element:" + elementIndex, label, null, elementIndex, pageIdx);
+    }
+
+    /** A table, keyed by its first content-list element, as gata_tables.element_index is. */
+    public static ItemRef table(int elementIndex, @Nullable Integer pageIdx, String label) {
+        return new ItemRef(Type.TABLE, "element:" + elementIndex, label, null, elementIndex, pageIdx);
+    }
+
+    /** One page of a table read again from its page image (step 26). */
+    public static ItemRef tablePage(UUID tableId, int pageIdx, String label) {
+        return new ItemRef(Type.TABLE_PAGE, "table:" + tableId + ":page:" + pageIdx, label, null, null, pageIdx);
+    }
+}

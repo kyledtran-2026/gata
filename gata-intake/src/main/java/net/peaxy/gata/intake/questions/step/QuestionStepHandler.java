@@ -10,6 +10,8 @@ import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
 import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.QuestionPrompt;
 import net.peaxy.gata.intake.questions.QuestionProperties;
@@ -76,11 +78,13 @@ import java.util.stream.Collectors;
  *     pass), invalid JSON, or no usable question;</li>
  * <li>a call that timed out ({@link LlmException.TimedOut}): GATA's request-timeout or a gateway's 504.</li>
  * </ul>
+ * Each failed call of a FAILED set is stored in gata_llm_failures with the request as sent, under
+ * the chunk's id and {@link #label}, so it can be read through the failure API and sent again.
  * What the server causes stops the step with Retry, keeping the finished sets: a server that is
  * down or refuses work, or {@code gata.questions.max-consecutive-timeouts} chunks in a row timing
- * out, which points at a gateway timeout below what the chunks need. Every error names its chunk
- * ({@link #label}), and the step's details list the ordinals of the chunks that failed. A run
- * without a recorded extraction profile fails, because step 30 records one before any chunk exists.
+ * out, which points at a gateway timeout below what the chunks need. Every error names its chunk,
+ * and the step's details list the ordinals of the chunks that failed. A run without a recorded
+ * extraction profile fails, because step 30 records one before any chunk exists.
  */
 @Component
 public class QuestionStepHandler implements StepHandler {
@@ -325,7 +329,7 @@ public class QuestionStepHandler implements StepHandler {
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
-        repository.store(ctx.runId(), c.chunkId(), audience.row().id(), count, outcome);
+        repository.store(ctx.runId(), c.chunkId(), audience.row().id(), count, outcome, ItemRef.chunk(c.chunkId(), label(c)));
         generation.modelMs.addAndGet(outcome.durationMs());
         String item = "chunk " + c.ordinal();
         switch (outcome) {
@@ -342,8 +346,8 @@ public class QuestionStepHandler implements StepHandler {
                 if (f.outputTokens() != null) {
                     generation.outputTokens.addAndGet(f.outputTokens());
                 }
-                LOG.warn("Run {}: questions for {} [{}] failed, continuing with the next chunk: {}", ctx.runId(),
-                        label(c), c.chunkId(), f.error());
+                LOG.warn("Run {}: questions for {} [{}] failed ({} calls recorded), continuing with the next chunk: {}",
+                        ctx.runId(), label(c), c.chunkId(), f.calls().size(), f.error());
                 tracker.failed(item);
             }
         }
@@ -369,17 +373,19 @@ public class QuestionStepHandler implements StepHandler {
                         + " gateway timeout, not the chunks; last %s: %s").formatted(inARow, label(c), t.getMessage()), t);
             }
             generation.timedOut.incrementAndGet();
+            List<FailedCall> calls = new ArrayList<>(1);
+            FailedCall.add(calls, FailedCall.Kind.TIMED_OUT, t);
             // The duration includes any wait for a call permit; the message has the call's own time.
             return new QuestionGenerator.Failure("Timed out: " + t.getMessage(), generator.model(),
-                    QuestionPrompt.version(audience.profile()), (System.nanoTime() - start) / 1_000_000, null);
+                    QuestionPrompt.version(audience.profile()), (System.nanoTime() - start) / 1_000_000, null, calls);
         } catch (LlmException.Unavailable u) {
             throw new LlmException.Unavailable(label(c) + ": " + u.getMessage(), u);
         }
     }
 
     /**
-     * How a chunk is named in errors and logs: its ordinal, its heading, and the start of its text,
-     * enough to find it in the document without a database query. For example:
+     * How a chunk is named in errors, logs and failure records: its ordinal, its heading, and the
+     * start of its text, enough to find it in the document without a database query. For example:
      * {@code chunk 42 "…> 3.2 Hydraulic reservoir" ("Remove the four bolts securing the reservoir…")}.
      * A long heading keeps its end, the most specific part of a breadcrumb.
      */
