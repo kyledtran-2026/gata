@@ -91,6 +91,9 @@ def table(headers, rows):
 at = datetime.fromisoformat(summary["at"]).astimezone()
 states = "  ".join(f"{name}={count}" for name, count in summary["states"].items())
 print(paint(36, f"{at:%H:%M:%S}  total={summary['total']}  {states}"))
+gaps = summary["states"].get("COMPLETED_WITH_GAPS", 0)
+if gaps:
+    print(paint(33, f"{gaps} completed with gaps: GET /api/v1/pipeline/runs?state=COMPLETED_WITH_GAPS shows their gapSteps"))
 
 if summary["steps"]:
     table(["Step", "Running", "queued", "retryWait", "held", "failed"],

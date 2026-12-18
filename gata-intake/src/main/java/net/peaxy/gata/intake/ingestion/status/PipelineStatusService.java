@@ -110,7 +110,7 @@ public class PipelineStatusService {
         for (StateCount c : repository.stateCounts(RunFilter.scope(scope.customerId(), scope.projectId(), latest))) {
             states.merge(c.state(), c.runs(), Integer::sum);
             total += c.runs();
-            if (c.state() != State.COMPLETED) {
+            if (!c.state().isCompleted()) {
                 steps.computeIfAbsent(c.step(), s -> new Counts(c.stepCode())).add(c.state(), c.runs());
             }
         }
@@ -150,7 +150,8 @@ public class PipelineStatusService {
                 case RETRY_WAIT -> retryWait += runs;
                 case HELD -> held += runs;
                 case FAILED -> failed += runs;
-                case COMPLETED -> throw new IllegalArgumentException("Completed runs are not queued at a step");
+                case COMPLETED, COMPLETED_WITH_GAPS ->
+                        throw new IllegalArgumentException("Completed runs are not queued at a step");
             }
         }
 

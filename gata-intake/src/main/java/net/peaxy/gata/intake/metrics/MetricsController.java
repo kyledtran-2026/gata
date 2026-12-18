@@ -1,8 +1,10 @@
 package net.peaxy.gata.intake.metrics;
 
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
+import net.peaxy.gata.intake.metrics.Metrics.Coverage;
 import net.peaxy.gata.intake.metrics.Metrics.FailureSource;
 import net.peaxy.gata.intake.metrics.Metrics.Failures;
+import net.peaxy.gata.intake.metrics.Metrics.ModelFailures;
 import net.peaxy.gata.intake.metrics.Metrics.Models;
 import net.peaxy.gata.intake.metrics.Metrics.Overview;
 import net.peaxy.gata.intake.metrics.Metrics.RunOutcome;
@@ -117,6 +119,22 @@ public class MetricsController {
     @GetMapping("/models")
     public Models models(ScopeParams params) {
         return service.models(scope(params));
+    }
+
+    /** Step results of the runs created in the period: status counts and coverage per step. */
+    @Unscoped(level = Level.READ, reason = SCOPED)
+    @GetMapping("/coverage")
+    public Coverage coverage(ScopeParams params) {
+        return service.coverage(scope(params));
+    }
+
+    /** Failed model calls written in the period, by step, kind and model; {@code step} narrows to one step. */
+    @Unscoped(level = Level.READ, reason = SCOPED)
+    @GetMapping("/model-failures")
+    public ModelFailures modelFailures(ScopeParams params,
+                                       @RequestParam(required = false) @Nullable Integer step,
+                                       @RequestParam(defaultValue = "20") int limit) {
+        return service.modelFailures(scope(params), step, limit);
     }
 
     private Scope scope(ScopeParams p) {

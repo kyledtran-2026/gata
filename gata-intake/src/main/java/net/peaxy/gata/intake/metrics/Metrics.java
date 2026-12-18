@@ -140,13 +140,15 @@ public final class Metrics {
     /**
      * Runs created in the period and where each stands now.
      *
+     * @param completedWithGaps completed runs with a PARTIAL or SKIPPED step; included in {@code completed}
      * @param successPercent completed of completed plus failed; null when none has finished
      * @param documents      distinct documents among the runs
      * @param bytes          size of the versions the runs process
      * @param pages          pages of the completed runs
      * @param chunks         chunks of the completed runs
      */
-    public record RunTotals(int started, int completed, int failed, int open, @Nullable BigDecimal successPercent,
+    public record RunTotals(int started, int completed, int completedWithGaps, int failed, int open,
+                            @Nullable BigDecimal successPercent,
                             int documents, long bytes, long pages, long chunks) {
     }
 
@@ -366,6 +368,60 @@ public final class Metrics {
     public record ModelUse(int step, String stepCode, String itemKind, @Nullable String model, int items,
                            int modelCalls, int failed, long modelSeconds, @Nullable Long p50Ms, @Nullable Long p95Ms,
                            @Nullable Long outputTokens) {
+    }
+
+    // ---------------------------------------------------------------- coverage
+
+    /** Step results of the runs created in the period, by step. */
+    public record Coverage(Scope scope, List<StepCoverage> steps) {
+
+        public Coverage {
+            steps = List.copyOf(steps);
+        }
+    }
+
+    /**
+     * How well one step did over the runs created in the period, from their step results. Counts
+     * are where the runs stand now: a gap filled by a refresh since no longer counts.
+     *
+     * @param results          runs with a result for the step
+     * @param avgCoverage      mean of the runs' coverage, each run weighing the same; null when the
+     *                         step has no items (parsing, chunking)
+     * @param belowFull        runs whose coverage is below 1: the runs a gap refresh would touch
+     * @param belowFullPercent belowFull of the runs with a coverage; null when none has one
+     * @param itemCoverage     items OK of the items meant to be processed, over every run together, so
+     *                         a large document weighs more than a small one; null without items
+     */
+    public record StepCoverage(int step, String stepCode, int results, int done, int partial, int skipped,
+                               int failed, @Nullable BigDecimal avgCoverage, int belowFull,
+                               @Nullable BigDecimal belowFullPercent, long itemsTotal, long itemsOk, long itemsFailed,
+                               long itemsSkipped, @Nullable BigDecimal itemCoverage) {
+    }
+
+    // ---------------------------------------------------------------- model failures
+
+    /**
+     * Model calls still failed, grouped by step, kind and model, most calls first.
+     *
+     * @param calls every failed call matching the filters, the base of each group's {@code sharePercent}
+     */
+    public record ModelFailures(Scope scope, int calls, List<ModelFailureGroup> groups) {
+
+        public ModelFailures {
+            groups = List.copyOf(groups);
+        }
+    }
+
+    /**
+     * Failed calls of one step, kind and model, from gata_llm_failures. A cut-off item has two
+     * calls (the first and the retry with another seed), so {@code items} is at most {@code calls}.
+     *
+     * @param items failed items: distinct run and item
+     * @param p50Ms median time of the failed calls; for TIMED_OUT that is the request timeout
+     */
+    public record ModelFailureGroup(int step, String stepCode, String kind, String model, int calls,
+                                    BigDecimal sharePercent, int items, int runs, int documents, @Nullable Long p50Ms,
+                                    Instant firstSeen, Instant lastSeen) {
     }
 
     // ---------------------------------------------------------------- helpers

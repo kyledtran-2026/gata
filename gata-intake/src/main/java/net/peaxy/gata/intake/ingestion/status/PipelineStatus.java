@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.status;
 
+import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.security.access.Scope;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
@@ -41,7 +42,18 @@ public final class PipelineStatus {
         HELD,
         /** Stopped until retriggered or refreshed; see {@code error}. */
         FAILED,
-        COMPLETED
+        /** Every step's result is DONE. */
+        COMPLETED,
+        /**
+         * Completed and searchable, with a PARTIAL or SKIPPED step result ({@code gapSteps}); a
+         * refresh in FAILED mode from such a step fills the gap.
+         */
+        COMPLETED_WITH_GAPS;
+
+        /** COMPLETED or COMPLETED_WITH_GAPS: the run is at step 1000 and no worker will claim it again. */
+        public boolean isCompleted() {
+            return this == COMPLETED || this == COMPLETED_WITH_GAPS;
+        }
     }
 
     /** Where a step of the run's step list stands, relative to the run's current step. */
@@ -54,7 +66,11 @@ public final class PipelineStatus {
         NOT_STARTED
     }
 
-    /** One row of gata_run_status. */
+    /**
+     * One row of gata_run_status.
+     *
+     * @param gapSteps steps whose result is PARTIAL or SKIPPED, in step order; empty when none
+     */
     public record Run(UUID runId, UUID projectId, String project, UUID documentId, String document,
                       int versionNo, int runNo, State state, int step, String stepCode, String stepStatus,
                       int stepPosition, int stepCount, @Nullable Integer nextStep, int attempts,
@@ -64,7 +80,11 @@ public final class PipelineStatus {
                       @Nullable Long sinceLastItemSeconds, @Nullable Long runElapsedSeconds,
                       @Nullable Long runWaitingSeconds, @Nullable Integer holdAfterStep,
                       @Nullable String refreshMode, @Nullable Long retryInSeconds, @Nullable String error,
-                      Instant created, @Nullable Instant completedAt) {
+                      Instant created, @Nullable Instant completedAt, List<Integer> gapSteps) {
+
+        public Run {
+            gapSteps = List.copyOf(gapSteps);
+        }
     }
 
     /** A run with every step of its step list, in order. */
@@ -76,13 +96,17 @@ public final class PipelineStatus {
     }
 
     /**
-     * One step of a run's step list with its time from gata_run_step_times, all attempts together.
-     * Step 100 (upload) and step 1000 (completed) have no attempts, so their counts are 0.
+     * One step of a run's step list with its time from gata_run_step_times, all attempts together,
+     * and its result from gata_run_step_results. Step 100 (upload) and step 1000 (completed) have
+     * no attempts, so their counts are 0.
+     *
+     * @param result where the step stands (DONE, PARTIAL, SKIPPED, FAILED) with its item counts and
+     *               coverage; null while the step has not closed, and for steps 100 and 1000
      */
     public record StepTime(int position, int step, String stepCode, StepPhase phase, int attempts,
                            int failedAttempts, boolean running, @Nullable Long totalSeconds,
                            @Nullable Long doneSeconds, @Nullable Instant firstStarted,
-                           @Nullable Instant lastFinished) {
+                           @Nullable Instant lastFinished, @Nullable RunStepResult result) {
 
         /** Phase from the step's position and the run's current position and step status. */
         public static StepPhase phase(int position, int currentPosition, String currentStepStatus) {
@@ -155,7 +179,7 @@ public final class PipelineStatus {
      *
      * @param customerId only runs of this customer's projects. Not a request parameter: set from the
      *                   caller's key by {@link #within}, so a customer key sees its customer only
-     * @param open       leave out COMPLETED runs
+     * @param open       leave out completed runs, with or without gaps
      * @param latest     only the newest run of each document, so older runs of a re-uploaded or
      *                   re-run document do not count twice
      * @param before     only runs created before this instant: the {@code created} of the last row of

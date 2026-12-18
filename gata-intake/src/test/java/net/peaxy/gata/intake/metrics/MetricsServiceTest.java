@@ -1,12 +1,15 @@
 package net.peaxy.gata.intake.metrics;
 
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
+import net.peaxy.gata.intake.metrics.Metrics.ModelFailureGroup;
+import net.peaxy.gata.intake.metrics.Metrics.ModelFailures;
 import net.peaxy.gata.intake.metrics.Metrics.ModelUse;
 import net.peaxy.gata.intake.metrics.Metrics.ProjectCounts;
 import net.peaxy.gata.intake.metrics.Metrics.Scope;
 import net.peaxy.gata.intake.metrics.Metrics.StepMetrics;
 import net.peaxy.gata.intake.metrics.Metrics.Steps;
 import net.peaxy.gata.intake.metrics.Metrics.Tenants;
+import net.peaxy.gata.intake.metrics.MetricsRepository.RankedModelFailures;
 import net.peaxy.gata.intake.metrics.MetricsRepository.TenantRow;
 import net.peaxy.gata.intake.security.ApiPrincipal;
 import net.peaxy.gata.intake.security.CurrentCaller;
@@ -224,6 +227,31 @@ class MetricsServiceTest {
             }
             return Optional.empty();
         });
+    }
+
+    // ---------------------------------------------------------------- model failures
+
+    @Test
+    void modelFailuresRefuseALimitOutOfRangeBeforeAnyQuery() {
+        Scope scope = service.scope(null, null, null, null);
+
+        assertThatThrownBy(() -> service.modelFailures(scope, null, 0)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.modelFailures(scope, null, MetricsService.MAX_LIMIT + 1))
+                .isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void modelFailuresCarryTheCallsTheyWereRankedFrom() {
+        Scope scope = service.scope(null, null, null, null);
+        ModelFailureGroup cutOff = new ModelFailureGroup(600, "questions", "TRUNCATED", "qwen3-14b", 6,
+                new BigDecimal("75.0"), 3, 2, 2, 41_000L, NOW, NOW);
+        when(repository.modelFailures(scope, 600, 20)).thenReturn(new RankedModelFailures(8, List.of(cutOff)));
+
+        ModelFailures failures = service.modelFailures(scope, 600, 20);
+
+        assertThat(failures.calls()).isEqualTo(8);
+        assertThat(failures.groups()).containsExactly(cutOff);
     }
 
     private static StepMetrics step(int step, long seconds) {

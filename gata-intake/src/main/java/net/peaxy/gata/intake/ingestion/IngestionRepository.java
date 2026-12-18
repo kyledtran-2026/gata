@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion;
 
+import net.peaxy.gata.intake.ingestion.model.Completeness;
 import net.peaxy.gata.intake.ingestion.model.DocType;
 import net.peaxy.gata.intake.ingestion.model.DocumentRow;
 import net.peaxy.gata.intake.ingestion.model.DocumentStatus;
@@ -7,6 +8,7 @@ import net.peaxy.gata.intake.ingestion.model.ProjectRef;
 import net.peaxy.gata.intake.ingestion.model.RetireReason;
 import net.peaxy.gata.intake.ingestion.model.RunRow;
 import net.peaxy.gata.intake.ingestion.model.RunStatus;
+import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.model.StepStatus;
 import net.peaxy.gata.intake.ingestion.model.VersionRow;
 import org.jspecify.annotations.Nullable;
@@ -339,6 +341,7 @@ public class IngestionRepository {
                 .query((rs, n) -> new RunStatus.StepAttempt(rs.getInt("step"), rs.getInt("attempt"), rs.getString("status"),
                         rs.getString("worker_id"), instant(rs, "started_at"), instant(rs, "finished_at"), rs.getString("error")))
                 .list();
+        List<RunStepResult> results = stepResults(runId);
         return jdbc.sql("""
                         SELECT run_id, document_id, original_filename, version_no, run_no, current_step, current_step_code,
                                step_status, attempts, error, is_active, run_created, run_updated, completed_at
@@ -351,8 +354,23 @@ public class IngestionRepository {
                         rs.getInt("current_step"), rs.getString("current_step_code"),
                         StepStatus.valueOf(rs.getString("step_status")), rs.getInt("attempts"), rs.getString("error"),
                         rs.getBoolean("is_active"), instant(rs, "run_created"), instant(rs, "run_updated"),
-                        instant(rs, "completed_at"), attempts))
+                        instant(rs, "completed_at"), Completeness.of(instant(rs, "completed_at"), results),
+                        attempts, results))
                 .optional();
+    }
+
+    /** The run's step results in step order (gata_run_step_results). */
+    public List<RunStepResult> stepResults(UUID runId) {
+        return jdbc.sql("SELECT " + RunStepResult.COLUMNS + """
+
+                        FROM gata_run_step_results res
+                        JOIN gata_ingestion_steps st ON st.id = res.step
+                        WHERE res.ingestion_run_id = :runId
+                        ORDER BY res.step
+                        """)
+                .param("runId", runId)
+                .query((rs, n) -> RunStepResult.read(rs))
+                .list();
     }
 
     // ---------------------------------------------------------------- mapping

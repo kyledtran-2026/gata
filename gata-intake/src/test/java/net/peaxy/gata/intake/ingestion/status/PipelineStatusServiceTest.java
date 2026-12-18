@@ -83,15 +83,18 @@ class PipelineStatusServiceTest {
                 new StateCount(300, "describe_images", State.RUNNING, 2),
                 new StateCount(300, "describe_images", State.RETRY_WAIT, 1),
                 new StateCount(320, "extract_tables", State.FAILED, 1),
-                new StateCount(1000, "completed", State.COMPLETED, 12)));
+                new StateCount(1000, "completed", State.COMPLETED, 12),
+                new StateCount(1000, "completed", State.COMPLETED_WITH_GAPS, 4)));
 
         Summary summary = service.summary(null, true);
 
         assertThat(summary.at()).isEqualTo(NOW);
-        assertThat(summary.total()).isEqualTo(20);
-        assertThat(summary.states()).containsEntry(State.COMPLETED, 12).containsEntry(State.QUEUED, 3)
+        assertThat(summary.total()).isEqualTo(24);
+        assertThat(summary.states()).containsEntry(State.COMPLETED, 12).containsEntry(State.COMPLETED_WITH_GAPS, 4)
+                .containsEntry(State.QUEUED, 3)
                 .containsEntry(State.HELD, 0).hasSize(State.values().length);
-        assertThat(summary.steps()).extracting(StepQueue::step).containsExactly(200, 300, 320);
+        assertThat(summary.steps()).as("completed runs, with gaps or not, wait at no step")
+                .extracting(StepQueue::step).containsExactly(200, 300, 320);
         assertThat(summary.steps().getFirst()).isEqualTo(new StepQueue(200, "parse_mineru", 1, 3, 0, 0, 0, 1));
         assertThat(summary.steps().get(1).limit()).isEqualTo(2);
         assertThat(summary.steps().get(2).limit()).as("default concurrency").isEqualTo(4);

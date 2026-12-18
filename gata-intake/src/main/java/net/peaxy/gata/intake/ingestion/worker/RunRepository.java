@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
+import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.Steps;
@@ -266,7 +267,7 @@ public class RunRepository {
             return false;
         }
         saveResult(claimed.runId(), claimed.step(), null,
-                new StepDecision.Row(StepDecision.Status.FAILED, null, error), "{}");
+                new StepDecision.Row(RunStepResult.Status.FAILED, null, error), "{}");
         return true;
     }
 

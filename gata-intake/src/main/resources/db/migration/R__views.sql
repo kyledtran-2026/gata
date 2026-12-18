@@ -7,7 +7,7 @@
 --
 -- Read the run states with: SELECT * FROM gata_run_status ORDER BY created DESC;   (psql: \x auto)
 
-DROP VIEW IF EXISTS gata_item_facts, gata_attempt_facts, gata_run_facts, gata_chunk_images,
+DROP VIEW IF EXISTS gata_llm_failure_facts, gata_step_result_facts, gata_item_facts, gata_attempt_facts, gata_run_facts, gata_chunk_images,
     gata_chunk_reference_targets, gata_run_status, gata_step_progress, gata_run_times, gata_run_step_times,
     v_gata_ingestion_details CASCADE;
 DROP FUNCTION IF EXISTS gata_error_signature(TEXT) CASCADE;
@@ -300,6 +300,8 @@ SELECT r.id                                                              AS run_
        v.version_no,
        r.run_no,
        CASE
+           WHEN r.step_status = 'DONE' AND r.current_step = gata_last_step()
+                AND g.gap_steps IS NOT NULL                              THEN 'COMPLETED_WITH_GAPS'
            WHEN r.step_status = 'DONE' AND r.current_step = gata_last_step() THEN 'COMPLETED'
            WHEN r.step_status = 'FAILED'                                 THEN 'FAILED'
            WHEN r.step_status = 'RUNNING'                                THEN 'RUNNING'
@@ -333,14 +335,19 @@ SELECT r.id                                                              AS run_
             THEN date_trunc('second', r.next_attempt_at - now()) END     AS retry_in,
        r.error,
        r.created,
-       r.completed_at
+       r.completed_at,
+       coalesce(g.gap_steps, '{}')                                       AS gap_steps
 FROM gata_ingestion_runs r
 JOIN gata_document_versions v ON v.id = r.version_id
 JOIN gata_documents d ON d.id = v.document_id
 JOIN gata_projects p ON p.id = d.project_id
 JOIN gata_ingestion_steps s ON s.id = r.current_step
 LEFT JOIN gata_step_progress sp ON sp.run_id = r.id AND sp.step = r.current_step
-LEFT JOIN gata_run_times t ON t.run_id = r.id;
+LEFT JOIN gata_run_times t ON t.run_id = r.id
+LEFT JOIN LATERAL (SELECT array_agg(res.step ORDER BY res.step) AS gap_steps
+                   FROM gata_run_step_results res
+                   WHERE res.ingestion_run_id = r.id
+                     AND res.status IN ('PARTIAL', 'SKIPPED')) g ON true;
 
 COMMENT ON VIEW gata_run_status IS
     'Where every run is in the ingestion process: its state, current step, item progress of a running model step, and times. One row per run.';
@@ -359,7 +366,7 @@ COMMENT ON COLUMN gata_run_status.version_no IS
 COMMENT ON COLUMN gata_run_status.run_no IS
     'Run number within the version.';
 COMMENT ON COLUMN gata_run_status.state IS
-    'RUNNING (a worker is on the step), QUEUED (waiting for a free worker slot for its next step, or put back by a refresh), RETRY_WAIT (a temporary failure; see retry_in and error), HELD (stopped at hold_after_step until released), FAILED (stopped until retriggered; see error), or COMPLETED.';
+    'RUNNING (a worker is on the step), QUEUED (waiting for a free worker slot for its next step, or put back by a refresh), RETRY_WAIT (a temporary failure; see retry_in and error), HELD (stopped at hold_after_step until released), FAILED (stopped until retriggered; see error), COMPLETED, or COMPLETED_WITH_GAPS (completed and searchable, with a PARTIAL or SKIPPED step result; see gap_steps).';
 COMMENT ON COLUMN gata_run_status.step IS
     'Current step id.';
 COMMENT ON COLUMN gata_run_status.step_code IS
@@ -406,6 +413,8 @@ COMMENT ON COLUMN gata_run_status.created IS
     'When the run was created; order by it for newest first.';
 COMMENT ON COLUMN gata_run_status.completed_at IS
     'When the run completed; NULL until then.';
+COMMENT ON COLUMN gata_run_status.gap_steps IS
+    'Steps whose result in gata_run_step_results is PARTIAL or SKIPPED, in step order; empty when there are none. A refresh in FAILED mode from such a step fills its gap.';
 
 -- ---------------------------------------------------------------------------
 -- Chunks
@@ -562,7 +571,9 @@ SELECT r.id                                                       AS run_id,
                 - coalesce(a.in_steps, interval '0'), interval '0') AS waiting,
        coalesce(a.attempts, 0)                                    AS attempts,
        coalesce(k.chunks, 0)                                      AS chunks,
-       k.pages
+       k.pages,
+       coalesce(g.gap_steps, '{}')                                AS gap_steps,
+       r.completed_at IS NOT NULL AND g.gap_steps IS NOT NULL     AS has_gaps
 FROM gata_ingestion_runs r
 JOIN gata_document_versions v ON v.id = r.version_id
 JOIN gata_documents d ON d.id = v.document_id
@@ -576,13 +587,21 @@ LEFT JOIN LATERAL (SELECT count(*)                  AS chunks,
                           max(ch.last_page_idx) + 1 AS pages
                    FROM gata_chunks ch
                    WHERE ch.ingestion_run_id = r.id) k ON true
+LEFT JOIN LATERAL (SELECT array_agg(res.step ORDER BY res.step) AS gap_steps
+                   FROM gata_run_step_results res
+                   WHERE res.ingestion_run_id = r.id
+                     AND res.status IN ('PARTIAL', 'SKIPPED')) g ON true
 WHERE c.deleted_at IS NULL
   AND p.deleted_at IS NULL;
 
 COMMENT ON VIEW gata_run_facts IS
     'One row per run of a live customer and project, for metrics: tenant, document, outcome, times, attempts, chunks, and pages. Filter by created for runs started in a period, by ended_at for runs finished in it.';
 COMMENT ON COLUMN gata_run_facts.outcome IS
-    'COMPLETED, FAILED (stopped until retriggered), or OPEN (running, queued, waiting for a retry, or held).';
+    'COMPLETED, FAILED (stopped until retriggered), or OPEN (running, queued, waiting for a retry, or held). A COMPLETED run may have gaps; see has_gaps.';
+COMMENT ON COLUMN gata_run_facts.gap_steps IS
+    'Steps whose result is PARTIAL or SKIPPED, in step order; empty when there are none.';
+COMMENT ON COLUMN gata_run_facts.has_gaps IS
+    'True for a COMPLETED run with a PARTIAL or SKIPPED step: complete with gaps.';
 COMMENT ON COLUMN gata_run_facts.failed_step IS
     'Step a FAILED run stopped on; NULL otherwise.';
 COMMENT ON COLUMN gata_run_facts.error IS
@@ -720,3 +739,80 @@ COMMENT ON COLUMN gata_item_facts.output_tokens IS
     'Output tokens the server reported. Images and tables record them only for failed answers; context lines and question sets for every call.';
 COMMENT ON COLUMN gata_item_facts.at IS
     'When the result was written: updated for images and tables, created for context lines and question sets.';
+
+-- One row per step result of a run, with its tenant and the run's creation time, so coverage is
+-- counted over the runs started in a period like the run metrics are.
+CREATE VIEW gata_step_result_facts AS
+SELECT res.ingestion_run_id                AS run_id,
+       c.id                                AS customer_id,
+       p.id                                AS project_id,
+       d.id                                AS document_id,
+       res.step,
+       s.code                              AS step_code,
+       res.status,
+       res.items_total,
+       res.items_ok,
+       res.items_failed,
+       res.items_skipped,
+       res.coverage,
+       res.error,
+       gata_error_signature(res.error)     AS error_signature,
+       r.created                           AS run_created,
+       res.updated
+FROM gata_run_step_results res
+JOIN gata_ingestion_steps s ON s.id = res.step
+JOIN gata_ingestion_runs r ON r.id = res.ingestion_run_id
+JOIN gata_document_versions v ON v.id = r.version_id
+JOIN gata_documents d ON d.id = v.document_id
+JOIN gata_projects p ON p.id = d.project_id
+JOIN gata_customers c ON c.id = p.customer_id
+WHERE c.deleted_at IS NULL
+  AND p.deleted_at IS NULL;
+
+COMMENT ON VIEW gata_step_result_facts IS
+    'One row per step result (gata_run_step_results) of a live customer and project, for coverage metrics. Filter by run_created for runs started in a period.';
+COMMENT ON COLUMN gata_step_result_facts.status IS
+    'DONE, PARTIAL, SKIPPED, or FAILED.';
+COMMENT ON COLUMN gata_step_result_facts.coverage IS
+    'items_ok / (items_total - items_skipped), 1 when the step had nothing to process; NULL for steps without items.';
+COMMENT ON COLUMN gata_step_result_facts.error_signature IS
+    'gata_error_signature(error), for grouping why steps were skipped or failed.';
+COMMENT ON COLUMN gata_step_result_facts.run_created IS
+    'When the run was created.';
+
+-- One row per failed model call that is still failed, with its tenant. The request and response
+-- stay in gata_llm_failures; metrics only count.
+CREATE VIEW gata_llm_failure_facts AS
+SELECT f.id                       AS failure_id,
+       f.ingestion_run_id         AS run_id,
+       c.id                       AS customer_id,
+       p.id                       AS project_id,
+       d.id                       AS document_id,
+       f.step,
+       s.code                     AS step_code,
+       f.item_type,
+       f.item_key,
+       f.call_no,
+       f.kind,
+       f.model,
+       f.duration_ms,
+       (f.response ->> 'completionTokens')::integer AS completion_tokens,
+       f.created
+FROM gata_llm_failures f
+JOIN gata_ingestion_steps s ON s.id = f.step
+JOIN gata_ingestion_runs r ON r.id = f.ingestion_run_id
+JOIN gata_document_versions v ON v.id = r.version_id
+JOIN gata_documents d ON d.id = v.document_id
+JOIN gata_projects p ON p.id = d.project_id
+JOIN gata_customers c ON c.id = p.customer_id
+WHERE c.deleted_at IS NULL
+  AND p.deleted_at IS NULL;
+
+COMMENT ON VIEW gata_llm_failure_facts IS
+    'One row per failed model call still recorded in gata_llm_failures, of a live customer and project, for failure metrics by step, kind and model. Filter by created for a period.';
+COMMENT ON COLUMN gata_llm_failure_facts.item_key IS
+    'The item within the run; count distinct (run_id, item_key) for failed items rather than calls.';
+COMMENT ON COLUMN gata_llm_failure_facts.kind IS
+    'TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, or TIMED_OUT.';
+COMMENT ON COLUMN gata_llm_failure_facts.completion_tokens IS
+    'Tokens the server reported for the failed call; NULL when nothing came back.';

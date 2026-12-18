@@ -1,9 +1,11 @@
 package net.peaxy.gata.intake.metrics;
 
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
+import net.peaxy.gata.intake.metrics.Metrics.Coverage;
 import net.peaxy.gata.intake.metrics.Metrics.CustomerRollup;
 import net.peaxy.gata.intake.metrics.Metrics.FailureSource;
 import net.peaxy.gata.intake.metrics.Metrics.Failures;
+import net.peaxy.gata.intake.metrics.Metrics.ModelFailures;
 import net.peaxy.gata.intake.metrics.Metrics.ModelUse;
 import net.peaxy.gata.intake.metrics.Metrics.Models;
 import net.peaxy.gata.intake.metrics.Metrics.Overview;
@@ -19,6 +21,7 @@ import net.peaxy.gata.intake.metrics.Metrics.Steps;
 import net.peaxy.gata.intake.metrics.Metrics.Tenants;
 import net.peaxy.gata.intake.metrics.Metrics.Throughput;
 import net.peaxy.gata.intake.metrics.MetricsRepository.RankedFailures;
+import net.peaxy.gata.intake.metrics.MetricsRepository.RankedModelFailures;
 import net.peaxy.gata.intake.metrics.MetricsRepository.RunTotalsAndTimes;
 import net.peaxy.gata.intake.metrics.MetricsRepository.TenantRow;
 import net.peaxy.gata.intake.security.access.AccessGuard;
@@ -147,6 +150,16 @@ public class MetricsService {
 
     public Models models(Scope scope) {
         return new Models(scope, repository.models(scope));
+    }
+
+    public Coverage coverage(Scope scope) {
+        return new Coverage(scope, repository.coverage(scope));
+    }
+
+    public ModelFailures modelFailures(Scope scope, @Nullable Integer step, int limit) {
+        checkLimit(limit);
+        RankedModelFailures ranked = repository.modelFailures(scope, step, limit);
+        return new ModelFailures(scope, ranked.calls(), ranked.groups());
     }
 
     // ---------------------------------------------------------------- helpers

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.status;
 
+import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.ActiveAttempt;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.Attempt;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.Run;
@@ -51,7 +52,7 @@ public class PipelineStatusRepository {
             extract(epoch FROM s.run_waiting)::bigint     AS run_waiting_s,
             s.hold_after_step, s.refresh_mode,
             extract(epoch FROM s.retry_in)::bigint        AS retry_in_s,
-            s.error, s.created, s.completed_at""";
+            s.error, s.created, s.completed_at, s.gap_steps""";
 
     /** The newest run of the row's document, for {@link RunFilter#latest()}. */
     private static final String LATEST = """
@@ -101,8 +102,7 @@ public class PipelineStatusRepository {
      * draw the whole pipeline; steps a refresh dropped from the list are not.
      */
     public List<StepTime> stepTimes(UUID runId, int currentPosition, String currentStepStatus) {
-        return jdbc.sql("""
-                        SELECT u.position, u.step, s.code AS step_code,
+        return jdbc.sql("SELECT u.position, u.step, s.code AS step_code,\n" + RunStepResult.COLUMNS + ",\n" + """
                                coalesce(t.attempts, 0)        AS attempts,
                                coalesce(t.failed_attempts, 0) AS failed_attempts,
                                coalesce(t.running, false)     AS running,
@@ -113,6 +113,8 @@ public class PipelineStatusRepository {
                         CROSS JOIN LATERAL unnest(r.steps) WITH ORDINALITY AS u(step, position)
                         JOIN gata_ingestion_steps s ON s.id = u.step
                         LEFT JOIN gata_run_step_times t ON t.run_id = r.id AND t.step = u.step
+                        LEFT JOIN gata_run_step_results res ON res.ingestion_run_id = r.id AND res.step = u.step
+                        LEFT JOIN gata_ingestion_steps st ON st.id = res.step
                         WHERE r.id = :runId
                         ORDER BY u.position
                         """)
@@ -122,7 +124,8 @@ public class PipelineStatusRepository {
                     return new StepTime(position, rs.getInt("step"), rs.getString("step_code"),
                             StepTime.phase(position, currentPosition, currentStepStatus), rs.getInt("attempts"),
                             rs.getInt("failed_attempts"), rs.getBoolean("running"), nullableLong(rs, "total_s"),
-                            nullableLong(rs, "done_s"), instant(rs, "first_started"), instant(rs, "last_finished"));
+                            nullableLong(rs, "done_s"), instant(rs, "first_started"), instant(rs, "last_finished"),
+                            RunStepResult.read(rs));
                 })
                 .list();
     }
@@ -254,7 +257,7 @@ public class PipelineStatusRepository {
             params.put("documentId", filter.documentId());
         }
         if (filter.open()) {
-            conditions.add("s.state <> 'COMPLETED'");
+            conditions.add("s.state NOT IN ('COMPLETED', 'COMPLETED_WITH_GAPS')");
         }
         if (filter.latest()) {
             conditions.add(LATEST);
@@ -279,7 +282,7 @@ public class PipelineStatusRepository {
                 nullableLong(rs, "since_last_item_s"), nullableLong(rs, "run_elapsed_s"),
                 nullableLong(rs, "run_waiting_s"), nullableInt(rs, "hold_after_step"), rs.getString("refresh_mode"),
                 nullableLong(rs, "retry_in_s"), rs.getString("error"), instant(rs, "created"),
-                instant(rs, "completed_at"));
+                instant(rs, "completed_at"), List.of((Integer[]) rs.getArray("gap_steps").getArray()));
     }
 
     private static @Nullable Integer nullableInt(ResultSet rs, String column) throws SQLException {

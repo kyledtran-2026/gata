@@ -71,7 +71,8 @@ class TenantResolverTest {
                 .param("d", document).query(UUID.class).single();
         run = jdbc.sql("""
                         INSERT INTO gata_ingestion_runs (version_id, run_no, steps, current_step, step_status, object_prefix)
-                        VALUES (:v, 1, ARRAY[10, 100], 10, 'PENDING', 'resolver-test/')
+                        VALUES (:v, 1, ARRAY[gata_first_step(), gata_last_step()], gata_first_step(), 'PENDING',
+                                'resolver-test/')
                         RETURNING id
                         """)
                 .param("v", version).query(UUID.class).single();

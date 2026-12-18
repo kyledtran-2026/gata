@@ -10,14 +10,16 @@ Whether a step is optional depends on the document type: an image description en
 
 | Types | Steps | Optional |
 |---|---|---|
-| pdf, doc, docx, ppt, pptx, odt, odp, rtf, epub, html | 10, 20, 25, 26, 27, 30, 50, 60, 70, 100 | 25, 26, 27, 50, 60 |
-| md, markdown, csv, tsv, xlsx, xls | 10, 21, 27, 30, 50, 60, 70, 100 | 27, 50, 60 |
-| txt | 10, 21, 30, 50, 60, 70, 100 | 50, 60 |
-| png, jpg, jpeg | 10, 25, 30, 60, 70, 100 | 60 |
+| pdf, doc, docx, ppt, pptx, odt, odp, rtf, epub, html, htm | 100, 200, 300, 310, 320, 400, 500, 600, 700, 1000 | 300, 310, 320, 500, 600 |
+| md, markdown, csv, tsv, xlsx, xls | 100, 210, 320, 400, 500, 600, 700, 1000 | 320, 500, 600 |
+| txt | 100, 210, 400, 500, 600, 700, 1000 | 500, 600 |
+| png, jpg, jpeg | 100, 300, 400, 600, 700, 1000 | 600 |
 
-Parsing (20, 21), chunking (30) and embedding (70) are always required: without them there is nothing to search. A type's actual step list is what `gata_map_ingestion_steps.steps` says; the optional column only marks which of its steps may be skipped.
+Parsing (200, 210), chunking (400) and embedding (700) are always required: without them there is nothing to search. An uploaded image has no context lines (500): its one chunk is its own description, so there is no surrounding document to place it in. A type's actual step list is what `gata_map_ingestion_steps.steps` says; the optional column only marks which of its steps may be skipped.
 
-- `gata_map_ingestion_steps.optional_steps INTEGER[]`: a subset of `steps`, never containing 10 or 100 (checked).
+Step ids are defined in `net.peaxy.gata.intake.ingestion.step.Steps`; SQL names the first and last with `gata_first_step()` and `gata_last_step()`, and `StepsTest` checks that the code, the catalog and the functions agree.
+
+- `gata_map_ingestion_steps.optional_steps INTEGER[]`: a subset of `steps`, never containing the first or last step (checked).
 - `gata_ingestion_runs.optional_steps INTEGER[]`: copied with `steps` when the run is created and when a refresh copies the current step list, so changing a type does not change runs already under way.
 
 ## 2. What a step result means to the worker
@@ -41,9 +43,9 @@ Later steps work with whatever an optional step left: chunking without image or 
 
 ### Run completion
 
-A run is **complete** at step 100, as now: `completed_at` is set and the run becomes the document's active run (unless the document already points to a run of a newer version). A complete run whose results include a PARTIAL or SKIPPED step is complete **with gaps**. It is searchable at once, and a refresh fills the gaps later (section 6).
+A run is **complete** at step 1000: `completed_at` is set and the run becomes the document's active run (unless the document already points to a run of a newer version). A complete run whose results include a PARTIAL or SKIPPED step is complete **with gaps**. It is searchable at once, and a refresh fills the gaps later (section 6).
 
-`gata_run_status.state` gains `COMPLETED_WITH_GAPS` next to `COMPLETED`.
+`gata_run_status.state` is `COMPLETED_WITH_GAPS` for such a run, `COMPLETED` otherwise, and `gata_run_status.gap_steps` lists the PARTIAL and SKIPPED steps.
 
 ## 3. Step results
 
@@ -54,19 +56,25 @@ gata_run_step_results (
     ingestion_run_id UUID    NOT NULL REFERENCES gata_ingestion_runs (id) ON DELETE CASCADE,
     step             INTEGER NOT NULL REFERENCES gata_ingestion_steps (id),
     status           VARCHAR(10) NOT NULL,      -- DONE, PARTIAL, SKIPPED, FAILED
-    items_total      INTEGER,                   -- NULL for steps without items (20, 21, 30, 100)
+    attempt_id       UUID,                      -- the step log attempt that wrote the row
+    items_total      INTEGER,                   -- NULL for steps without items (200, 210, 400, 1000)
     items_ok         INTEGER,
     items_failed     INTEGER,
     items_skipped    INTEGER,                   -- left out on purpose: too short, too small, kind not selected
-    coverage         NUMERIC(5, 4),             -- items_ok / (items_total - items_skipped); NULL without items
+    coverage         NUMERIC(5, 4) GENERATED ALWAYS AS (...) STORED,
+                                                -- items_ok / (items_total - items_skipped); 1 when nothing was meant
+                                                -- to be processed; NULL without items
     error            TEXT,                      -- reason of a SKIPPED or FAILED step; first item error of a PARTIAL one
+    details          JSONB,                     -- step-specific numbers (timedOut, reused, kept)
     updated          TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (ingestion_run_id, step)
 )
 ```
 
-- **Coverage** counts only items the step meant to process. A chunk below `minTokens` gets no questions by design; that is `items_skipped`, not a gap. A step with nothing to do (no images in a document) has `coverage` 1.
-- **Counts are the run's, not the attempt's.** A question set reused from an earlier run or kept from an earlier attempt counts as OK. Step 60 already knows these totals (`QuestionRepository.totals`); every model step reports the same four numbers.
+Checks keep the row consistent: the four counts are all set or all NULL, none negative and their sum at most `items_total`; `error` is set exactly when the status is not DONE; a PARTIAL row has failed items. An index on `(step, status)` serves the metrics and gap queries.
+
+- **Coverage** counts only items the step meant to process. A chunk below `minTokens` gets no questions by design; that is `items_skipped`, not a gap. A step with nothing to do (no images in a document) has `coverage` 1. The database computes it, so it cannot disagree with the counts.
+- **Counts are the run's, not the attempt's.** A question set reused from an earlier run or kept from an earlier attempt counts as OK. Step 600 already knows these totals (`QuestionRepository.totals`); every model step reports the same four numbers.
 - **Written by the worker** when it closes an attempt (`DONE`, `PARTIAL`, `SKIPPED`, `FAILED`), in the same transaction as the run update. A refresh or retrigger from a step deletes the results of that step and every later one, so the table never shows results of work that is being redone.
 
 `StepResult.Done` gains `@Nullable ItemCounts items`, a record of the four counts. Steps without items pass null.
@@ -146,9 +154,9 @@ All under `/api/v1`, read-only, with the access rule of the run or project. The 
 
 ## 6. Status, metrics and gap filling
 
-- **Run status** (`GET /runs/{runId}`) adds `completeness` (`COMPLETE`, `COMPLETE_WITH_GAPS`, or null before step 100) and `steps`: every result row with its counts, coverage and error.
-- **Pipeline status** counts `COMPLETED_WITH_GAPS` runs apart from `COMPLETED`.
-- **Metrics** add coverage per step (average and the share of runs below 1) and model failures grouped by step, kind and model, from `gata_llm_failures`.
+- **Run status** (`GET /runs/{runId}`) has `completeness` (`COMPLETE`, `COMPLETE_WITH_GAPS`, or null before step 1000) and `results`: every result row (`RunStepResult`) with its counts, coverage and error, next to `steps`, the attempts.
+- **Pipeline status** counts `COMPLETED_WITH_GAPS` runs apart from `COMPLETED`; `?state=COMPLETED_WITH_GAPS` lists them with their `gapSteps`, `open=true` leaves out both completed states, and `GET /pipeline/runs/{runId}` shows each step's `result` beside its timing. `watch-pipeline` prints a line when there are runs with gaps.
+- **Metrics**: `overview.runs.completedWithGaps`; `metrics/coverage`, per step the runs DONE, PARTIAL, SKIPPED and FAILED, the average coverage and the runs below 1; `metrics/model-failures`, failed calls grouped by step, kind and model. Both read the views `gata_step_result_facts` and `gata_llm_failure_facts` (`claude/metrics.md`).
 - **Filling gaps.** `POST /projects/{projectId}/refresh?fromStep=&mode=FAILED&onlyGaps=true` refreshes only the active runs whose result for `fromStep` is PARTIAL or SKIPPED. Mode FAILED redoes only failed and missing items, so a refresh of a run with three failed chunks makes three model calls, then re-embeds what changed.
 
 ## 7. Errors people read

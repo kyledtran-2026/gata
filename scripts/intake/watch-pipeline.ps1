@@ -12,7 +12,8 @@
   The API key is read from -ApiKey or the GATA_API_KEY environment variable.
   A lease shown in red has run out: the worker holding the run stopped heartbeating, and another
   instance takes the run over on its next poll. "Silent" is the time since an item last finished,
-  for steps that report item progress (300, 320).
+  for steps that report item progress (300, 320). COMPLETED_WITH_GAPS runs are searchable but have
+  a PARTIAL or SKIPPED step; the summary line says how to list them.
 #>
 param(
     [string]$ProjectId,
@@ -43,6 +44,10 @@ while ($true) {
     $states = $summary.states.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }
     Write-Host ("{0}  total={1}  {2}" -f ([datetime]$summary.at).ToLocalTime().ToString("HH:mm:ss"),
         $summary.total, ($states -join "  ")) -ForegroundColor Cyan
+    $gaps = $summary.states.COMPLETED_WITH_GAPS
+    if ($gaps -gt 0) {
+        Write-Host ("{0} completed with gaps: GET /api/v1/pipeline/runs?state=COMPLETED_WITH_GAPS shows their gapSteps" -f $gaps) -ForegroundColor Yellow
+    }
 
     if ($summary.steps.Count -gt 0) {
         $summary.steps | Format-Table -AutoSize `

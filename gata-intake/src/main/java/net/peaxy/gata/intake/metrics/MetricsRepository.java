@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.metrics.Metrics.Bucket;
 import net.peaxy.gata.intake.metrics.Metrics.FailureGroup;
 import net.peaxy.gata.intake.metrics.Metrics.FailureSource;
 import net.peaxy.gata.intake.metrics.Metrics.ItemTotals;
+import net.peaxy.gata.intake.metrics.Metrics.ModelFailureGroup;
 import net.peaxy.gata.intake.metrics.Metrics.ModelUse;
 import net.peaxy.gata.intake.metrics.Metrics.ProjectCounts;
 import net.peaxy.gata.intake.metrics.Metrics.RunOutcome;
@@ -13,6 +14,7 @@ import net.peaxy.gata.intake.metrics.Metrics.RunTotals;
 import net.peaxy.gata.intake.metrics.Metrics.Scope;
 import net.peaxy.gata.intake.metrics.Metrics.SlowRun;
 import net.peaxy.gata.intake.metrics.Metrics.SlowSort;
+import net.peaxy.gata.intake.metrics.Metrics.StepCoverage;
 import net.peaxy.gata.intake.metrics.Metrics.StepMetrics;
 import net.peaxy.gata.intake.metrics.Metrics.ThroughputPoint;
 import org.jspecify.annotations.Nullable;
@@ -51,6 +53,7 @@ public class MetricsRepository {
     static final String OVERVIEW_RUNS = """
             SELECT count(*)                                                          AS started,
                    count(*) FILTER (WHERE f.outcome = 'COMPLETED')                   AS completed,
+                   count(*) FILTER (WHERE f.has_gaps)                                AS completed_with_gaps,
                    count(*) FILTER (WHERE f.outcome = 'FAILED')                      AS failed,
                    count(*) FILTER (WHERE f.outcome = 'OPEN')                        AS open,
                    count(DISTINCT f.document_id)                                     AS documents,
@@ -354,6 +357,62 @@ public class MetricsRepository {
             ORDER BY model_s DESC, i.step, i.item_kind, i.model NULLS LAST
             """;
 
+    // ---------------------------------------------------------------- coverage
+
+    /**
+     * Step results of the runs created in the period, by step. avg(coverage) skips the NULL of steps
+     * without items, so a step without items has a NULL average rather than 0.
+     */
+    static final String COVERAGE = """
+            SELECT r.step, r.step_code,
+                   count(*)                                                  AS results,
+                   count(*) FILTER (WHERE r.status = 'DONE')                 AS done,
+                   count(*) FILTER (WHERE r.status = 'PARTIAL')              AS partial,
+                   count(*) FILTER (WHERE r.status = 'SKIPPED')              AS skipped,
+                   count(*) FILTER (WHERE r.status = 'FAILED')               AS failed,
+                   round(avg(r.coverage), 4)                                 AS avg_coverage,
+                   count(*) FILTER (WHERE r.coverage < 1)                    AS below_full,
+                   count(r.coverage)                                         AS with_coverage,
+                   coalesce(sum(r.items_total), 0)                           AS items_total,
+                   coalesce(sum(r.items_ok), 0)                              AS items_ok,
+                   coalesce(sum(r.items_failed), 0)                          AS items_failed,
+                   coalesce(sum(r.items_skipped), 0)                         AS items_skipped,
+                   round(sum(r.items_ok)::numeric
+                         / nullif(sum(r.items_total - r.items_skipped), 0), 4) AS item_coverage
+            FROM gata_step_result_facts r
+            WHERE r.run_created >= :from AND r.run_created < :to
+              AND (CAST(:customerId AS uuid) IS NULL OR r.customer_id = :customerId)
+              AND (CAST(:projectId AS uuid) IS NULL OR r.project_id = :projectId)
+            GROUP BY r.step, r.step_code
+            ORDER BY r.step
+            """;
+
+    // ---------------------------------------------------------------- model failures
+
+    /**
+     * Failed calls written in the period, grouped by step, kind and model. The total over every
+     * group comes with each row (a window over the grouped rows), so the share needs no second query.
+     */
+    static final String MODEL_FAILURES = """
+            SELECT f.step, f.step_code, f.kind, f.model,
+                   count(*)                                                       AS calls,
+                   sum(count(*)) OVER ()                                          AS total,
+                   count(DISTINCT f.run_id::text || ' ' || f.item_key)            AS items,
+                   count(DISTINCT f.run_id)                                       AS runs,
+                   count(DISTINCT f.document_id)                                  AS documents,
+                   round(percentile_cont(0.5) WITHIN GROUP (ORDER BY f.duration_ms::float8))::bigint AS p50_ms,
+                   min(f.created)                                                 AS first_seen,
+                   max(f.created)                                                 AS last_seen
+            FROM gata_llm_failure_facts f
+            WHERE f.created >= :from AND f.created < :to
+              AND (CAST(:customerId AS uuid) IS NULL OR f.customer_id = :customerId)
+              AND (CAST(:projectId AS uuid) IS NULL OR f.project_id = :projectId)
+              AND (CAST(:step AS integer) IS NULL OR f.step = :step)
+            GROUP BY f.step, f.step_code, f.kind, f.model
+            ORDER BY calls DESC, f.step, f.kind, f.model
+            LIMIT :limit
+            """;
+
     private final JdbcClient jdbc;
 
     public MetricsRepository(JdbcClient jdbc) {
@@ -366,7 +425,8 @@ public class MetricsRepository {
         return jdbc.sql(OVERVIEW_RUNS).params(params(scope)).query((rs, n) -> {
             int completed = rs.getInt("completed");
             int failed = rs.getInt("failed");
-            RunTotals totals = new RunTotals(rs.getInt("started"), completed, failed, rs.getInt("open"),
+            RunTotals totals = new RunTotals(rs.getInt("started"), completed, rs.getInt("completed_with_gaps"),
+                    failed, rs.getInt("open"),
                     Metrics.percentOrNull(completed, completed + failed), rs.getInt("documents"),
                     rs.getLong("bytes"), rs.getLong("pages"), rs.getLong("chunks"));
             RunTimes times = new RunTimes(completed, nullableLong(rs, "p50_s"), nullableLong(rs, "p95_s"),
@@ -498,6 +558,43 @@ public class MetricsRepository {
                         rs.getInt("model_calls"), rs.getInt("failed"), rs.getLong("model_s"),
                         nullableLong(rs, "p50_ms"), nullableLong(rs, "p95_ms"), nullableLong(rs, "output_tokens")))
                 .list();
+    }
+
+    public List<StepCoverage> coverage(Scope scope) {
+        return jdbc.sql(COVERAGE).params(params(scope))
+                .query((rs, n) -> new StepCoverage(rs.getInt("step"), rs.getString("step_code"), rs.getInt("results"),
+                        rs.getInt("done"), rs.getInt("partial"), rs.getInt("skipped"), rs.getInt("failed"),
+                        rs.getBigDecimal("avg_coverage"), rs.getInt("below_full"),
+                        Metrics.percentOrNull(rs.getInt("below_full"), rs.getInt("with_coverage")),
+                        rs.getLong("items_total"), rs.getLong("items_ok"), rs.getLong("items_failed"),
+                        rs.getLong("items_skipped"), rs.getBigDecimal("item_coverage")))
+                .list();
+    }
+
+    /** The top failure groups and the number of calls they were ranked from. */
+    public RankedModelFailures modelFailures(Scope scope, @Nullable Integer step, int limit) {
+        Map<String, Object> params = params(scope);
+        params.put("step", step);
+        params.put("limit", limit);
+        long[] total = {0};
+        List<ModelFailureGroup> groups = jdbc.sql(MODEL_FAILURES).params(params).query((rs, n) -> {
+            total[0] = rs.getLong("total");
+            int calls = rs.getInt("calls");
+            return new ModelFailureGroup(rs.getInt("step"), rs.getString("step_code"), rs.getString("kind"),
+                    rs.getString("model"), calls, BigDecimal.ZERO, rs.getInt("items"), rs.getInt("runs"),
+                    rs.getInt("documents"), nullableLong(rs, "p50_ms"), instant(rs, "first_seen"),
+                    instant(rs, "last_seen"));
+        }).list();
+        // As in failures(): the share needs the total, which arrives with every row.
+        List<ModelFailureGroup> shared = groups.stream()
+                .map(g -> new ModelFailureGroup(g.step(), g.stepCode(), g.kind(), g.model(), g.calls(),
+                        Metrics.percent(g.calls(), total[0]), g.items(), g.runs(), g.documents(), g.p50Ms(),
+                        g.firstSeen(), g.lastSeen()))
+                .toList();
+        return new RankedModelFailures((int) total[0], shared);
+    }
+
+    public record RankedModelFailures(int calls, List<ModelFailureGroup> groups) {
     }
 
     // ---------------------------------------------------------------- helpers
