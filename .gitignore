@@ -34,3 +34,6 @@ build/
 /deploy/.env
 /deploy/releases/
 /ScratchPad.txt
+
+
+/scripts/gata-in.toml

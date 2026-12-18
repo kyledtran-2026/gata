@@ -1,0 +1,32 @@
+# gata-in settings. Copy to:
+#   Windows:  %APPDATA%\gata\gata-in.toml
+#   Linux:    ~/.config/gata/gata-in.toml
+# or point GATA_IN_CONFIG at another file.
+#
+# A flag (--base-url, --api-key, --profile) beats an environment variable (GATA_BASE_URL,
+# GATA_API_KEY, GATA_PROFILE), which beats the profile here. `gata-in config show` shows the result.
+
+default-profile = "local"
+
+[profiles.local]
+base-url = "http://localhost:8908"
+api-key = "change-me"
+
+[profiles.govcloud]
+base-url = "https://gata-in.example.gov"
+# No api-key here: set GATA_API_KEY in the shell, so the key is not in a file.
+
+# Named upload sets for `gata-in documents upload --set NAME`.
+[uploads.awe]
+customer = "<customer_name>"
+customer-descr = "<customer_description>"
+project = "<name_of_project>"
+files = ["<location_of_files>"]
+
+[uploads.awe-test]
+customer = "<customer_name>"
+project = "<name_of_project>"
+files = [
+    "<file1>",
+    "<file2>",
+]

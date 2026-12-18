@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gata-in"
+version = "0.1.0"
+description = "GATA-IN command-line tool"
+requires-python = ">=3.11"
+# Standard library only, so it also runs on machines with no package index.
+dependencies = []
+
+[project.scripts]
+gata-in = "gata_in.main:main"
+
+[tool.setuptools.packages.find]
+include = ["gata_in*"]
