@@ -20,8 +20,9 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * Refreshes: re-running finished runs from a step.
  *
  * <pre>
- * POST /api/v1/runs/{runId}/refresh?fromStep=25&amp;mode=STALE
- * POST /api/v1/projects/{projectId}/refresh?fromStep=60&amp;mode=STALE
+ * POST /api/v1/runs/{runId}/refresh?fromStep=300&amp;mode=STALE
+ * POST /api/v1/projects/{projectId}/refresh?fromStep=600&amp;mode=STALE
+ * POST /api/v1/projects/{projectId}/refresh?fromStep=600&amp;mode=FAILED&amp;onlyGaps=true
  * </pre>
  *
  * <p>A run refresh re-runs a DONE or FAILED run from {@code fromStep} with its document type's
@@ -35,6 +36,8 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * with the runs requested and the documents skipped, each with its reason; 404 for an unknown
  * project; 400 for a mode or step no run could take. A run being worked on is skipped, not an
  * error, so the call can be repeated once it finishes and picks up only what was skipped.
+ * {@code onlyGaps=true} takes only the runs whose result for {@code fromStep} is PARTIAL or
+ * SKIPPED; with mode FAILED that redoes just the items still failed.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -58,7 +61,8 @@ public class RunRefreshController {
     @PostMapping("/projects/{projectId}/refresh")
     public ResponseEntity<ProjectRefresh> refreshProject(@PathVariable UUID projectId,
                                                          @RequestParam int fromStep,
-                                                         @RequestParam(defaultValue = "STALE") Refresh.Mode mode) {
-        return ResponseEntity.accepted().body(service.refreshProject(projectId, fromStep, mode));
+                                                         @RequestParam(defaultValue = "STALE") Refresh.Mode mode,
+                                                         @RequestParam(defaultValue = "false") boolean onlyGaps) {
+        return ResponseEntity.accepted().body(service.refreshProject(projectId, fromStep, mode, onlyGaps));
     }
 }

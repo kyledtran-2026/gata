@@ -20,7 +20,7 @@ In IntelliJ, run `GataIntakeApplication` from module `gata-intake` with working 
 
 ## 1. Reset
 
-The reset empties the MinIO bucket, drops every object in the database, and runs the Flyway migrations again (V1_01 to V1_28), so GATA starts as on a fresh install. It runs only when all three hold:
+The reset empties the MinIO bucket, drops every object in the database, and runs the Flyway migrations again (V1_01 to V1_10, then the repeatable `R__views.sql`), so GATA starts as on a fresh install. The versioned migrations are a baseline for an empty database: they create every object without `IF NOT EXISTS`, so they are never applied over an existing schema. It runs only when all three hold:
 
 | Setting | Where |
 |---|---|
@@ -38,7 +38,7 @@ The reset empties the MinIO bucket, drops every object in the database, and runs
 4. Start GATA once. The log shows, in this order:
    ```
    gata.dev.reset: deleted N objects from bucket gata; dropping every object in schema(s) public
-   Successfully applied N migrations to schema "public", now at version v1.28
+   Successfully applied N migrations to schema "public", now at version v1.10
    Registered embedding space 1 (...) as ACTIVE: ... canaries
    Canary check REGISTER of embedding space 1 (...): passed
    Ingestion worker <host>-xxxxxxxx started; handlers for steps [...]
@@ -46,7 +46,9 @@ The reset empties the MinIO bucket, drops every object in the database, and runs
    If it stops with `gata.dev.reset empties bucket ... allowed only with gata.objectstore.create-bucket=true`, add `OBJECTSTORE_CREATE_BUCKET=true` to `deploy/.env` and start again.
 5. **Set `GATA_DEV_RESET=false` right away.** Every start with `true` wipes everything again.
 
-The first space registered on an empty database becomes ACTIVE by itself, so searches work as soon as documents reach step 70.
+The first space registered on an empty database becomes ACTIVE by itself, so searches work as soon as documents reach step 700.
+
+Step ids leave gaps and their hundreds digit is the phase: 100 upload, 200 MinerU parse, 210 authored-file parse, 300 image descriptions, 310 table page re-reads, 320 table extraction, 400 chunking, 500 context lines, 600 questions, 700 embedding, 1000 completed. `gata_ingestion_steps` lists them, and `gata_map_ingestion_steps` gives each document type its steps and which of them are optional.
 
 ## 2. Shell setup
 
@@ -90,7 +92,7 @@ curl -s -H "$H" $GATA/api/v1/customers/$CUSTOMER_ID/projects | jq '.[] | {id, na
 
 ## 5. Project ingestion settings (optional)
 
-With no settings, step 30 picks the best-scoring extraction profile for each document, and runs go straight through to step 100.
+With no settings, step 400 picks the best-scoring extraction profile for each document, and runs go straight through to step 1000.
 
 ```bash
 # Built-in extraction profiles
@@ -100,8 +102,8 @@ curl -s -H "$H" $GATA/api/v1/extraction-profiles | jq '.[] | {id, name, version,
 curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":null,"candidateProfileIds":["<profile-id>"]}' \
   $GATA/api/v1/projects/$PROJECT_ID/ingestion-settings | jq
 
-# Or stop every run after MinerU (step 20) to look at the parse before spending model calls
-curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":20,"candidateProfileIds":[]}' \
+# Or stop every run after MinerU (step 200) to look at the parse before spending model calls
+curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":200,"candidateProfileIds":[]}' \
   $GATA/api/v1/projects/$PROJECT_ID/ingestion-settings | jq
 ```
 
@@ -136,7 +138,7 @@ for f in C:/gata/docs/*.{pdf,docx,pptx,html,md,txt,csv,xlsx}; do
 done
 ```
 
-Accepted types: pdf, png, jpg, jpeg, doc, docx, ppt, pptx, odt, odp, rtf, epub, html, htm (MinerU, step 20), and md, markdown, txt, csv, tsv, xlsx, xls (GATA, step 21).
+Accepted types: pdf, png, jpg, jpeg, doc, docx, ppt, pptx, odt, odp, rtf, epub, html, htm (MinerU, step 200), and md, markdown, txt, csv, tsv, xlsx, xls (GATA, step 210).
 
 ## 7. Status
 
@@ -177,7 +179,7 @@ done
 
 From PowerShell, `scripts/watch-pipeline.ps1` shows the same as tables.
 
-A run is finished when its state is `COMPLETED` (step 100). Searches find a document once its run is completed: that run becomes the document's active run.
+A run is finished when its state is `COMPLETED` or `COMPLETED_WITH_GAPS` (step 1000). Searches find a document once its run is completed: that run becomes the document's active run. `COMPLETED_WITH_GAPS` means an optional step left items failed (PARTIAL) or could not run (SKIPPED); section 14 says how to read and fill the gaps.
 
 ## 8. Search
 
@@ -215,17 +217,21 @@ curl -s -X POST -H "$H" $GATA/api/v1/runs/$RUN_ID/retrigger | jq '{currentStep, 
 
 # Finished run: run again from a step. FAILED redoes only failed or missing model results,
 # STALE those from another model or prompt version, ALL every one.
-curl -s -X POST -H "$H" "$GATA/api/v1/runs/$RUN_ID/refresh?fromStep=27&mode=FAILED" | jq '{currentStep, stepStatus}'
+curl -s -X POST -H "$H" "$GATA/api/v1/runs/$RUN_ID/refresh?fromStep=320&mode=FAILED" | jq '{currentStep, stepStatus}'
 
 # The same for every document of the project
-curl -s -X POST -H "$H" "$GATA/api/v1/projects/$PROJECT_ID/refresh?fromStep=60&mode=STALE" | jq
+curl -s -X POST -H "$H" "$GATA/api/v1/projects/$PROJECT_ID/refresh?fromStep=600&mode=STALE" | jq
+
+# Only the runs with a gap at step 600 (PARTIAL or SKIPPED), redoing only what is still failed
+curl -s -X POST -H "$H" "$GATA/api/v1/projects/$PROJECT_ID/refresh?fromStep=600&mode=FAILED&onlyGaps=true" \
+  | jq '{requested: [.requested[].document], skipped: [.skipped[] | {document, reason}]}'
 
 # HELD runs: release one, or the whole project (which also removes the project's hold)
 curl -s -X POST -H "$H" $GATA/api/v1/runs/$RUN_ID/release | jq '{currentStep, stepStatus}'
 curl -s -X POST -H "$H" $GATA/api/v1/projects/$PROJECT_ID/ingestion/release | jq
 ```
 
-To find out why a run failed before retriggering it, see section 13.
+To find out why a run failed before retriggering it, see section 13; for gaps and failed model calls, section 14.
 
 ## 10. Evaluate retrieval
 
@@ -366,21 +372,21 @@ A key sees only the runs of its own customer or project, so a run missing from t
 
 ### How MinerU failures end a run
 
-Step 20 maps every MinerU failure to one of four kinds (`MineruException`), and the kind decides whether the worker tries again:
+Step 200 maps every MinerU failure to one of four kinds (`MineruException`), and the kind decides whether the worker tries again:
 
 | Kind | Cause | What the worker does |
 |---|---|---|
-| `Unavailable` | Connection error, timeout, HTTP 5xx or 429, no healthy instance | Tries again after a delay; after `gata.worker.max-attempts` the run is FAILED with `Gave up after N attempts: ...` |
+| `Unavailable` | Connection error, timeout, HTTP 5xx or 429, no healthy instance | Tries again after a delay; after `gata.worker.max-attempts` the run is FAILED with `Gave up after N attempts over <time>: ...` |
 | `TaskLost` | MinerU no longer knows the task (restart, expiry) or it passed `gata.mineru.task-timeout` | Submits the document again |
 | `TaskFailed` | MinerU reports that the parse failed | FAILED at once: trying the same document again gives the same answer until the cause is fixed |
 | `Protocol` | Unexpected response, usually a version or configuration mismatch | FAILED at once |
 
-After fixing the cause, continue the run from step 20 with `POST /api/v1/runs/{runId}/retrigger` (section 9).
+After fixing the cause, continue the run from step 200 with `POST /api/v1/runs/{runId}/retrigger` (section 9).
 
 ### `No healthy MinerU instance among [http://...]`
 
 ```
-Gave up after 3 attempts: No healthy MinerU instance among [http://mineru-api-gata:8002]
+Gave up after 3 attempts over 4 min 12 s: No healthy MinerU instance among [http://mineru-api-gata:8002]
 ```
 
 Before each submission GATA calls `GET /v1/health` on every URL in `GATA_MINERU_INSTANCES`, allowing `gata.mineru.health-timeout` (3 s), and counts an instance only if it answers 200. None did, so the step failed as `Unavailable` until its attempts ran out.
@@ -434,3 +440,83 @@ docker exec mineru-api-gata nvidia-smi       # the container sees the GPU
 | Compute capability, FlashInfer or kernel errors | GPU too old for the image's vLLM build | A newer GPU, or the `basic` tier |
 
 To confirm that vLLM is the problem rather than the document, set `MINERU_TIER=basic` in `deploy/.env` (small models only, no VLM), run `docker compose -f deploy/compose.yaml --profile mineru up -d`, and retrigger. A run that parses at `basic` has a GPU problem at `standard`. `basic` reads complex layouts less well, so return to `standard` once the GPU is fixed.
+
+### `Gave up after N attempts over <time>: ...`
+
+The step hit a server problem on every attempt (`StepResult.Retry`): the model server or MinerU down, HTTP 5xx or 429, `gata.llm.items.max-consecutive-timeouts` items in a row timing out, an object store error. `N` is `gata.worker.max-attempts`; the time runs from the first attempt's start to now, backoff waits included, so it says how long the run was kept trying. The rest of the message is the last attempt's reason and names the item it stopped on (`chunk 42 "3.2 Hydraulic reservoir" [<chunk id>]: ...`). Optional steps fail the run this way too: a server problem is not the document's. Fix the server, then retrigger.
+
+A run whose worker kept dying mid-step fails with `Step N did not finish after M attempts over <time>` instead; its attempts show as `LEASE_LOST`.
+
+## 14. Step results, failed model calls, and gaps
+
+### Required and optional steps
+
+Each document type marks some of its steps optional (`gata_map_ingestion_steps.optional_steps`): for a PDF, image descriptions (300), table page re-reads (310), table descriptions (320), context lines (500) and questions (600). Parsing, chunking and embedding are always required. What a step's outcome does to the run:
+
+| Step returns | Required step | Optional step |
+|---|---|---|
+| Done, every item OK | DONE, run goes on | DONE, run goes on |
+| Done, some items failed | PARTIAL, run goes on | PARTIAL, run goes on |
+| A server problem (Retry) | tried again, then the run FAILED | the same |
+| A problem of this document (Fail) | the run FAILED | SKIPPED, run goes on |
+
+One item timing out is that item's failure; `gata.llm.items.max-consecutive-timeouts` (default 3) in a row is a server problem.
+
+### Reading where a run stands
+
+```bash
+# Completeness and every step's result: counts, coverage, the first error of a PARTIAL step
+curl -s -H "$H" $GATA/api/v1/runs/$RUN_ID \
+  | jq '{completeness, results: [.results[] | {step, stepCode, status, itemsTotal, itemsOk, itemsFailed, itemsSkipped, coverage, error}]}'
+
+# Runs with gaps, and which steps
+curl -s -H "$H" "$GATA/api/v1/pipeline/runs?state=COMPLETED_WITH_GAPS&projectId=$PROJECT_ID" \
+  | jq -r '.[] | [.document, (.gapSteps | map(tostring) | join(",")), .runId] | @tsv'
+
+# Coverage per step over the project's runs of the last 7 days
+curl -s -H "$H" "$GATA/api/v1/metrics/coverage?projectId=$PROJECT_ID" \
+  | jq -r '.steps[] | [.step, .stepCode, .done, .partial, .skipped, .failed, .avgCoverage, .belowFull] | @tsv'
+```
+
+Coverage is items OK of the items the step meant to process: chunks too short for questions or images too small to describe are skipped on purpose, not gaps. `GET /api/v1/pipeline/runs/{runId}` shows the same result per step beside its timing.
+
+### Failed model calls
+
+Every call that failed for an item is kept, with the request exactly as sent and what came back, until the item succeeds:
+
+```bash
+# The run's failed calls, without request and response
+curl -s -H "$H" "$GATA/api/v1/runs/$RUN_ID/llm-failures?step=600" \
+  | jq -r '.[] | [.callNo, .kind, .model, .itemLabel, .error[0:80]] | @tsv'
+
+# One in full, and its request ready to send to any OpenAI-compatible server
+FAILURE_ID=$(curl -s -H "$H" "$GATA/api/v1/runs/$RUN_ID/llm-failures?step=600" | jq -r '.[0].id')
+curl -s -H "$H" $GATA/api/v1/runs/$RUN_ID/llm-failures/$FAILURE_ID \
+  | jq '{kind: .failure.kind, error: .failure.error, finishReason: .response.finishReason, tokens: .response.completionTokens}'
+curl -s -H "$H" "$GATA/api/v1/runs/$RUN_ID/llm-failures/$FAILURE_ID/request?model=qwen3-14b" > /tmp/request.json
+curl -s -H "$J" -d @/tmp/request.json http://localhost:8080/v1/chat/completions | jq '.choices[0].finish_reason'
+
+# Across the project: what fails most, by step, kind and model
+curl -s -H "$H" "$GATA/api/v1/metrics/model-failures?projectId=$PROJECT_ID" \
+  | jq -r '.groups[] | [.step, .kind, .model, .calls, .items] | @tsv'
+```
+
+| Kind | Meaning | Usual fix |
+|---|---|---|
+| `TRUNCATED` | Cut off at max_tokens, also after the retry with another seed: a repetition loop or a limit too low | Another model or quantization, or a higher max-tokens for the step |
+| `INVALID_JSON` | The answer does not parse as the response schema | A server that enforces `response_format`, or another model |
+| `NO_USABLE_ANSWER` | Valid JSON the step could not use (no question, no rows) | Look at the response; often the prompt or the item |
+| `REJECTED` | A 4xx, or an empty answer | The request: context too long, image too large, model name |
+| `TIMED_OUT` | GATA's request timeout or a gateway's 504 | Raise the gateway's or GATA's timeout above what the items need |
+
+`scripts/intake/replay-llm-failures.ps1` sends a project's or run's failed requests to another server or model and prints, per failure, the original kind against what the target returned, to try a model on exactly the items that failed before switching to it.
+
+### Filling gaps
+
+Once the cause is fixed, refresh only the runs with a gap at the step, in FAILED mode: only the items still failed get model calls, and the later steps rebuild what those change (chunks with new descriptions, vectors of changed chunks and new questions).
+
+```powershell
+.\scripts\intake\fill-gaps.ps1 -ProjectId $PROJECT_ID -Step 600 -Wait     # ./scripts/intake/fill-gaps.sh on Ubuntu
+```
+
+It calls `POST /projects/{projectId}/refresh?fromStep=600&mode=FAILED&onlyGaps=true` (section 9) and, with `-Wait`, prints each run's new completeness and result for the step. A run keeps its data searchable while the refresh runs. Fill from the earliest step with gaps first: a refresh from 320 runs 600 again for the same runs.

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion;
 
+import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -41,8 +42,15 @@ public class RunRefreshRepository {
         }
     }
 
-    /** A document of a project, with the completed run retrieval uses; null when it has none yet. */
-    public record ProjectDocument(UUID documentId, String filename, @Nullable UUID activeRunId) {
+    /**
+     * A document of a project, with the completed run retrieval uses.
+     *
+     * @param activeRunId null when the document has no completed run yet
+     * @param result      the active run's result for the step the refresh starts from; null when
+     *                    there is no active run or the step has no result (not in its step list)
+     */
+    public record ProjectDocument(UUID documentId, String filename, @Nullable UUID activeRunId,
+                                  RunStepResult.@Nullable Status result) {
     }
 
     /**
@@ -129,17 +137,27 @@ public class RunRefreshRepository {
                 .single() == 1;
     }
 
-    /** The project's documents with their active runs, by file name. */
-    public List<ProjectDocument> projectDocuments(UUID projectId) {
+    /**
+     * The project's documents with their active runs, by file name, and each active run's result
+     * for {@code step}, so a refresh that fills gaps can pick the runs without a query per document.
+     */
+    public List<ProjectDocument> projectDocuments(UUID projectId, int step) {
         return jdbc.sql("""
-                        SELECT id, original_filename, active_run_id
-                        FROM gata_documents
-                        WHERE project_id = :projectId
-                        ORDER BY lower(original_filename)
+                        SELECT d.id, d.original_filename, d.active_run_id, res.status
+                        FROM gata_documents d
+                        LEFT JOIN gata_run_step_results res
+                               ON res.ingestion_run_id = d.active_run_id AND res.step = :step
+                        WHERE d.project_id = :projectId
+                        ORDER BY lower(d.original_filename)
                         """)
                 .param("projectId", projectId)
-                .query((rs, n) -> new ProjectDocument(rs.getObject("id", UUID.class), rs.getString("original_filename"),
-                        rs.getObject("active_run_id", UUID.class)))
+                .param("step", step)
+                .query((rs, n) -> {
+                    String status = rs.getString("status");
+                    return new ProjectDocument(rs.getObject("id", UUID.class), rs.getString("original_filename"),
+                            rs.getObject("active_run_id", UUID.class),
+                            status == null ? null : RunStepResult.Status.valueOf(status));
+                })
                 .list();
     }
 

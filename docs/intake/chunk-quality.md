@@ -1,16 +1,16 @@
 # Chunk quality
 
-What GATA does to a document's text and structure, beyond packing chunks ([chunking.md](chunking.md)), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Five parts:
+What GATA does to a document's text and structure, beyond packing chunks (`claude/chunking.md`), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Five parts:
 
 | Part | Problem it solves | Where |
 |---|---|---|
 | Split-word repair | Words broken by a line-end hyphen ("STA-TOR") are missed by vectors and the keyword index | `TextRepair` in `StructureBuilder.build`, model decisions by `SplitWordJudge` |
-| Cross-references | "perform 6-4.2", "see Table 7-8" are plain text, so GATA-CHAT cannot fetch the target | `ReferenceFinder`, step 30 |
+| Cross-references | "perform 6-4.2", "see Table 7-8" are plain text, so GATA-CHAT cannot fetch the target | `ReferenceFinder`, step 400 |
 | Section names | Bound-in vendor manuals have headings that are only a label ("APPENDIX K"), so their chunks compete with every other "Removal" | `SectionNamer` in `StructureBuilder.build` |
-| Section tree | A hit can be expanded to its whole procedure or its parent | `SectionRows`, step 30 |
-| Context lines | Chunks deep in a long procedure don't say what they are about | Step 50, off by default |
+| Section tree | A hit can be expanded to its whole procedure or its parent | `SectionRows`, step 400 |
+| Context lines | Chunks deep in a long procedure don't say what they are about | Step 500, off by default |
 
-The repair and the naming run inside `StructureBuilder.build`, so steps 25, 27 and 30 all see the same text and headings.
+The repair and the naming run inside `StructureBuilder.build`, so steps 300, 320 and 400 all see the same text and headings.
 
 ## Split-word repair
 
@@ -33,15 +33,15 @@ The repair and the naming run inside `StructureBuilder.build`, so steps 25, 27 a
 - **What is repaired.** Prose, admonitions, list items, captions, footnotes, figure text, contents entries and section titles. Table cells count toward the vocabulary but are not changed, because a cell is a value, not running text. Code and equations are neither read nor changed.
 - **What a repair does.** It removes the hyphen and the space after it. Letters never change.
 
-Step 30 replaces the run's rows in `gata_run_split_words` (`V1_24__split-words.sql`) on every attempt: one row per form, with decision, rule, counts and element indexes, so a reviewer sees what was joined, kept and left open. Step 30's details carry the counts as `splitWords`.
+Step 400 replaces the run's rows in `gata_run_split_words` (`V1_08__chunks.sql`) on every attempt: one row per form, with decision, rule, counts and element indexes, so a reviewer sees what was joined, kept and left open. Step 400's details carry the counts as `splitWords`.
 
 ### Model and reviewer decisions
 
-A decision belongs to the project, not to a run: a form is judged once and every document of the project gets the same answer. Decisions are stored in `gata_split_word_decisions` (`V1_25__split-word-decisions.sql`): project, form key, JOIN or KEEP, source `MODEL` or `REVIEWER`, and the model and prompt version of a model decision.
+A decision belongs to the project, not to a run: a form is judged once and every document of the project gets the same answer. Decisions are stored in `gata_split_word_decisions` (`V1_08__chunks.sql`): project, form key, JOIN or KEEP, source `MODEL` or `REVIEWER`, and the model and prompt version of a model decision.
 
 - **Model.** `SplitWordJudge` asks the chat model about a batch of forms in one call. For each form it shows the form, its joined spelling, how often each is printed in the project, and a few sentences around it from the project's active chunks. The response schema allows exactly one `{id, broken}` per form, so the model writes no free text. An answer for an unknown id, a second answer for a form, or a form left out keeps that form open. A call cut off at its token limit is retried once with another seed. The prompt says to answer false when unsure, so a doubtful form stays hyphenated.
 - **Reviewer.** A reviewer's decision replaces a model's and may overturn a vocabulary decision. Deleting it gives the form back to the rules.
-- **Applying.** Step 30 loads the project's decisions and passes them to `TextRepair`. They take effect at the next run of step 30, for example `POST /api/v1/projects/{projectId}/refresh?fromStep=30&mode=STALE`.
+- **Applying.** Step 400 loads the project's decisions and passes them to `TextRepair`. They take effect at the next run of step 400, for example `POST /api/v1/projects/{projectId}/refresh?fromStep=400&mode=STALE`.
 
 | Endpoint | Does |
 |---|---|
@@ -56,11 +56,11 @@ Settings `gata.split-words.*`: `batch-size` (20), `max-tokens` (4096, reasoning 
 
 ## Cross-references
 
-Step 30 finds the references in each chunk's text with `ReferenceFinder` and stores them in `gata_chunk_references` (`V1_26__chunk-references.sql`): chunk, kind, label, and the target within the document.
+Step 400 finds the references in each chunk's text with `ReferenceFinder` and stores them in `gata_chunk_references` (`V1_08__chunks.sql`): chunk, kind, label, and the target within the document.
 
 - **Tables and figures** by caption label ("Table 7-8", "Figure FO-45, Sheet 3"), resolved to the first table or figure with that label and sheet: its section (`target_section_no`, the same number as `gata_chunks.section_no`) and first element (`target_element_index`).
 - **Sections** by number ("6-4.2", "B-3", "4.2.1"). A number is taken after a cue word (paragraph, para., section, see, refer to, per, perform, IAW, in accordance with), or when it has a dash and is a section number of the document, which also catches the second number of "paragraphs 6-4.2 and 6-4.3". A dotted number without a dash needs a cue. A number after "page" is a page label, a number inside a table or figure label belongs to the label, and a section's reference to itself is left out. Thread sizes ("10-32"), values ("2.3 mm"), part numbers and dates are not taken.
-- **Documents** by identifiers shaped like the document's own printed id: for "SG818-SZ-MMM-030", any "SG818-SZ-MMM-" with three digits. Step 30 stores each run's printed id in `gata_ingestion_runs.printed_document_id`. The view `gata_chunk_reference_targets` resolves a document reference at read time to the one other document of the project whose active run prints that id, so a volume ingested later resolves without re-chunking. Two documents printing the same id leave it unresolved.
+- **Documents** by identifiers shaped like the document's own printed id: for "SG818-SZ-MMM-030", any "SG818-SZ-MMM-" with three digits. Step 400 stores each run's printed id in `gata_ingestion_runs.printed_document_id`. The view `gata_chunk_reference_targets` resolves a document reference at read time to the one other document of the project whose active run prints that id, so a volume ingested later resolves without re-chunking. Two documents printing the same id leave it unresolved.
 - A reference that does not resolve keeps its label with no target ("paragraph 7-1.3" of another volume).
 
 | Endpoint | Does |
@@ -68,7 +68,7 @@ Step 30 finds the references in each chunk's text with `ReferenceFinder` and sto
 | `GET /api/v1/chunks/{chunkId}/references` | A chunk's references with their targets |
 | `GET /api/v1/runs/{runId}/references?top=` | Counts per kind, resolved and not, with the labels most often left unresolved |
 
-Step 30's details carry the counts as `references`.
+Step 400's details carry the counts as `references`.
 
 ## Section names
 
@@ -77,11 +77,11 @@ Step 30's details carry the counts as `references`.
 1. **Contents.** A contents line for the same label and number in the front matter: contents entries, paragraphs and list items outside any chapter or appendix, so a bound-in manual's own contents is not read. Also a heading elsewhere with the same kind and number and a title, which is what MinerU makes of a contents line it read as a title. Leaders and page references are removed. A bare number after a single space is kept, because it can be part of a name ("ControlLogix 5580"). A label alone on its line takes the next line.
 2. **Running header.** The page header printed most often on the section's pages, on at least 30% of them and at least 2 pages, that is neither the document id nor printed on more than half of all pages. Headers are compared without page numbers.
 
-Sections ("SECTION II") are not named, because their numbers restart in every chapter. The heading becomes label plus name, so the name reaches every chunk's breadcrumb and vector. The `synthetic` flag still says whether MinerU delivered the heading. Each naming is a `SECTION_NAMED` diagnostic, shown by the extraction preview and listed in step 30's details as `sectionsNamed`.
+Sections ("SECTION II") are not named, because their numbers restart in every chapter. The heading becomes label plus name, so the name reaches every chunk's breadcrumb and vector. The `synthetic` flag still says whether MinerU delivered the heading. Each naming is a `SECTION_NAMED` diagnostic, shown by the extraction preview and listed in step 400's details as `sectionsNamed`.
 
 ## Section tree
 
-Step 30 writes the run's section tree to `gata_sections` (`V1_27__sections.sql`). `SectionRows` builds it from the same `StructuredDocument` the chunker used, one row per entry of `sections()`, so `section_no` is the number the chunks carry. An uploaded image gets the root row alone.
+Step 400 writes the run's section tree to `gata_sections` (`V1_08__chunks.sql`). `SectionRows` builds it from the same `StructuredDocument` the chunker used, one row per entry of `sections()`, so `section_no` is the number the chunks carry. An uploaded image gets the root row alone.
 
 | Columns | Meaning |
 |---|---|
@@ -98,26 +98,27 @@ A small leaf joined with its siblings has no chunks of its own: its text is in t
 | `GET /api/v1/runs/{runId}/sections` | The tree |
 | `GET /api/v1/chunks/{chunkId}/section` | A chunk's section and every section above it, root first |
 
-A retrieval application expands a hit to its section by `first_ordinal`..`last_ordinal`, to its subsections by the subtree range, and to a parent the same way one level up. The release carries the table, so GATA-CHAT expands and cites the same way. Step 30's details carry the count as `sections`.
+A retrieval application expands a hit to its section by `first_ordinal`..`last_ordinal`, to its subsections by the subtree range, and to a parent the same way one level up. The release carries the table, so GATA-CHAT expands and cites the same way. Step 400's details carry the count as `sections`.
 
 ## Context lines
 
-Step 50 (`data_enrichment`) writes one sentence per selected chunk that places it in its document ("Steps 8 to 14 of installing the PME on the LS4 platform") and puts it on its own line at the end of the chunk's header. The header is embedded and keyword-indexed with the text, so the line reaches the vector, the full-text index and step 60's question prompt. Lines are stored in `gata_chunk_contexts` (`V1_28__chunk-contexts.sql`).
+Step 500 (`context_lines`) writes one sentence per selected chunk that places it in its document ("Steps 8 to 14 of installing the PME on the LS4 platform") and puts it on its own line at the end of the chunk's header. The header is embedded and keyword-indexed with the text, so the line reaches the vector, the full-text index and step 600's question prompt. Lines are stored in `gata_chunk_contexts` (`V1_08__chunks.sql`).
 
-- **Off by default.** It costs one chat call per chunk, so it is turned on for a deployment when the evaluation shows misses it would fix and no others getting worse. Turned off, step 50 removes the run's lines and restores the headers.
+- **Off by default.** It costs one chat call per chunk, so it is turned on for a deployment when the evaluation shows misses it would fix and no others getting worse. Turned off, step 500 removes the run's lines and restores the headers.
 - **Prompt** (`ContextPrompt`). The base header (document line and heading path), the opening of the chunk's section when the chunk does not open it, and the chunk's text. The answer is one sentence of at most 40 words, using only what it was shown. A line is rejected when it is shorter than 20 or longer than 400 characters, or when it holds a number that is not in the header, the opening or the text, so a value the model invented never reaches the index.
 - **Plan** (`ContextPlan`). A chunk not selected loses its line. A DONE line is kept unless a refresh says to redo it (STALE: another model or prompt version; ALL: written before the request). A FAILED line is tried again on every execution. The rest get a line.
 - **Reuse.** A chunk whose base header and text (`base_sha256`) match a chunk of an earlier run of the document gets a copy of its line, unless the refresh is ALL. A re-run of an unchanged document therefore makes no chat calls, and its embedded text, vectors and questions stay the same.
-- **Header.** The header becomes the base header plus the line, and `embed_sha256` and `token_count` are recomputed. A changed header deletes the chunk's CONTENT vectors, so step 70 embeds exactly the chunks whose line changed. A line that would take the chunk past the embedding model's input limit is stored as FAILED and the base header is kept.
-- **Errors.** A chat server that is down stops the step with Retry, and stored lines stay. Step details: selected, kept, reused, generated, failed, too long, redone, removed, headers changed, lines, output tokens, model time.
+- **Header.** The header becomes the base header plus the line, and `embed_sha256` and `token_count` are recomputed. A changed header deletes the chunk's CONTENT vectors, so step 700 embeds exactly the chunks whose line changed. A line that would take the chunk past the embedding model's input limit is stored as FAILED and the base header is kept; that is a limit of the chunk, not a failed call, so it leaves no failure record.
+- **Errors.** A chat server that is down stops the step with Retry, stored lines stay, and the error names the chunk it was on. An unusable answer or a call that timed out is that chunk's FAILED line, the step goes on, and its failed calls are kept in `gata_llm_failures` under the chunk until a later line succeeds; `gata.llm.items.max-consecutive-timeouts` chunks in a row timing out stop the step with Retry instead. Step details: selected, kept, reused, generated, failed, timed out, too long, redone, removed, headers changed, lines, output tokens, model time.
+- **Result.** The step reports every chunk as an item: lines DONE are OK, FAILED lines (too long ones included) failed, and chunks the settings leave out skipped. With failed lines the result is PARTIAL; context lines are optional, so the run goes on, and `onlyGaps=true` with mode FAILED redoes only those lines.
 
 Settings `gata.context.*`: `enabled` (false), `kinds` (TEXT; table and figure chunks already carry a model-written description), `min-tokens` (40; a shorter chunk is mostly its heading), `max-tokens` (2048 per call, reasoning included), `max-concurrent-calls` (1, across all runs), `opening-chars` (600).
 
 ## Applying changes to documents already ingested
 
-Every attempt of step 30 rewrites the run's chunks with new ids. A refresh of a run from step 30 therefore loses that run's questions (step 60) and context lines (step 50), and the model makes them again: hours per manual. Reuse looks only at earlier runs of the document.
+Every attempt of step 400 rewrites the run's chunks with new ids. A refresh of a run from step 400 therefore loses that run's questions (step 600) and context lines (step 500), and the model makes them again: hours per manual. Reuse looks only at earlier runs of the document.
 
-To apply chunking changes to an ingested document, upload it again as a new run (`POST …/documents?incrementRun=true`). Its unchanged chunks reuse the earlier run's questions, context lines and vectors, and only changed chunks call a model. A refresh from step 50 or later keeps the chunks, so it keeps everything that is unchanged.
+To apply chunking changes to an ingested document, upload it again as a new run (`POST …/documents?incrementRun=true`). Its unchanged chunks reuse the earlier run's questions, context lines and vectors, and only changed chunks call a model. A refresh from step 500 or later keeps the chunks, so it keeps everything that is unchanged.
 
 ## Measuring
 

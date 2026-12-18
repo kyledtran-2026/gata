@@ -15,7 +15,7 @@ public enum AttemptOutcome {
     RETRY,
     /** A temporary problem at the last allowed attempt; the run is FAILED. */
     GAVE_UP,
-    /** A permanent problem; the run is FAILED. */
+    /** A permanent problem on a required step; the run is FAILED. */
     FAIL,
     /** The worker stopped heartbeating, or another worker took the run over. */
     LEASE_LOST,

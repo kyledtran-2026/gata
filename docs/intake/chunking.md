@@ -1,8 +1,8 @@
 # Chunking and vector storage
 
-How GATA turns a structured document into retrieval chunks (step 30, `data_extraction`) and stores their vectors (step 70, `data_embedding`). Packages `net.peaxy.gata.intake.chunking` and `net.peaxy.gata.intake.embedding`; the embedding spec, query spec, canaries and `EmbeddingClient` are in `net.peaxy.gata.core.embedding`, and fusion (`Rrf`, `Ranking`) in `net.peaxy.gata.core.search` ([modules.md](../modules.md)).
+How GATA turns a structured document into retrieval chunks (step 400, `chunk`) and stores their vectors (step 700, `embed`). Packages `net.peaxy.gata.intake.chunking` and `net.peaxy.gata.intake.embedding`; the embedding spec, query spec, canaries and `EmbeddingClient` are in `net.peaxy.gata.core.embedding`, and fusion (`Rrf`, `Ranking`) in `net.peaxy.gata.core.search` (`claude/modules.md`).
 
-What happens to the text before and around packing (split-word repair, section names, the section tree, cross-references, and step 50's context lines) is in [chunk-quality.md](chunk-quality.md).
+What happens to the text before and around packing (split-word repair, section names, the section tree, cross-references, and step 500's context lines) is in `claude/chunk-quality.md`.
 
 Chunks hold no model-specific data: they are text, location, and a full-text vector. Embeddings live in a separate table keyed by **embedding space**, so the model can change without re-parsing or re-chunking, and pgvector's index limits never shape the chunk schema.
 
@@ -18,7 +18,7 @@ GATA-IN stores document vectors and GATA-CHAT embeds queries against them, so bo
 - **Query spec.** The query template (`Instruct: {instruction}\nQuery:{query}`) and instruction, with their own SHA-256. Qwen3-Embedding takes a one-sentence task instruction on queries and none on documents, so the instruction can change without re-embedding anything; it is versioned by its hash, not by the fingerprint.
 - **Canaries.** 16 fixed texts (10 document texts from real chunks, 6 queries through the query spec) with their reference vectors, stored at registration. A check embeds them again and passes when every cosine is at least `min_canary_cosine` (0.999). Names and fingerprints cannot prove a server returns the same vectors; a different weights file, a quantized build, or a vLLM upgrade changes the numbers without changing a name. The check measures it.
 
-Checks run when GATA-IN starts, at the start of every step 70 attempt and backfill, and in GATA-CHAT when it loads a release or starts. A failed check stops step 70 with a non-retryable error naming the lowest cosine; an unreachable server is a Retry. Every check is recorded in `gata_embedding_checks`.
+Checks run when GATA-IN starts, at the start of every step 700 attempt and backfill, and in GATA-CHAT when it loads a release or starts. A failed check fails step 700 at once, naming the lowest cosine; step 700 is required, so the run is FAILED. An unreachable server is a Retry. Every check is recorded in `gata_embedding_checks`.
 
 Vectors are compared by cosine, never by equality or hash: bf16 results vary slightly with batch makeup.
 
@@ -76,9 +76,9 @@ A profile is rejected when it is saved if its `maxTokens` exceeds the budget of 
 
 **Counting.** `TokenCounter` loads the space's `tokenizer.json` with the DJL HuggingFace tokenizer (`ai.djl.huggingface:tokenizers`), so counts are exact and need neither the network nor the embedding server. Without a tokenizer file it estimates one token per 2.5 characters. That is deliberately pessimistic: technical text full of part numbers and codes ("MS51957-28") splits into many tokens. Every chunk's count is checked against `effectiveMax` before it is stored; a chunk over it is split again.
 
-## Chunks (step 30)
+## Chunks (step 400)
 
-`ChunkingStepHandler` builds the structure with the run's extraction profile, reads stored tables (step 27) and image descriptions (step 25), and writes the run's chunks, with the run's section tree, split words and cross-references ([chunk-quality.md](chunk-quality.md)). Chunking needs no model, so every attempt deletes the run's chunks and writes them again. An uploaded image has no structure and is chunked from its description (*Uploaded images*).
+`ChunkingStepHandler` builds the structure with the run's extraction profile, reads stored tables (step 320) and image descriptions (step 300), and writes the run's chunks, with the run's section tree, split words and cross-references (`claude/chunk-quality.md`). Chunking needs no model, so every attempt deletes the run's chunks and writes them again. An uploaded image has no structure and is chunked from its description (*Uploaded images*).
 
 ### Packing
 
@@ -112,7 +112,7 @@ Every chunk is embedded as `header + "\n\n" + text`. The header is the document 
 
 Table and drawing chunks already name their table, section, and pages, so their header is the document line only.
 
-When context lines are on, step 50 adds one model-written sentence on its own line at the end of the header ([chunk-quality.md](chunk-quality.md)).
+When context lines are on, step 500 adds one model-written sentence on its own line at the end of the header (`claude/chunk-quality.md`).
 
 The header is stored apart from the text, so the retrieval application can show the text alone and the header once per group of results.
 
@@ -124,25 +124,25 @@ The header is stored apart from the text, so the retrieval application can show 
 | `TABLE_DESCRIPTION` | First chunk of `TableRowSerializer`: name, purpose, summary, column meanings |
 | `TABLE_ROWS` | Row chunks of `TableRowSerializer` |
 | `DRAWING` | Chunks of `DrawingTableSerializer` |
-| `FIGURE` | A figure's caption with its step 25 description and callouts, one chunk per figure; the caption line also stays in the text flow. An uploaded image's description |
+| `FIGURE` | A figure's caption with its step 300 description and callouts, one chunk per figure; the caption line also stays in the text flow. An uploaded image's description |
 
 ### Uploaded images
 
-A png or jpg upload skips MinerU: its step list is `{10,25,30,50,60,70,100}`. Step 25 describes the file itself as element 0, and step 30 turns that description into the run's `FIGURE` chunk:
+A png or jpg upload skips MinerU: its step list is `{100,300,400,600,700,1000}`. Step 300 describes the file itself as element 0, and step 400 turns that description into the run's `FIGURE` chunk. For an image the description is the content, so step 300 is required there:
 
 | Field | Value |
 |---|---|
 | `header` | The file name without its extension. An image has no printed id, title, or breadcrumb |
-| `text` | `Image`, then the step 25 title, description, text in the image, and callouts, written by `Chunker.figureText` exactly as for a document's figure, so an uploaded picture and the same picture in a manual match the same words |
+| `text` | `Image`, then the step 300 title, description, text in the image, and callouts, written by `Chunker.figureText` exactly as for a document's figure, so an uploaded picture and the same picture in a manual match the same words |
 | `section_no`, `section_path` | 0 and empty: the root of an empty section tree, stored in `gata_sections` like any run's |
 | `element_indexes` | `{0}`, so `gata_chunk_images` links the chunk to the image as `DESCRIBES` and a hit brings the picture |
 | `first_page_idx`, `last_page_idx`, `page_labels` | 0, 0, and empty: an image has no pages to cite |
 
-A description longer than a chunk is split into several `FIGURE` chunks, each with `{0}`. An image step 25 skipped (`TOO_SMALL`), judged decorative, or failed to describe gets no chunk, as a document's figure would not; the step is done and its details say why (`noChunk`). A `FAILED` refresh from step 25 retries a failed description and runs step 30 again.
+A description longer than a chunk is split into several `FIGURE` chunks, each with `{0}`. An image step 300 skipped (`TOO_SMALL`), judged decorative, or failed to describe gets no chunk, as a document's figure would not; the step is done and its details say why (`noChunk`). A `FAILED` refresh from step 300 retries a failed description and runs step 400 again.
 
-**Profile.** Step 60 reads its question settings from the run's extraction profile, so step 30 records one for an image run: the document's own profile, else the project's only candidate, else built-in `generic` (`ExtractionProfileResolver.forUploadedImage`, source `DEFAULT`). Scoring needs a content list, so a project with several candidates gets `generic` too. The profile's chunking rules size the chunk.
+**Profile.** Step 600 reads its question settings from the run's extraction profile, so step 400 records one for an image run: the document's own profile, else the project's only candidate, else built-in `generic` (`ExtractionProfileResolver.forUploadedImage`, source `DEFAULT`). Scoring needs a content list, so a project with several candidates gets `generic` too. The profile's chunking rules size the chunk.
 
-Step 60 (hypothetical questions) stores the questions each chunk answers in `gata_chunk_questions`, and step 70 embeds them as `QUESTION` vectors of the chunk; [questions.md](questions.md) describes both.
+Step 600 (hypothetical questions) stores the questions each chunk answers in `gata_chunk_questions`, and step 700 embeds them as `QUESTION` vectors of the chunk; `claude/questions.md` describes both.
 
 ### gata_chunks
 
@@ -166,11 +166,13 @@ One row per chunk, keyed by `id` (UUIDv7), with `ingestion_run_id` (`ON DELETE C
 
 Indexes: GIN on `tsv` and a `pg_trgm` GIN on `text`, both `WHERE active`, for keyword search. Full-text search finds words; trigram search finds part numbers and codes that the English parser and embeddings both handle poorly.
 
-## Embeddings (step 70)
+## Embeddings (step 700)
 
-`EmbeddingStepHandler` runs a canary check, then embeds every chunk of the run, and every question step 60 stored for them, into each space that is `ACTIVE` or `BUILDING`, in batches of `gata.llm.embedding.batch-size`, through the space's document template. Questions go through the document template too, not the query template: the query instruction belongs to the project and can change without re-embedding anything. Each returned vector is checked for length and finite values and normalized again, so a server that stops normalizing cannot change what is stored.
+`EmbeddingStepHandler` runs a canary check, then embeds every chunk of the run, and every question step 600 stored for them, into each space that is `ACTIVE` or `BUILDING`, in batches of `gata.llm.embedding.batch-size`, through the space's document template. Questions go through the document template too, not the query template: the query instruction belongs to the project and can change without re-embedding anything. Each returned vector is checked for length and finite values and normalized again, so a server that stops normalizing cannot change what is stored.
 
-**Reuse.** Before calling the model, it copies the vector of any earlier chunk of the same document with the same `embed_sha256` in the same space, and of any earlier question with the same `question_sha256` in the same space, from any document: a vector depends only on its text and the space. A re-run of an unchanged document calls the model only for chunks and questions whose text changed. A refresh that names step 70 skips reuse.
+**Reuse.** Before calling the model, it copies the vector of any earlier chunk of the same document with the same `embed_sha256` in the same space, and of any earlier question with the same `question_sha256` in the same space, from any document: a vector depends only on its text and the space. A re-run of an unchanged document calls the model only for chunks and questions whose text changed. A refresh in ALL mode deletes the run's vectors stored before it was requested and embeds them again without reuse.
+
+**Result.** The step reports its vectors as items, all OK: it finishes only when every chunk and question has its vector, so its result is never PARTIAL. Whatever an optional step before it left out (questions, context lines) is simply not there to embed.
 
 ### gata_chunk_embeddings
 
@@ -211,7 +213,7 @@ WITH hits AS MATERIALIZED (
 SELECT chunk_id, distance FROM hits ORDER BY distance, chunk_id;
 ```
 
-The question search is the same scan with `variant = 'QUESTION'` and `variant_no <= :maxQuestions`. It fetches `question-overfetch` rows per chunk wanted, then keeps each chunk once at its closest question and returns that question's text; [questions.md](questions.md) gives its SQL.
+The question search is the same scan with `variant = 'QUESTION'` and `variant_no <= :maxQuestions`. It fetches `question-overfetch` rows per chunk wanted, then keeps each chunk once at its closest question and returns that question's text; `claude/questions.md` gives its SQL.
 
 - **Literals, not parameters.** The space id, the variant, and the dimension are written into the SQL from the space row (integers from GATA's own table), not bound. The type modifier cannot be a parameter. With a bound `space_id` or `variant`, a prepared statement's generic plan cannot prove the index's predicate, and Postgres falls back to another plan. The SQL text is built once per space and variant and cached.
 - **Settings.** Each search runs in its own read-only transaction that sets `hnsw.ef_search` (`gata.search.ef-search`, raised to the rows asked for, at most 1000) and `hnsw.iterative_scan` with `set_config(..., true)`, so the settings end with it and never stay on a pooled connection.
@@ -247,9 +249,9 @@ A release carries the chunks, their vectors in one space, and a manifest with th
 3. `POST /api/embedding-spaces/{id}/activate` makes it `ACTIVE` and the previous one `RETIRED`. Searches use it from the next query.
 4. `DELETE /api/embedding-spaces/{id}` on a retired space deletes its rows, canaries, and indexes.
 
-A rollback to a run that has no vectors in the active space is refused with a ProblemDetail naming the step 70 refresh it needs.
+A rollback to a run that has no vectors in the active space is refused with a ProblemDetail naming the step 700 refresh it needs.
 
-A model with a smaller input limit makes existing chunks too long. Activation is refused while any active chunk's `token_count`, counted by the new space's tokenizer, exceeds its budget; those documents need a refresh from step 30.
+A model with a smaller input limit makes existing chunks too long. Activation is refused while any active chunk's `token_count`, counted by the new space's tokenizer, exceeds its budget; those documents need a refresh from step 400.
 
 ## Settings
 

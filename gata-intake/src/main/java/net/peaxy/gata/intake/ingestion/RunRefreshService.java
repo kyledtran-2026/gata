@@ -29,7 +29,7 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * <p><b>Step list.</b> A run copies its document type's step list when it is created, so changing
  * the pipeline does not disturb runs in progress. A refresh copies it again: catching a run up
  * with the pipeline includes its steps, and without this a step added later (table re-extraction,
- * 26) would be skipped by every older run, and {@code fromStep} could not even name it. Steps the
+ * 310) would be skipped by every older run, and {@code fromStep} could not even name it. Steps the
  * pipeline gained or dropped are logged.
  *
  * <p><b>Projects.</b> {@link #refreshProject} requests the same refresh for the active run of every
@@ -38,6 +38,11 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * run that cannot be refreshed (being worked on, or its type's step list lacks the step) is
  * reported as skipped and the others go ahead. The worker then takes them like any pending run, so
  * a large project is processed over hours, as its model steps take.
+ *
+ * <p><b>Filling gaps.</b> With {@code onlyGaps}, a project refresh takes only the active runs whose
+ * result for {@code fromStep} is PARTIAL or SKIPPED; the rest are skipped with the result they
+ * have. Mode FAILED then redoes only the items still failed, so a run with three failed chunks
+ * makes three model calls, and the later steps rebuild what those change.
  */
 @Service
 public class RunRefreshService {
@@ -65,7 +70,7 @@ public class RunRefreshService {
     }
 
     /** What a project refresh requested; the runs themselves are processed by the worker afterwards. */
-    public record ProjectRefresh(UUID projectId, int fromStep, Refresh.Mode mode, int documents,
+    public record ProjectRefresh(UUID projectId, int fromStep, Refresh.Mode mode, boolean onlyGaps, int documents,
                                  List<RequestedRun> requested, List<SkippedDocument> skipped) {
     }
 
@@ -101,15 +106,16 @@ public class RunRefreshService {
 
     /**
      * Requests the refresh for the active run of every document of the project, in file name order.
-     * Documents without a completed run, and runs that cannot be refreshed now, are skipped with
-     * their reason. 404 for an unknown or deleted project; 400 for a mode or step no run could take.
+     * Documents without a completed run, runs that cannot be refreshed now, and with
+     * {@code onlyGaps} runs without a gap at {@code fromStep}, are skipped with their reason. 404
+     * for an unknown or deleted project; 400 for a mode or step no run could take.
      */
-    public ProjectRefresh refreshProject(UUID projectId, int fromStep, Refresh.Mode mode) {
+    public ProjectRefresh refreshProject(UUID projectId, int fromStep, Refresh.Mode mode, boolean onlyGaps) {
         checkRequest(fromStep, mode);
         if (projects.findActiveProject(projectId).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found");
         }
-        List<ProjectDocument> documents = refreshes.projectDocuments(projectId);
+        List<ProjectDocument> documents = refreshes.projectDocuments(projectId, fromStep);
         List<RequestedRun> requested = new ArrayList<>();
         List<SkippedDocument> skipped = new ArrayList<>();
         for (ProjectDocument d : documents) {
@@ -118,14 +124,26 @@ public class RunRefreshService {
                         "no completed run; it gets every step when its run completes"));
                 continue;
             }
+            if (onlyGaps && (d.result() == null || !d.result().isGap())) {
+                skipped.add(new SkippedDocument(d.documentId(), d.filename(), d.activeRunId(), noGap(fromStep, d)));
+                continue;
+            }
             switch (attempt(d.activeRunId(), fromStep, mode)) {
                 case Requested r -> requested.add(new RequestedRun(d.activeRunId(), d.documentId(), d.filename()));
                 case Refused r -> skipped.add(new SkippedDocument(d.documentId(), d.filename(), d.activeRunId(), r.reason()));
             }
         }
-        LOG.info("Project {}: refresh {} from step {} requested for {} of {} documents, {} skipped", projectId, mode,
-                fromStep, requested.size(), documents.size(), skipped.size());
-        return new ProjectRefresh(projectId, fromStep, mode, documents.size(), List.copyOf(requested), List.copyOf(skipped));
+        LOG.info("Project {}: refresh {} from step {}{} requested for {} of {} documents, {} skipped", projectId,
+                mode, fromStep, onlyGaps ? " (only gaps)" : "", requested.size(), documents.size(), skipped.size());
+        return new ProjectRefresh(projectId, fromStep, mode, onlyGaps, documents.size(), List.copyOf(requested),
+                List.copyOf(skipped));
+    }
+
+    /** Why a run without a gap at the step is left alone, saying what it has instead. */
+    static String noGap(int fromStep, ProjectDocument d) {
+        return d.result() == null
+                ? "no result for step " + fromStep + "; a refresh without onlyGaps runs it"
+                : "step " + fromStep + " is " + d.result() + "; no gap to fill";
     }
 
     /** Checks that apply to the request as a whole, before any run is looked at. */

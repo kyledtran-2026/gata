@@ -4,6 +4,7 @@ import net.peaxy.gata.intake.ingestion.RunRefreshRepository.ProjectDocument;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository.RunState;
 import net.peaxy.gata.intake.ingestion.RunRefreshService.ProjectRefresh;
 import net.peaxy.gata.intake.ingestion.model.ProjectRef;
+import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.Steps;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,8 +54,19 @@ class RunRefreshServiceTest {
         return runId;
     }
 
+    private UUID run(String status, Refresh.Mode mode) {
+        UUID runId = UUID.randomUUID();
+        when(refreshes.state(runId)).thenReturn(Optional.of(new RunState(STEPS, STEPS, status)));
+        when(refreshes.request(runId, Steps.QUESTIONS, mode)).thenReturn(true);
+        return runId;
+    }
+
     private static ProjectDocument document(String name, UUID runId) {
-        return new ProjectDocument(UUID.randomUUID(), name, runId);
+        return document(name, runId, null);
+    }
+
+    private static ProjectDocument document(String name, UUID runId, RunStepResult.Status result) {
+        return new ProjectDocument(UUID.randomUUID(), name, runId, result);
     }
 
     @Test
@@ -81,10 +93,10 @@ class RunRefreshServiceTest {
         UUID done = run("DONE", true);
         UUID failed = run("FAILED", true);
         UUID busy = run("RUNNING", false);
-        when(refreshes.projectDocuments(PROJECT)).thenReturn(List.of(
+        when(refreshes.projectDocuments(PROJECT, Steps.QUESTIONS)).thenReturn(List.of(
                 document("a.pdf", done), document("b.pdf", busy), document("c.pdf", null), document("d.pdf", failed)));
 
-        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.STALE);
+        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.STALE, false);
 
         assertThat(result.documents()).isEqualTo(4);
         assertThat(result.requested()).extracting(RunRefreshService.RequestedRun::runId).containsExactly(done, failed);
@@ -95,14 +107,38 @@ class RunRefreshServiceTest {
     }
 
     @Test
+    void onlyGapsTakesTheRunsWhoseStepIsPartialOrSkipped() {
+        UUID partial = run("DONE", Refresh.Mode.FAILED);
+        UUID skipped = run("DONE", Refresh.Mode.FAILED);
+        UUID done = run("DONE", Refresh.Mode.FAILED);
+        UUID noResult = run("DONE", Refresh.Mode.FAILED);
+        when(refreshes.projectDocuments(PROJECT, Steps.QUESTIONS)).thenReturn(List.of(
+                document("a.pdf", partial, RunStepResult.Status.PARTIAL),
+                document("b.pdf", done, RunStepResult.Status.DONE),
+                document("c.pdf", skipped, RunStepResult.Status.SKIPPED),
+                document("d.pdf", noResult, null)));
+
+        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.FAILED, true);
+
+        assertThat(result.onlyGaps()).isTrue();
+        assertThat(result.requested()).extracting(RunRefreshService.RequestedRun::runId)
+                .containsExactly(partial, skipped);
+        assertThat(result.skipped()).extracting(RunRefreshService.SkippedDocument::reason).containsExactly(
+                "step 600 is DONE; no gap to fill",
+                "no result for step 600; a refresh without onlyGaps runs it");
+        verify(refreshes, never()).request(done, Steps.QUESTIONS, Refresh.Mode.FAILED);
+        verify(refreshes, never()).request(noResult, Steps.QUESTIONS, Refresh.Mode.FAILED);
+    }
+
+    @Test
     void stepMissingFromTheListIsSkippedNotFatal() {
         UUID runId = UUID.randomUUID();
         List<Integer> noQuestions = List.of(Steps.UPLOAD, Steps.PARSE_MINERU, Steps.DESCRIBE_IMAGES, Steps.CHUNK,
                 Steps.EMBED, Steps.COMPLETED);
         when(refreshes.state(runId)).thenReturn(Optional.of(new RunState(noQuestions, noQuestions, "DONE")));
-        when(refreshes.projectDocuments(PROJECT)).thenReturn(List.of(document("csv-export.csv", runId)));
+        when(refreshes.projectDocuments(PROJECT, Steps.QUESTIONS)).thenReturn(List.of(document("csv-export.csv", runId)));
 
-        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.STALE);
+        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.STALE, false);
 
         assertThat(result.requested()).isEmpty();
         assertThat(result.skipped().getFirst().reason()).contains("not in the document type's step list");
@@ -111,21 +147,21 @@ class RunRefreshServiceTest {
 
     @Test
     void projectRequestErrorsComeBeforeAnyRun() {
-        assertThatThrownBy(() -> service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.NONE))
+        assertThatThrownBy(() -> service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.NONE, false))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         // Both parsers come before the first step a refresh may start from.
         for (int parsing : List.of(Steps.PARSE_MINERU, Steps.PARSE_AUTHORED)) {
-            assertThatThrownBy(() -> service.refreshProject(PROJECT, parsing, Refresh.Mode.STALE))
+            assertThatThrownBy(() -> service.refreshProject(PROJECT, parsing, Refresh.Mode.STALE, false))
                     .isInstanceOfSatisfying(ResponseStatusException.class,
                             e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         }
 
         UUID unknown = UUID.randomUUID();
         when(projects.findActiveProject(unknown)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.refreshProject(unknown, Steps.QUESTIONS, Refresh.Mode.STALE))
+        assertThatThrownBy(() -> service.refreshProject(unknown, Steps.QUESTIONS, Refresh.Mode.STALE, false))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
-        verify(refreshes, never()).projectDocuments(any());
+        verify(refreshes, never()).projectDocuments(any(), anyInt());
     }
 }
