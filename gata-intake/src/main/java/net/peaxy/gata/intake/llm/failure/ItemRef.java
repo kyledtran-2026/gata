@@ -12,7 +12,7 @@ import java.util.UUID;
  * @param key           stable within the run across attempts and refreshes (see the factories)
  * @param label         for example {@code chunk 42 "3.2 Hydraulic reservoir" ("Remove the four…")}
  * @param chunkId       set for CHUNK items
- * @param elementIndex  content-list element, for IMAGE and TABLE items
+ * @param elementIndex  content-list element, for IMAGE, TABLE and TABLE_PAGE items
  * @param pageIdx       0-based page, when the item has one
  */
 public record ItemRef(Type type, String key, String label, @Nullable UUID chunkId, @Nullable Integer elementIndex,
@@ -45,13 +45,17 @@ public record ItemRef(Type type, String key, String label, @Nullable UUID chunkI
         return new ItemRef(Type.TABLE, elementKey(elementIndex), label, null, elementIndex, pageIdx);
     }
 
-    /** The key of an IMAGE or TABLE item, for clearing by element without building the whole reference. */
+    /** The key of an IMAGE, TABLE or TABLE_PAGE item, for clearing by element without building the whole reference. */
     public static String elementKey(int elementIndex) {
         return "element:" + elementIndex;
     }
 
-    /** One page of a table read again from its page image (step 310). */
-    public static ItemRef tablePage(UUID tableId, int pageIdx, String label) {
-        return new ItemRef(Type.TABLE_PAGE, "table:" + tableId + ":page:" + pageIdx, label, null, null, pageIdx);
+    /**
+     * One page of a table read again from its page image (step 310), keyed by the page's own
+     * content-list element, as gata_table_extractions keys it: step 310 runs before step 320 gives
+     * the table an id.
+     */
+    public static ItemRef tablePage(int elementIndex, int pageIdx, String label) {
+        return new ItemRef(Type.TABLE_PAGE, elementKey(elementIndex), label, null, elementIndex, pageIdx);
     }
 }

@@ -1,15 +1,17 @@
 package net.peaxy.gata.intake.questions.step;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.llm.failure.ItemLabels;
@@ -17,8 +19,8 @@ import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.TimeoutStreak;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.QuestionPrompt;
-import net.peaxy.gata.intake.questions.profile.QuestionProfileService;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService.Resolved;
+import net.peaxy.gata.intake.questions.profile.QuestionProfileService;
 import net.peaxy.gata.intake.questions.settings.ProjectQuestionSettingsRepository;
 import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import net.peaxy.gata.intake.questions.step.QuestionPlan.Candidate;
@@ -46,7 +48,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Step 600: write the questions each chunk of the run answers, for the project's audience.
@@ -229,7 +230,10 @@ public class QuestionStepHandler implements StepHandler {
                         + " out), {} questions, profile {}, counts {}", ctx.runId(), counts.selected(), counts.chunks(),
                 generation.done.get(), reusedIds.size(), counts.kept() + counts.trimmed(), generation.failed.get(),
                 generation.timeouts.count(), totals.questions(), details.get("questionProfile"), settings.counts());
-        return StepResult.done(details);
+        // Chunks of a kind not selected, or too short, get no questions on purpose.
+        return StepResult.done(details, new ItemCounts(counts.chunks(), totals.done(), totals.failed(),
+                counts.skippedKind() + counts.skippedShort(),
+                totals.failed() == 0 ? null : repository.firstError(ctx.runId())));
     }
 
     /**

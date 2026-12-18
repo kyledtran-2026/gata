@@ -117,7 +117,7 @@ COMMENT ON TABLE gata_project_ingestion_settings IS
 COMMENT ON COLUMN gata_project_ingestion_settings.project_id IS
     'Project the settings belong to.';
 COMMENT ON COLUMN gata_project_ingestion_settings.hold_after_step IS
-    'New runs stop after this step until released, for example 20 to parse sample documents and choose a profile before extraction. NULL: runs do not stop.';
+    'New runs stop after this step until released, for example 200 to parse sample documents and choose a profile before extraction. NULL: runs do not stop.';
 COMMENT ON COLUMN gata_project_ingestion_settings.question_profile_id IS
     'Question profile version step 600 writes the project''s questions with. A version, not a name, so editing the profile does not change the project until the new version is selected. NULL: the built-in profile named by gata.questions.default-profile.';
 COMMENT ON COLUMN gata_project_ingestion_settings.created IS

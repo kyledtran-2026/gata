@@ -1,9 +1,10 @@
 package net.peaxy.gata.intake.enrichment.image;
 
-import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.PromptVersion;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -211,26 +212,33 @@ public class ImageDescriber {
             String prompt = userPrompt(context);
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());
             ImageDescription description;
+            // Every call that fails is kept, the cut-off and its retry alike: they failed differently.
+            List<FailedCall> failed = new ArrayList<>(2);
             try {
                 try {
                     description = llm.describeImageJson(SYSTEM_PROMPT, prompt, image, mimeType,
                             ImageDescription.SCHEMA, ImageDescription.class, options);
                 } catch (LlmException.Truncated cutOff) {
+                    FailedCall.add(failed, cutOff);
                     LOG.info("Image description cut off at {} tokens; retrying with another seed", props.maxTokens());
                     try {
                         description = llm.describeImageJson(SYSTEM_PROMPT, prompt, image, mimeType,
                                 ImageDescription.SCHEMA, ImageDescription.class,
                                 options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE));
                     } catch (LlmException.Truncated again) {
+                        FailedCall.add(failed, again);
                         throw new LlmException.Truncated(again.getMessage() + " (also after a retry with another seed)",
                                 again.outputTokens());
                     }
                 }
             } catch (LlmException.Rejected unusable) {
+                if (!(unusable instanceof LlmException.Truncated)) {
+                    FailedCall.add(failed, unusable);
+                }
                 long durationMs = (System.nanoTime() - start) / 1_000_000;
                 Integer tokens = unusable instanceof LlmException.Truncated t ? t.outputTokens() : null;
                 return new ImageOutcome.Failed(unusable.getMessage(), size.orElse(null), llm.visionModel(), durationMs,
-                        tokens);
+                        tokens, failed);
             }
             description = admonitionIcon(calloutsOnly(description));
             long durationMs = (System.nanoTime() - start) / 1_000_000;

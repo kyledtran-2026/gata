@@ -46,11 +46,14 @@ public class RunRefreshRepository {
     }
 
     /**
-     * The document type's current step list for a run, or the run's own when the type has none.
-     * Shared by {@link #state} and {@link #request}, so the list checked is the list written.
+     * The document type's current step list and optional steps for a run, or the run's own when the
+     * type has none. Shared by {@link #state} and {@link #request}, so the list checked is the list
+     * written. Both come from the same row, so the optional steps are always a subset of the list.
      */
     private static final String CURRENT_STEPS = """
-            SELECT r.id, r.steps AS run_steps, coalesce(m.steps, r.steps) AS current_steps, r.step_status
+            SELECT r.id, r.steps AS run_steps, coalesce(m.steps, r.steps) AS current_steps,
+                   CASE WHEN m.ext IS NULL THEN r.optional_steps ELSE m.optional_steps END AS current_optional,
+                   r.step_status
             FROM gata_ingestion_runs r
             JOIN gata_document_versions v ON v.id = r.version_id
             JOIN gata_documents d ON d.id = v.document_id
@@ -88,30 +91,42 @@ public class RunRefreshRepository {
     /**
      * Puts the run back to {@code fromStep} as PENDING with the refresh recorded, so the worker
      * claims it and runs that step and every later one again. The run takes the document type's
-     * current step list, so a step added to the pipeline after the run was created (such as table
-     * re-extraction) runs too, and a step removed from it, whose handler may be gone, does not.
+     * current step list and optional steps, so a step added to the pipeline after the run was
+     * created (such as table re-extraction) runs too, a step removed from it, whose handler may be
+     * gone, does not, and a step made optional or required since behaves as it now should.
      * Only a run that is not being worked on (DONE, including completed, or FAILED) is changed;
      * the condition is in the statement, so a worker claiming the run at the same moment cannot
-     * be overwritten.
+     * be overwritten. The step results of {@code fromStep} and every later step are deleted in
+     * the same statement: those steps run again and write new ones.
      *
      * @return false when the run was not in a state to refresh, or {@code fromStep} is not in the
      *         current step list
      */
     public boolean request(UUID runId, int fromStep, Refresh.Mode mode) {
         return jdbc.sql("WITH pipeline AS (" + CURRENT_STEPS + ")\n" + """
-                        UPDATE gata_ingestion_runs r
-                        SET steps = c.current_steps, current_step = :fromStep, step_status = 'PENDING', attempts = 0,
-                            next_attempt_at = now(), completed_at = NULL, error = NULL, locked_by = NULL,
-                            lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now()
-                        FROM pipeline c
-                        WHERE r.id = c.id
-                          AND r.step_status IN ('DONE', 'FAILED')
-                          AND :fromStep = ANY (c.current_steps)
+                        , run AS (
+                            UPDATE gata_ingestion_runs r
+                            SET steps = c.current_steps, optional_steps = c.current_optional, current_step = :fromStep,
+                                step_status = 'PENDING', attempts = 0,
+                                next_attempt_at = now(), completed_at = NULL, error = NULL, locked_by = NULL,
+                                lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now()
+                            FROM pipeline c
+                            WHERE r.id = c.id
+                              AND r.step_status IN ('DONE', 'FAILED')
+                              AND :fromStep = ANY (c.current_steps)
+                            RETURNING r.id
+                        ), cleared AS (
+                            DELETE FROM gata_run_step_results s
+                            USING run
+                            WHERE s.ingestion_run_id = run.id AND s.step >= :fromStep
+                        )
+                        SELECT count(*) FROM run
                         """)
                 .param("runId", runId)
                 .param("fromStep", fromStep)
                 .param("mode", mode.name())
-                .update() == 1;
+                .query(Long.class)
+                .single() == 1;
     }
 
     /** The project's documents with their active runs, by file name. */

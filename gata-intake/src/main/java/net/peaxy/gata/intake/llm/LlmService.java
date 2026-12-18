@@ -3,12 +3,13 @@ package net.peaxy.gata.intake.llm;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
-import net.peaxy.gata.core.llm.LlmCall;
 import net.peaxy.gata.core.llm.LlmCall.CallResponse;
 import net.peaxy.gata.core.llm.LlmCall.CapturedImage;
+import net.peaxy.gata.core.llm.LlmCall;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.core.llm.OpenAiCompatibleClient;
 import net.peaxy.gata.core.util.Durations;
+import net.peaxy.gata.core.util.Hashes;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,12 +20,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -286,7 +284,7 @@ public class LlmService implements AutoCloseable {
             throw new IllegalArgumentException("userPrompt is blank");
         }
         String dataUrl = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(image);
-        CapturedImage captured = CapturedImage.of(sha256(image), mimeType, image.length);
+        CapturedImage captured = CapturedImage.of(Hashes.sha256Hex(image), mimeType, image.length);
         return new Prompt(imageMessages(systemPrompt, userPrompt, dataUrl),
                 imageMessages(systemPrompt, userPrompt, captured.placeholder()), List.of(captured));
     }
@@ -414,14 +412,6 @@ public class LlmService implements AutoCloseable {
         } catch (JacksonException e) {
             throw new LlmException.Rejected("Model output is not valid " + type.getSimpleName() + " JSON: "
                     + OpenAiCompatibleClient.abbreviate(raw.content()), e).attach(raw.call());
-        }
-    }
-
-    private static String sha256(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is part of every JDK", e);
         }
     }
 }

@@ -9,6 +9,8 @@ public enum AttemptOutcome {
 
     /** The step finished. */
     DONE,
+    /** An optional step could not process this document; the step counts as done and the run goes on. */
+    SKIPPED,
     /** A temporary problem; the step runs again after a backoff. */
     RETRY,
     /** A temporary problem at the last allowed attempt; the run is FAILED. */
@@ -25,6 +27,6 @@ public enum AttemptOutcome {
      * columns cannot disagree; gata_ingestion_step_log_outcome_ck checks the same rule.
      */
     public String status() {
-        return this == DONE ? "DONE" : "FAILED";
+        return this == DONE || this == SKIPPED ? "DONE" : "FAILED";
     }
 }

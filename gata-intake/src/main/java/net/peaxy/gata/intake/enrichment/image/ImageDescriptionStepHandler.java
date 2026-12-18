@@ -1,15 +1,21 @@
 package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
+import net.peaxy.gata.intake.llm.failure.ItemLabels;
+import net.peaxy.gata.intake.llm.failure.TimeoutStreak;
 import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import net.peaxy.gata.intake.mineru.content.ContentListException;
@@ -36,7 +42,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Step 300: describe every image of the run with the vision model and store the results in
@@ -75,10 +80,12 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * keeping, and the input (the run's MinerU output) does not change between attempts.
  *
  * <p><b>Errors.</b> A model server that is down, or an object store error, stops the step with
- * Retry; whatever finished is kept. A problem with one image (unusable model answer, image too
- * large, file missing) is stored as a FAILED row and the step continues, so one bad image does not
- * stop the document. FAILED images are tried again whenever the step runs again (a retrigger or a
- * new run), and a refresh in FAILED mode redoes only them.
+ * Retry; whatever finished is kept, and the error names the image it stopped on. A problem with one
+ * image (unusable model answer, a call that timed out, image too large, file missing) is stored as a
+ * FAILED row and the step continues, so one bad image does not stop the document; the failed calls
+ * are kept in gata_llm_failures ({@link ImageRepository}). Several images in a row timing out stop
+ * the step instead ({@link TimeoutStreak}). FAILED images are tried again whenever the step runs
+ * again (a retrigger or a new run), and a refresh in FAILED mode redoes only them.
  */
 @Component
 public class ImageDescriptionStepHandler implements StepHandler {
@@ -96,10 +103,11 @@ public class ImageDescriptionStepHandler implements StepHandler {
     private final ImageDescriptionProperties props;
     private final StepProgress progress;
     private final RunRefreshRepository refreshes;
+    private final ItemFailureProperties itemFailures;
 
     public ImageDescriptionStepHandler(ObjectStoreService store, ContentLists contentLists, ImageDescriber describer,
                                        ImageRepository images, ImageDescriptionProperties props, StepProgress progress,
-                                       RunRefreshRepository refreshes) {
+                                       RunRefreshRepository refreshes, ItemFailureProperties itemFailures) {
         this.store = store;
         this.contentLists = contentLists;
         this.describer = describer;
@@ -107,6 +115,7 @@ public class ImageDescriptionStepHandler implements StepHandler {
         this.props = props;
         this.progress = progress;
         this.refreshes = refreshes;
+        this.itemFailures = itemFailures;
     }
 
     @Override
@@ -159,7 +168,8 @@ public class ImageDescriptionStepHandler implements StepHandler {
                 elements.size(), firstByKey.size(), twins.size(), todo.size(), refresh.mode());
 
         StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
-        StepResult stopped = describeAll(ctx, todo, tracker);
+        TimeoutStreak timeouts = new TimeoutStreak(itemFailures.maxConsecutiveTimeouts());
+        StepResult stopped = describeAll(ctx, todo, timeouts, tracker);
         if (stopped != null) {
             return stopped;
         }
@@ -169,13 +179,26 @@ public class ImageDescriptionStepHandler implements StepHandler {
             images.copy(ctx.runId(), firstByKey.get(repeat.imageKey()).elementIndex(), repeat);
         }
 
-        Map<String, Object> details = new LinkedHashMap<>(images.summary(ctx.runId()));
+        Map<String, Object> summary = images.summary(ctx.runId());
+        Map<String, Object> details = new LinkedHashMap<>(summary);
         details.put("elements", elements.size());
         details.put("files", firstByKey.size());
         details.put("iconTwins", twins.size());
         details.put("describedThisAttempt", todo.size());
+        details.put("timedOut", timeouts.count());
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        return StepResult.done(details);
+        return StepResult.done(details, counts(summary, images.firstError(ctx.runId())));
+    }
+
+    /**
+     * The run's images as items: every element counts, repeats and icon twins included, because
+     * each is a figure a reader may look for. Skipped images are too small to describe on purpose.
+     */
+    static ItemCounts counts(Map<String, Object> summary, @Nullable String firstError) {
+        long described = ItemCounts.count(summary, "described");
+        long skipped = ItemCounts.count(summary, "skipped");
+        long failed = ItemCounts.count(summary, "failed");
+        return new ItemCounts(described + skipped + failed, described, failed, skipped, firstError);
     }
 
     // ---------------------------------------------------------------- describing
@@ -185,12 +208,13 @@ public class ImageDescriptionStepHandler implements StepHandler {
      *
      * @return null when every image has a stored result; otherwise the Retry that stops the step
      */
-    private @Nullable StepResult describeAll(RunContext ctx, List<ImageElement> todo, StepProgress.Tracker tracker) {
+    private @Nullable StepResult describeAll(RunContext ctx, List<ImageElement> todo, TimeoutStreak timeouts,
+                                             StepProgress.Tracker tracker) {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>(todo.size());
             for (ImageElement e : todo) {
                 futures.add(pool.submit(() -> {
-                    describeOne(ctx, e, tracker);
+                    describeOne(ctx, e, timeouts, tracker);
                     return null;
                 }));
             }
@@ -220,9 +244,13 @@ public class ImageDescriptionStepHandler implements StepHandler {
 
     /**
      * Describes one image, stores the result, and counts it. Problems with this image alone are
-     * stored, not thrown; an image that stops the step (model down, lease lost) is not counted.
+     * stored, not thrown: an unusable answer, or a call that timed out (a streak of those stops the
+     * step, see {@link TimeoutStreak}). An image that stops the step (model down, lease lost) is not
+     * counted, and the model's error is given the image's name, so the step's error says where it
+     * stopped.
      */
-    private void describeOne(RunContext ctx, ImageElement e, StepProgress.Tracker tracker) throws IOException {
+    private void describeOne(RunContext ctx, ImageElement e, TimeoutStreak timeouts, StepProgress.Tracker tracker)
+            throws IOException {
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
@@ -235,8 +263,22 @@ public class ImageDescriptionStepHandler implements StepHandler {
             tracker.failed(item);
             return;
         }
+        long start = System.nanoTime();
         try {
-            ImageOutcome outcome = describer.describe(bytes, e.contentType(), e.context());
+            ImageOutcome outcome;
+            try {
+                outcome = describer.describe(bytes, e.contentType(), e.context());
+                if (!(outcome instanceof ImageOutcome.Skipped)) {
+                    timeouts.answered(); // a skip made no call, so it says nothing about the server
+                }
+            } catch (LlmException.TimedOut timedOut) {
+                List<FailedCall> calls = timeouts.timedOut(timedOut, item);
+                // The duration includes any wait for a call permit; the message has the call's own time.
+                outcome = new ImageOutcome.Failed("Timed out: " + timedOut.getMessage(), null, describer.model(),
+                        (System.nanoTime() - start) / 1_000_000, null, calls);
+            } catch (LlmException.Unavailable u) {
+                throw new LlmException.Unavailable(item + ": " + u.getMessage(), u);
+            }
             images.saveOutcome(ctx.runId(), e, outcome);
             switch (outcome) {
                 case ImageOutcome.Failed f -> {
@@ -253,9 +295,9 @@ public class ImageDescriptionStepHandler implements StepHandler {
         }
     }
 
-    /** "element 1234, page 217": the element index and the 1-based page, as the step log shows them. */
+    /** "image element 1234, page 217 "Figure 3-2 …"": as the step log, errors and failure records name it. */
     private static String item(ImageElement e) {
-        return "element " + e.elementIndex() + (e.pageIdx() == null ? "" : ", page " + (e.pageIdx() + 1));
+        return ItemLabels.image(e.elementIndex(), e.pageIdx(), e.caption());
     }
 
     /**

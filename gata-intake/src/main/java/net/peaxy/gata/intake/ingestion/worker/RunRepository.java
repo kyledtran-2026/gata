@@ -1,12 +1,15 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
+import java.sql.Types;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
@@ -15,7 +18,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Run state changes for the worker (Phase 1 design, section 6). Every update after the claim is
@@ -68,13 +70,14 @@ public class RunRepository {
                             error            = NULL
                         FROM candidates c
                         WHERE r.id = c.id
-                        RETURNING r.id, r.current_step, r.attempts
+                        RETURNING r.id, r.current_step, r.attempts, r.current_step = ANY (r.optional_steps) AS optional
                         """)
                 .param("fullSteps", full)
                 .param("limit", limit)
                 .param("workerId", workerId)
                 .param("leaseSeconds", lease.toSeconds())
-                .query((rs, n) -> new ClaimedRun(rs.getObject("id", UUID.class), rs.getInt("current_step"), rs.getInt("attempts")))
+                .query((rs, n) -> new ClaimedRun(rs.getObject("id", UUID.class), rs.getInt("current_step"), rs.getInt("attempts"),
+                        rs.getBoolean("optional")))
                 .list();
     }
 
@@ -223,6 +226,83 @@ public class RunRepository {
                         rs.getString("mineru_instance") == null ? null : URI.create(rs.getString("mineru_instance")),
                         leaseHeld))
                 .optional();
+    }
+
+    // ---------------------------------------------------------------- closing a step
+
+    /**
+     * Carries out a {@link StepDecision} in one transaction: closes the attempt, updates the run,
+     * and writes the step's result row. The run update is guarded by the lease, so when another
+     * worker owns the run now nothing is written but the attempt's close, and the method returns
+     * false. Writing the result in the same transaction as the run means a run never moves on
+     * without its step's result, and a result never says DONE for a run that did not move on.
+     *
+     * @param detailsJson the attempt's details as JSON object text, also the result's details
+     * @param retryDelay  the backoff when the decision is a retry
+     */
+    @Transactional
+    public boolean close(ClaimedRun claimed, String workerId, UUID logId, StepDecision decision, String detailsJson,
+                         Duration retryDelay) {
+        finishAttempt(logId, decision.attempt(), decision.attemptError(), detailsJson);
+        boolean owned = switch (decision.run()) {
+            case DONE -> markDone(claimed.runId(), workerId);
+            case RETRY -> markRetry(claimed.runId(), workerId, requireError(decision), retryDelay);
+            case FAILED -> markFailed(claimed.runId(), workerId, requireError(decision));
+        };
+        if (owned && decision.row() != null) {
+            saveResult(claimed.runId(), claimed.step(), logId, decision.row(), detailsJson);
+        }
+        return owned;
+    }
+
+    /**
+     * Fails a run whose worker kept dying mid-step (each expired lease counts as an attempt), with
+     * a FAILED result for the step. No attempt of this worker closed it, so the result has no
+     * attempt id.
+     */
+    @Transactional
+    public boolean failExhausted(ClaimedRun claimed, String workerId, String error) {
+        if (!markFailed(claimed.runId(), workerId, error)) {
+            return false;
+        }
+        saveResult(claimed.runId(), claimed.step(), null,
+                new StepDecision.Row(StepDecision.Status.FAILED, null, error), "{}");
+        return true;
+    }
+
+    /** Writes or replaces the step's gata_run_step_results row. */
+    void saveResult(UUID runId, int step, @Nullable UUID logId, StepDecision.Row row, String detailsJson) {
+        ItemCounts items = row.items();
+        jdbc.sql("""
+                        INSERT INTO gata_run_step_results (ingestion_run_id, step, status, attempt_id,
+                                                           items_total, items_ok, items_failed, items_skipped,
+                                                           error, details, updated)
+                        VALUES (:runId, :step, :status, :logId, :total, :ok, :failed, :skipped,
+                                :error, CAST(:details AS jsonb), now())
+                        ON CONFLICT (ingestion_run_id, step) DO UPDATE
+                        SET status = EXCLUDED.status, attempt_id = EXCLUDED.attempt_id,
+                            items_total = EXCLUDED.items_total, items_ok = EXCLUDED.items_ok,
+                            items_failed = EXCLUDED.items_failed, items_skipped = EXCLUDED.items_skipped,
+                            error = EXCLUDED.error, details = EXCLUDED.details, updated = now()
+                        """)
+                .param("runId", runId)
+                .param("step", step)
+                .param("status", row.status().name())
+                .param("logId", logId, Types.OTHER)
+                .param("total", items == null ? null : items.total(), Types.INTEGER)
+                .param("ok", items == null ? null : items.ok(), Types.INTEGER)
+                .param("failed", items == null ? null : items.failed(), Types.INTEGER)
+                .param("skipped", items == null ? null : items.skipped(), Types.INTEGER)
+                .param("error", row.error(), Types.VARCHAR)
+                .param("details", detailsJson)
+                .update();
+    }
+
+    private static String requireError(StepDecision decision) {
+        if (decision.runError() == null) {
+            throw new IllegalStateException("A " + decision.run() + " decision needs an error");
+        }
+        return decision.runError();
     }
 
     // ---------------------------------------------------------------- step log

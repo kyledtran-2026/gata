@@ -2,6 +2,9 @@ package net.peaxy.gata.intake.ingestion.worker;
 
 import java.util.UUID;
 
-/** A run this worker has just claimed: its step to execute and the attempt number. */
-public record ClaimedRun(UUID runId, int step, int attempt) {
+/**
+ * A run this worker has just claimed: its step to execute, the attempt number, and whether the
+ * step is one of the run's optional steps (a Fail then skips the step instead of failing the run).
+ */
+public record ClaimedRun(UUID runId, int step, int attempt, boolean optional) {
 }

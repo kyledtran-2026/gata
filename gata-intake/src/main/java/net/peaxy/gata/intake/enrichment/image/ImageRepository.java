@@ -1,10 +1,15 @@
 package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemLabels;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import net.peaxy.gata.intake.version.AppVersion;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Timestamp;
@@ -33,6 +38,11 @@ import java.util.stream.Collectors;
  * <p>A copy ({@link #copy}) takes another element's result: the same image file used again, or a
  * different file of the same small icon (see {@link ImageFingerprint}). It keeps its own image file,
  * so a later attempt recognizes it.
+ *
+ * <p>A FAILED image has its failed model calls in gata_llm_failures, keyed by its element
+ * ({@link ItemRef#image}), written in the transaction that stores its row: a description or a skip
+ * removes them, a failure replaces them, and an element that leaves the content list takes them
+ * along. The image is recorded by its object key, so the failure API can send it again.
  */
 @Repository
 public class ImageRepository {
@@ -72,11 +82,18 @@ public class ImageRepository {
     private final JdbcClient jdbc;
     private final JsonMapper json;
     private final AppVersion appVersion;
+    private final LlmFailureRepository failures;
 
-    public ImageRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion) {
+    public ImageRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion, LlmFailureRepository failures) {
         this.jdbc = jdbc;
         this.json = json;
         this.appVersion = appVersion;
+        this.failures = failures;
+    }
+
+    /** The failure records' name for the image: its element, page, and caption. */
+    static ItemRef item(ImageElement e) {
+        return ItemRef.image(e.elementIndex(), e.pageIdx(), ItemLabels.image(e.elementIndex(), e.pageIdx(), e.caption()));
     }
 
     public Map<Integer, Saved> existing(UUID runId) {
@@ -100,7 +117,9 @@ public class ImageRepository {
      * Deletes rows for elements that are no longer in the content list, which happens when step 200
      * ran again and MinerU produced different output.
      */
+    @Transactional
     public int deleteOthers(UUID runId, Collection<Integer> keep) {
+        failures.keepOnly(runId, ImageDescriptionStepHandler.STEP_ID, keep.stream().map(ItemRef::elementKey).toList());
         String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
         return jdbc.sql("""
                         DELETE FROM gata_images
@@ -112,6 +131,8 @@ public class ImageRepository {
                 .update();
     }
 
+    /** The image's result and, for a failed answer, its failed calls; any earlier records go. */
+    @Transactional
     public void saveOutcome(UUID runId, ImageElement e, ImageOutcome outcome) {
         MapSqlParameterSource p = location(runId, e);
         ImageSize size = outcome.size();
@@ -152,8 +173,27 @@ public class ImageRepository {
             }
         }
         upsert(p);
+        ItemRef item = item(e);
+        if (outcome instanceof ImageOutcome.Failed f) {
+            failures.replace(runId, ImageDescriptionStepHandler.STEP_ID, item, ImageDescriber.PROMPT_VERSION, f.calls(),
+                    imageKeys(e, f.calls()));
+        } else {
+            failures.clear(runId, ImageDescriptionStepHandler.STEP_ID, item.key());
+        }
     }
 
+    /**
+     * Each image the calls sent, by SHA-256, mapped to the element's object key: a description
+     * call sends only the element's own image, so every captured image is that file.
+     */
+    static Map<String, String> imageKeys(ImageElement e, List<FailedCall> calls) {
+        Map<String, String> keys = new HashMap<>();
+        calls.forEach(c -> c.call().images().forEach(i -> keys.put(i.sha256(), e.imageKey())));
+        return keys;
+    }
+
+    /** A failure without a model answer (file missing, image refused): no call to record. */
+    @Transactional
     public void saveFailure(UUID runId, ImageElement e, String error) {
         MapSqlParameterSource p = location(runId, e);
         noDescription(p);
@@ -163,6 +203,7 @@ public class ImageRepository {
         p.addValue("skipReason", null, Types.VARCHAR);
         p.addValue("error", error == null || error.isBlank() ? "unknown error" : error);
         upsert(p);
+        failures.replace(runId, ImageDescriptionStepHandler.STEP_ID, item(e), ImageDescriber.PROMPT_VERSION, List.of());
     }
 
     /**
@@ -184,6 +225,20 @@ public class ImageRepository {
                         """ + ON_CONFLICT)
                 .paramSource(p)
                 .update();
+    }
+
+    /** The error of the run's first failed item, in document order; null when none failed. */
+    public @Nullable String firstError(UUID runId) {
+        return jdbc.sql("""
+                        SELECT error FROM gata_images
+                        WHERE ingestion_run_id = :runId AND status = 'FAILED'
+                        ORDER BY element_index
+                        LIMIT 1
+                        """)
+                .param("runId", runId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
     }
 
     /** Totals for the step log. */

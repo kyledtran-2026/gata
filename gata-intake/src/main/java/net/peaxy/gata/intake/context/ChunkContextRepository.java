@@ -187,4 +187,27 @@ public class ChunkContextRepository {
         return jdbc.sql("SELECT count(*) FROM gata_chunk_contexts WHERE ingestion_run_id = :runId AND status = 'DONE'")
                 .param("runId", runId).query(Long.class).single();
     }
+
+    /** Chunks of the run whose line FAILED, the model's or one too long for the embedding model. */
+    public long failedLines(UUID runId) {
+        return jdbc.sql("SELECT count(*) FROM gata_chunk_contexts WHERE ingestion_run_id = :runId AND status = 'FAILED'")
+                .param("runId", runId).query(Long.class).single();
+    }
+
+    /** The error of the run's first failed chunk, in document order; null when none failed. */
+    public @Nullable String firstError(UUID runId) {
+        return jdbc.sql("""
+                        SELECT s.error
+                        FROM gata_chunk_contexts s
+                        JOIN gata_chunks c ON c.id = s.chunk_id
+                        WHERE s.ingestion_run_id = :runId AND s.status = 'FAILED'
+                        ORDER BY c.ordinal
+                        LIMIT 1
+                        """)
+                .param("runId", runId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
 }

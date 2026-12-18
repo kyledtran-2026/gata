@@ -716,11 +716,11 @@ COMMENT ON COLUMN gata_llm_failures.id IS
 COMMENT ON COLUMN gata_llm_failures.ingestion_run_id IS
     'Run the item belongs to.';
 COMMENT ON COLUMN gata_llm_failures.step IS
-    'Step that made the call, for example 60 for questions.';
+    'Step that made the call, for example 600 for questions.';
 COMMENT ON COLUMN gata_llm_failures.item_type IS
     'CHUNK, IMAGE, TABLE, or TABLE_PAGE.';
 COMMENT ON COLUMN gata_llm_failures.item_key IS
-    'The item''s id within the run, stable across attempts and refreshes: the chunk id for CHUNK, element:<index> for IMAGE and TABLE, table:<id>:page:<idx> for TABLE_PAGE.';
+    'The item''s id within the run, stable across attempts and refreshes: the chunk id for CHUNK, element:<index> for IMAGE, TABLE, and TABLE_PAGE (the page''s own element).';
 COMMENT ON COLUMN gata_llm_failures.item_label IS
     'The item as people find it in the document, for example chunk 42 "3.2 Hydraulic reservoir" ("Remove the four bolts...").';
 COMMENT ON COLUMN gata_llm_failures.chunk_id IS

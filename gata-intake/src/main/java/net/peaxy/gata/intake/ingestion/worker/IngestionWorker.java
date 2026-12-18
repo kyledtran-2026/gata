@@ -102,7 +102,7 @@ public class IngestionWorker {
         for (ClaimedRun run : claimed) {
             if (run.attempt() > props.maxAttempts()) {
                 // A run whose worker kept dying mid-step (each expired lease counts as an attempt).
-                runs.markFailed(run.runId(), workerId, "Step " + run.step() + " did not finish after "
+                runs.failExhausted(run, workerId, "Step " + run.step() + " did not finish after "
                         + props.maxAttempts() + " attempts" + over(run));
                 continue;
             }
@@ -181,27 +181,19 @@ public class IngestionWorker {
         }
     }
 
+    /**
+     * Decides what the result means ({@link StepDecision}: optional steps skip instead of failing,
+     * failed items make the step PARTIAL) and records it in one transaction.
+     */
     private void apply(ClaimedRun claimed, UUID logId, StepResult result) {
-        boolean owned = switch (result) {
-            case StepResult.Done done -> {
-                runs.finishAttempt(logId, AttemptOutcome.DONE, null, json.writeValueAsString(done.details()));
-                yield runs.markDone(claimed.runId(), workerId);
-            }
-            case StepResult.Retry retry -> {
-                if (claimed.attempt() >= props.maxAttempts()) {
-                    runs.finishAttempt(logId, AttemptOutcome.GAVE_UP, retry.reason(), "{}");
-                    yield runs.markFailed(claimed.runId(), workerId, "Gave up after " + claimed.attempt()
-                            + " attempts" + over(claimed) + ": " + retry.reason());
-                }
-                runs.finishAttempt(logId, AttemptOutcome.RETRY, retry.reason(), "{}");
-                Duration delay = props.retryBackoff().multipliedBy(claimed.attempt());
-                yield runs.markRetry(claimed.runId(), workerId, retry.reason(), delay);
-            }
-            case StepResult.Fail fail -> {
-                runs.finishAttempt(logId, AttemptOutcome.FAIL, fail.reason(), "{}");
-                yield runs.markFailed(claimed.runId(), workerId, fail.reason());
-            }
-        };
+        StepDecision decision = StepDecision.of(result, claimed.optional(), claimed.attempt(), props.maxAttempts(),
+                () -> over(claimed));
+        String details = result instanceof StepResult.Done done ? json.writeValueAsString(done.details()) : "{}";
+        Duration delay = props.retryBackoff().multipliedBy(claimed.attempt());
+        boolean owned = runs.close(claimed, workerId, logId, decision, details, delay);
+        if (owned && decision.attempt() == AttemptOutcome.SKIPPED) {
+            LOG.warn("Run {} step {} skipped (optional): {}", claimed.runId(), claimed.step(), decision.attemptError());
+        }
         if (!owned) {
             LOG.warn("Run {} step {}: result not saved because another worker owns the run now",
                     claimed.runId(), claimed.step());

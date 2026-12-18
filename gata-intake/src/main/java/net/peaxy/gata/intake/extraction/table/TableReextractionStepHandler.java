@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
@@ -11,13 +13,17 @@ import net.peaxy.gata.intake.extraction.table.ReextractionTargets.Target;
 import net.peaxy.gata.intake.extraction.table.TableExtractionRepository.Method;
 import net.peaxy.gata.intake.extraction.table.TableExtractionRepository.Saved;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.ingestion.worker.RunRepository;
-import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
+import net.peaxy.gata.intake.llm.failure.TimeoutStreak;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import net.peaxy.gata.intake.mineru.content.ContentListException;
 import net.peaxy.gata.intake.objectstore.ObjectKeys;
@@ -29,7 +35,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -49,7 +54,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import javax.imageio.ImageIO;
 
 /**
  * Step 310: read table pages again that MinerU left without rows, rendered as images, or read
@@ -76,9 +81,15 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * refresh). FAILED pages are read again. Pages no longer selected are deleted.
  *
  * <p><b>Errors.</b> A missing or unreadable content list fails the step. A vision server that is
- * down, or an object store error, stops it with Retry; what finished is kept. A page that cannot
- * be read (image missing, unusable model answer) is stored as FAILED and the step continues; its
- * table stays without rows on that page in step 320.
+ * down, or an object store error, stops it with Retry; what finished is kept, and the error names
+ * the page it stopped on. A page that cannot be read (image missing, unusable model answer, a call
+ * that timed out) is stored as FAILED and the step continues; its table stays without rows on that
+ * page in step 320. Several pages in a row timing out stop the step instead ({@link TimeoutStreak}).
+ *
+ * <p><b>Failed calls</b> are kept in gata_llm_failures under the page's element
+ * ({@link TableExtractionRepository}). An upright page is recorded with its object key, so the
+ * failure API can send the request again; a page sent turned is a PNG made here, which no stored
+ * object holds, so its image is recorded without a key.
  */
 @Component
 public class TableReextractionStepHandler implements StepHandler {
@@ -96,12 +107,13 @@ public class TableReextractionStepHandler implements StepHandler {
     private final ObjectStoreService store;
     private final StepProgress progress;
     private final RunRefreshRepository refreshes;
+    private final ItemFailureProperties itemFailures;
 
     public TableReextractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                         RunRepository runs, TableClassificationRepository classification,
                                         TableExtractionRepository extractions, TableImageReader reader,
                                         ObjectStoreService store, StepProgress progress,
-                                        RunRefreshRepository refreshes) {
+                                        RunRefreshRepository refreshes, ItemFailureProperties itemFailures) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
@@ -111,6 +123,7 @@ public class TableReextractionStepHandler implements StepHandler {
         this.store = store;
         this.progress = progress;
         this.refreshes = refreshes;
+        this.itemFailures = itemFailures;
     }
 
     @Override
@@ -120,7 +133,7 @@ public class TableReextractionStepHandler implements StepHandler {
 
     /** What every page read of the attempt shares. */
     private record Job(RunContext ctx, String mineruPrefix, String title, Map<Integer, Saved> saved, Refresh refresh,
-                       String model, StepProgress.Tracker tracker) {
+                       String model, StepProgress.Tracker tracker, TimeoutStreak timeouts) {
     }
 
     @Override
@@ -168,15 +181,20 @@ public class TableReextractionStepHandler implements StepHandler {
                 elements.size(), todo, refresh.mode());
 
         Job job = new Job(ctx, mineruPrefix, FileNames.stem(ctx.originalFilename()), saved, refresh, model,
-                progress.start(ctx.runId(), STEP_ID, (int) todo));
+                progress.start(ctx.runId(), STEP_ID, (int) todo),
+                new TimeoutStreak(itemFailures.maxConsecutiveTimeouts()));
         StepResult stopped = readAll(job, targets.values());
         if (stopped != null) {
             return stopped;
         }
-        Map<String, Object> details = new LinkedHashMap<>(extractions.summary(ctx.runId()));
+        Map<String, Object> summary = extractions.summary(ctx.runId());
+        Map<String, Object> details = new LinkedHashMap<>(summary);
         details.put("readThisAttempt", todo);
+        details.put("timedOut", job.timeouts().count());
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        return StepResult.done(details);
+        return StepResult.done(details, ItemCounts.of(ItemCounts.count(summary, "pages"),
+                ItemCounts.count(summary, "read"), ItemCounts.count(summary, "failed"), 0)
+                .withFirstError(extractions.firstError(ctx.runId())));
     }
 
     // ---------------------------------------------------------------- jobs
@@ -252,9 +270,9 @@ public class TableReextractionStepHandler implements StepHandler {
         try (InputStream in = store.open(key)) {
             bytes = in.readAllBytes();
         } catch (ObjectNotFoundException nf) {
-            return failed(job, t, key, 0, "Image file not found: " + key, null, null, null);
+            return failed(job, t, key, 0, "Image file not found: " + key);
         } catch (IOException e) {
-            return failed(job, t, key, 0, "Image not readable: " + e.getMessage(), null, null, null);
+            return failed(job, t, key, 0, "Image not readable: " + e.getMessage());
         }
         BufferedImage image;
         try {
@@ -263,22 +281,41 @@ public class TableReextractionStepHandler implements StepHandler {
             image = null;
         }
         if (image == null) {
-            return failed(job, t, key, 0, "Image format not readable: " + key, null, null, null);
+            return failed(job, t, key, 0, "Image format not readable: " + key);
         }
 
         TableImageReader.Context context = new TableImageReader.Context(job.title(), t.sectionPath(), t.caption(),
                 t.part().pageLabel(), columns);
         boolean sideways = OrientationProbe.measure(image).orientation() == PartProbe.Orientation.VERTICAL;
         int rotation = sideways ? 90 : 0;
+        // Only the stored file can be sent again by the failure API; a turned page is a new PNG.
+        Map<String, String> imageKeys = Map.of(Hashes.sha256Hex(bytes), key);
+        long start = System.nanoTime();
         try {
-            // An upright image goes as MinerU stored it; a turned one is encoded again.
-            TableImageReader.Outcome outcome = sideways
-                    ? reader.read(png(rotated(image, rotation)), "image/png", context)
-                    : reader.read(bytes, ContentTypeUtil.fromFilename(key), context);
-            if (sideways && outcome instanceof TableImageReader.Outcome.Failed first) {
-                LOG.info("Run {}: {} not read turned 90° ({}); trying 270°", ctx.runId(), item, first.error());
-                rotation = 270;
-                outcome = reader.read(png(rotated(image, rotation)), "image/png", context);
+            TableImageReader.Outcome outcome;
+            try {
+                // An upright image goes as MinerU stored it; a turned one is encoded again.
+                outcome = sideways
+                        ? reader.read(png(rotated(image, rotation)), "image/png", context)
+                        : reader.read(bytes, ContentTypeUtil.fromFilename(key), context);
+                job.timeouts().answered();
+                if (sideways && outcome instanceof TableImageReader.Outcome.Failed first) {
+                    LOG.info("Run {}: {} not read turned 90° ({}); trying 270°", ctx.runId(), item, first.error());
+                    rotation = 270;
+                    TableImageReader.Outcome turned = reader.read(png(rotated(image, rotation)), "image/png", context);
+                    outcome = turned instanceof TableImageReader.Outcome.Failed second
+                            ? new TableImageReader.Outcome.Failed(second.error(), second.model(),
+                            first.durationMs() + second.durationMs(), second.outputTokens(),
+                            concat(first.calls(), second.calls()))
+                            : turned;
+                }
+            } catch (LlmException.TimedOut timedOut) {
+                List<FailedCall> calls = job.timeouts().timedOut(timedOut, item);
+                // The duration includes any wait for a call permit; the message has the call's own time.
+                outcome = new TableImageReader.Outcome.Failed("Timed out: " + timedOut.getMessage(), reader.model(),
+                        (System.nanoTime() - start) / 1_000_000, null, calls);
+            } catch (LlmException.Unavailable u) {
+                throw new LlmException.Unavailable(item + ": " + u.getMessage(), u);
             }
             return switch (outcome) {
                 case TableImageReader.Outcome.Read r -> {
@@ -287,22 +324,32 @@ public class TableReextractionStepHandler implements StepHandler {
                     yield r.rows();
                 }
                 case TableImageReader.Outcome.Failed f -> {
-                    LOG.warn("Run {}: {} failed after {} ms: {}", ctx.runId(), item, f.durationMs(), f.error());
-                    yield failed(job, t, key, rotation, f.error(), f.model(), f.durationMs(), f.outputTokens());
+                    LOG.warn("Run {}: {} failed after {} ms ({} calls recorded): {}", ctx.runId(), item, f.durationMs(),
+                            f.calls().size(), f.error());
+                    extractions.saveFailure(ctx.runId(), t, Method.VISION, key, rotation, f.error(), f.model(),
+                            f.durationMs(), f.outputTokens(), f.calls(), imageKeys);
+                    job.tracker().failed(item);
+                    yield null;
                 }
             };
         } catch (IllegalArgumentException e) {
-            return failed(job, t, key, rotation, e.getMessage(), null, null, null);
+            return failed(job, t, key, rotation, e.getMessage());
         }
     }
 
-    private @Nullable List<List<String>> failed(Job job, Target t, String key, int rotation, String error,
-                                                @Nullable String model, @Nullable Long durationMs,
-                                                @Nullable Integer outputTokens) {
-        extractions.saveFailure(job.ctx().runId(), t, Method.VISION, key, rotation, error, model, durationMs,
-                outputTokens);
+    /** A page that failed before any model call (image missing or not readable, refused). */
+    private @Nullable List<List<String>> failed(Job job, Target t, String key, int rotation, String error) {
+        extractions.saveFailure(job.ctx().runId(), t, Method.VISION, key, rotation, error, null, null, null,
+                List.of(), Map.of());
         job.tracker().failed(item(t));
         return null;
+    }
+
+    private static <T> List<T> concat(List<T> a, List<T> b) {
+        List<T> all = new ArrayList<>(a.size() + b.size());
+        all.addAll(a);
+        all.addAll(b);
+        return all;
     }
 
     // ---------------------------------------------------------------- helpers

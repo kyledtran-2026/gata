@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
@@ -12,13 +13,14 @@ import net.peaxy.gata.intake.extraction.table.TableRepository.NewTable;
 import net.peaxy.gata.intake.extraction.table.TableRepository.Saved;
 import net.peaxy.gata.intake.extraction.table.TableRepository.SkipReason;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.ingestion.worker.RunRepository;
-import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
@@ -49,7 +51,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Step 320: classify every table of the run, put in the pages step 310 read again, normalize its
@@ -215,13 +216,24 @@ public class TableExtractionStepHandler implements StepHandler {
         if (stopped != null) {
             return stopped;
         }
-        Map<String, Object> details = new LinkedHashMap<>(tables.summary(ctx.runId()));
+        Map<String, Object> summary = tables.summary(ctx.runId());
+        Map<String, Object> details = new LinkedHashMap<>(summary);
         details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
         details.put("tablesWithRereadPages", rereadTables);
         details.put("describedThisAttempt", todo.size());
         details.put("timedOut", timeouts.count());
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        return StepResult.done(details);
+        return StepResult.done(details, counts(summary, tables.firstError(ctx.runId())));
+    }
+
+    /**
+     * The run's tables as items: described, skipped on purpose (incomplete grids and the like), or
+     * failed. A finished attempt leaves no table PENDING; one that did would count against the
+     * coverage rather than disappear from it.
+     */
+    static ItemCounts counts(Map<String, Object> summary, @Nullable String firstError) {
+        return new ItemCounts(ItemCounts.count(summary, "tables"), ItemCounts.count(summary, "described"),
+                ItemCounts.count(summary, "failed"), ItemCounts.count(summary, "skipped"), firstError);
     }
 
     // ---------------------------------------------------------------- planning

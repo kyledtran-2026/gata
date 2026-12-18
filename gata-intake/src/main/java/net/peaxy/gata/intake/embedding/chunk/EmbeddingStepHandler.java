@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.embedding.chunk;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.embedding.chunk.ChunkEmbeddingRepository.Counts;
 import net.peaxy.gata.intake.embedding.chunk.ChunkEmbeddingRepository.PendingVector;
 import net.peaxy.gata.intake.embedding.chunk.ChunkEmbeddingRepository.RunRecord;
@@ -10,12 +11,13 @@ import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceRepository.CheckRow;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.version.AppVersion;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -26,7 +28,6 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Step 700: embed the run's chunks, and the questions step 600 wrote for them, into the configured
@@ -150,7 +151,8 @@ public class EmbeddingStepHandler implements StepHandler {
             LOG.info("Run {}: {} chunks and {} questions in embedding space {} ({}): {} vectors embedded, {} reused,"
                             + " {} kept, {} tokens", ctx.runId(), counts.chunks(), counts.questions(), space.id(),
                     space.name(), embedded, reused, kept, result.inputTokens());
-            return StepResult.done(details);
+            // The step completes only when every chunk and question has its vector.
+            return StepResult.done(details, ItemCounts.allOk(counts.vectors()));
         } catch (LlmException e) {
             return switch (e) {
                 case LlmException.Unavailable u -> StepResult.retry("Embedding server unavailable: " + u.getMessage());

@@ -33,6 +33,22 @@ public final class ItemLabels {
         return s.toString();
     }
 
+    /**
+     * An image: its content-list element, its 1-based page, and its caption when it has one, for
+     * example {@code image element 1234, page 217 "Figure 3-2 Hydraulic pump"}.
+     */
+    public static String image(int elementIndex, @Nullable Integer pageIdx, @Nullable String caption) {
+        StringBuilder s = new StringBuilder("image element ").append(elementIndex);
+        if (pageIdx != null) {
+            s.append(", page ").append(pageIdx + 1);
+        }
+        String c = flat(caption);
+        if (!c.isEmpty()) {
+            s.append(" \"").append(c.length() <= 80 ? c : c.substring(0, 79).stripTrailing() + "…").append('"');
+        }
+        return s.toString();
+    }
+
     private static String flat(@Nullable String s) {
         return s == null ? "" : SPACES.matcher(s).replaceAll(" ").strip();
     }

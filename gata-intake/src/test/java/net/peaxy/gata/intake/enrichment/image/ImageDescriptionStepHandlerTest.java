@@ -1,13 +1,15 @@
 package net.peaxy.gata.intake.enrichment.image;
 
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.objectstore.ObjectInfo;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreException;
@@ -120,8 +122,7 @@ class ImageDescriptionStepHandlerTest {
         progress = new RecordingProgress();
         // A real ContentLists, not a mock: it decides which file is read, and that is part of what
         // step 300 has to get right.
-        handler = new ImageDescriptionStepHandler(store, new ContentLists(store, JsonMapper.builder().build()),
-                describer, repo, PROPS, progress, refreshes);
+        handler = newHandler(3);
 
         // What step 200 leaves under mineru/: the archive, Structured Content, and the images.
         // thenAnswer, not thenReturn: each call needs a new stream, as the real store gives.
@@ -155,11 +156,13 @@ class ImageDescriptionStepHandlerTest {
         verify(repo).copy(eq(RUN), eq(1), argThat(e -> e.elementIndex() == 3 && e.pageIdx() == 2));
         verify(repo).deleteOthers(RUN, List.of(1, 2, 3));
         assertThat(((StepResult.Done) result).details()).containsEntry("files", 2).containsEntry("elements", 3);
+        assertThat(((StepResult.Done) result).items()).isEqualTo(ItemCounts.of(3, 3, 0, 0));
         // Two files to describe; the repeat is copied, not counted.
         assertThat(progress.total.get()).isEqualTo(2);
         assertThat(progress.done.get()).isEqualTo(2);
         assertThat(progress.failed.get()).isZero();
-        assertThat(progress.items).containsExactlyInAnyOrder("element 1, page 1", "element 2, page 2");
+        assertThat(progress.items).containsExactlyInAnyOrder("image element 1, page 1 \"Figure 1\"",
+                "image element 2, page 2");
     }
 
     @Test
@@ -222,6 +225,12 @@ class ImageDescriptionStepHandlerTest {
         assertThat(progress.total.get()).isEqualTo(1);
     }
 
+    /** The step with {@code maxConsecutiveTimeouts} set, over the shared mocks. */
+    private ImageDescriptionStepHandler newHandler(int maxConsecutiveTimeouts) {
+        return new ImageDescriptionStepHandler(store, new ContentLists(store, JsonMapper.builder().build()),
+                describer, repo, PROPS, progress, refreshes, new ItemFailureProperties(maxConsecutiveTimeouts));
+    }
+
     @Test
     void unavailableModelRetriesTheStep() {
         when(describer.describe(any(), anyString(), any())).thenThrow(new LlmException.Unavailable("down", null));
@@ -229,7 +238,7 @@ class ImageDescriptionStepHandlerTest {
         StepResult result = handler.execute(context("application/pdf"));
 
         assertThat(result).isInstanceOf(StepResult.Retry.class);
-        assertThat(((StepResult.Retry) result).reason()).contains("down");
+        assertThat(((StepResult.Retry) result).reason()).contains("down").contains("image element");
         verify(repo, never()).copy(any(), anyInt(), any());
         assertThat(progress.done.get()).as("an image that stops the step is not counted").isZero();
     }
@@ -333,5 +342,47 @@ class ImageDescriptionStepHandlerTest {
         String ext = sourceContentType.equals("image/png") ? "png" : "pdf";
         return new RunContext(RUN, "worker-1", Steps.DESCRIBE_IMAGES, 1, PREFIX, UUID.randomUUID(), "router", "Router Setup." + ext, ext,
                 1, "acme-1/manuals-2/router/v1/source/router." + ext, 1000, sourceContentType, null, null, () -> true);
+    }
+
+    @Test
+    void oneTimedOutImageIsStoredAsFailedAndTheStepContinues() {
+        when(describer.model()).thenReturn("m");
+        when(describer.describe(any(), anyString(), any()))
+                .thenThrow(new LlmException.TimedOut("no answer within 10m", null))
+                .thenReturn(DESCRIBED);
+
+        StepResult result = handler.execute(context("application/pdf"));
+
+        assertThat(result).isInstanceOf(StepResult.Done.class);
+        verify(repo).saveOutcome(eq(RUN), any(), argThat(o -> o instanceof ImageOutcome.Failed f
+                && f.error().startsWith("Timed out: no answer within 10m") && f.model().equals("m")));
+        verify(repo).saveOutcome(eq(RUN), any(), eq(DESCRIBED));
+        assertThat(((StepResult.Done) result).details()).containsEntry("timedOut", 1L);
+        assertThat(progress.failed.get()).isEqualTo(1);
+    }
+
+    @Test
+    void theStepReportsTheRunsImagesWithTheFirstError() {
+        when(describer.describe(any(), anyString(), any())).thenReturn(DESCRIBED);
+        when(repo.summary(RUN)).thenReturn(Map.of("described", 5L, "skipped", 2L, "failed", 1L, "decorative", 1L));
+        when(repo.firstError(RUN)).thenReturn("Timed out: no answer within 10m");
+
+        StepResult result = handler.execute(context("application/pdf"));
+
+        assertThat(((StepResult.Done) result).items())
+                .isEqualTo(new ItemCounts(8, 5, 1, 2, "Timed out: no answer within 10m"));
+    }
+
+    @Test
+    void timeoutsInARowRetryTheStepAndNameTheImage() {
+        handler = newHandler(1);
+        when(describer.describe(any(), anyString(), any()))
+                .thenThrow(new LlmException.TimedOut("no answer within 10m", null));
+
+        StepResult result = handler.execute(context("application/pdf"));
+
+        assertThat(result).isInstanceOf(StepResult.Retry.class);
+        assertThat(((StepResult.Retry) result).reason()).contains("in a row").contains("image element");
+        verify(repo, never()).copy(any(), anyInt(), any());
     }
 }

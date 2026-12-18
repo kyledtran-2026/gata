@@ -294,6 +294,20 @@ public class TableRepository {
         failures.replace(runId, TableExtractionStepHandler.STEP_ID, item, TableDescriber.PROMPT_VERSION, failure.calls());
     }
 
+    /** The error of the run's first failed item, in document order; null when none failed. */
+    public @Nullable String firstError(UUID runId) {
+        return jdbc.sql("""
+                        SELECT error FROM gata_tables
+                        WHERE ingestion_run_id = :runId AND description_status = 'FAILED'
+                        ORDER BY element_index
+                        LIMIT 1
+                        """)
+                .param("runId", runId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
     /** Totals for the step log. */
     public Map<String, Object> summary(UUID runId) {
         return jdbc.sql("""

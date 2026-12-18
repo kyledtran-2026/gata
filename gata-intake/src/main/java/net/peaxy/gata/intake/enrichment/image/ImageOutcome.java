@@ -1,8 +1,12 @@
 package net.peaxy.gata.intake.enrichment.image;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
+
+import java.util.List;
 
 /**
  * Result of {@link ImageDescriber#describe}. Sealed so callers handle every case with an exhaustive
@@ -39,9 +43,21 @@ public sealed interface ImageOutcome {
      * @param durationMs   time spent in the model calls, the retry after a cut-off included
      * @param outputTokens tokens the model generated in its last call, when the server reported them;
      *                     max-tokens itself for a cut-off
+     * @param calls        the calls that failed, in order, stored in gata_llm_failures with the image;
+     *                     left out of JSON, because a call holds the whole request
      */
     record Failed(String error, @Nullable ImageSize size, String model, long durationMs,
-                  @Nullable Integer outputTokens) implements ImageOutcome {
+                  @Nullable Integer outputTokens, @JsonIgnore List<FailedCall> calls) implements ImageOutcome {
+
+        public Failed {
+            calls = List.copyOf(calls);
+        }
+
+        /** A failure without recorded calls, for tests and callers that made none. */
+        public Failed(String error, @Nullable ImageSize size, String model, long durationMs,
+                      @Nullable Integer outputTokens) {
+            this(error, size, model, durationMs, outputTokens, List.of());
+        }
     }
 
     enum SkipReason {

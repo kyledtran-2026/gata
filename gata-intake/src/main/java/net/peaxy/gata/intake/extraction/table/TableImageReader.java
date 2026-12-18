@@ -1,12 +1,13 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.enrichment.image.ImageDescriber;
 import net.peaxy.gata.intake.llm.JsonSchema;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
-import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.PromptVersion;
 import net.peaxy.gata.intake.llm.VisionCallLimiter;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -177,8 +178,21 @@ public class TableImageReader {
             }
         }
 
-        /** @param outputTokens tokens generated before a cut-off; null for other failures */
-        record Failed(String error, String model, long durationMs, @Nullable Integer outputTokens) implements Outcome {
+        /**
+         * @param outputTokens tokens generated before a cut-off; null for other failures
+         * @param calls        the calls that failed, in order (a first try and its retry), stored in
+         *                     gata_llm_failures with the page
+         */
+        record Failed(String error, String model, long durationMs, @Nullable Integer outputTokens,
+                      List<FailedCall> calls) implements Outcome {
+            public Failed {
+                calls = List.copyOf(calls);
+            }
+
+            /** A failure without recorded calls: a grid check, or a test. */
+            public Failed(String error, String model, long durationMs, @Nullable Integer outputTokens) {
+                this(error, model, durationMs, outputTokens, List.of());
+            }
         }
     }
 
@@ -217,21 +231,37 @@ public class TableImageReader {
             Outcome second = attempt(prompt, schema, image, mimeType,
                     options.retry(ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE), RETRY_MIN_TEMPERATURE),
                     context.columns().size(), start);
-            return second instanceof Outcome.Failed f
-                    ? new Outcome.Failed(f.error() + " (also after a retry with another seed)", f.model(),
-                    f.durationMs(), f.outputTokens())
-                    : second;
+            if (second instanceof Outcome.Failed f) {
+                List<FailedCall> calls = new ArrayList<>(((Outcome.Failed) first).calls());
+                calls.addAll(f.calls());
+                return new Outcome.Failed(f.error() + " (also after a retry with another seed)", f.model(),
+                        f.durationMs(), f.outputTokens(), calls);
+            }
+            return second;
         });
     }
 
+    /**
+     * One call and its grid. A failed call is kept with the failure: a rejected answer as its kind,
+     * and a well-formed answer whose grid fails the checks of {@link #tidy} as NO_USABLE_ANSWER, so
+     * the rows the model wrote can be looked at.
+     */
     private Outcome attempt(String prompt, JsonSchema schema, byte[] image, String mimeType, LlmCallOptions options,
                             int expectedColumns, long start) {
         try {
-            Answer answer = llm.describeImageJson(SYSTEM_PROMPT, prompt, image, mimeType, schema, Answer.class, options);
-            return tidy(answer.rows(), expectedColumns, llm.visionModel(), elapsedMs(start));
+            LlmService.Completion<Answer> answer = llm.describeImageJsonCompletion(SYSTEM_PROMPT, prompt, image,
+                    mimeType, schema, Answer.class, options);
+            Outcome outcome = tidy(answer.value().rows(), expectedColumns, llm.visionModel(), elapsedMs(start));
+            if (outcome instanceof Outcome.Failed f && answer.call() != null) {
+                return new Outcome.Failed(f.error(), f.model(), f.durationMs(), f.outputTokens(), List.of(
+                        new FailedCall(FailedCall.Kind.NO_USABLE_ANSWER, f.error(), answer.call())));
+            }
+            return outcome;
         } catch (LlmException.Rejected unusable) {
             Integer tokens = unusable instanceof LlmException.Truncated t ? t.outputTokens() : null;
-            return new Outcome.Failed(unusable.getMessage(), llm.visionModel(), elapsedMs(start), tokens);
+            List<FailedCall> calls = new ArrayList<>(1);
+            FailedCall.add(calls, unusable);
+            return new Outcome.Failed(unusable.getMessage(), llm.visionModel(), elapsedMs(start), tokens, calls);
         }
     }
 

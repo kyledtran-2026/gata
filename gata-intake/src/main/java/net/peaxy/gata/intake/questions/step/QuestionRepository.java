@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.questions.step;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.core.util.Hashes;
+import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
@@ -338,6 +338,22 @@ public class QuestionRepository {
                 .query((rs, n) -> new Totals(rs.getInt("sets"), rs.getInt("done"), rs.getInt("failed"),
                         rs.getInt("questions"), rs.getInt("reused")))
                 .single();
+    }
+
+    /** The error of the run's first failed chunk, in document order; null when none failed. */
+    public @Nullable String firstError(UUID runId) {
+        return jdbc.sql("""
+                        SELECT s.error
+                        FROM gata_chunk_question_sets s
+                        JOIN gata_chunks c ON c.id = s.chunk_id
+                        WHERE s.ingestion_run_id = :runId AND s.status = 'FAILED'
+                        ORDER BY c.ordinal
+                        LIMIT 1
+                        """)
+                .param("runId", runId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
     }
 
     private static String ids(Collection<UUID> ids) {

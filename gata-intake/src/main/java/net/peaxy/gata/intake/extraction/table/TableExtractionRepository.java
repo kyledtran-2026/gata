@@ -1,11 +1,15 @@
 package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.intake.extraction.table.ReextractionTargets.Target;
+import net.peaxy.gata.intake.llm.failure.FailedCall;
+import net.peaxy.gata.intake.llm.failure.ItemRef;
+import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import net.peaxy.gata.intake.version.AppVersion;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -24,6 +28,10 @@ import java.util.stream.Collectors;
  *
  * <p>Each page is written as soon as it is read, so a step that stops part way keeps what it paid
  * for. A page is keyed by run and element index; writing it again replaces the row.
+ *
+ * <p>A FAILED page has its failed model calls in gata_llm_failures under the same element
+ * ({@link ItemRef#tablePage}), written in the transaction that stores the page: a read removes
+ * them, a failure replaces them, and a page no longer selected takes them along.
  */
 @Repository
 public class TableExtractionRepository {
@@ -65,11 +73,19 @@ public class TableExtractionRepository {
     private final JdbcClient jdbc;
     private final JsonMapper json;
     private final AppVersion appVersion;
+    private final LlmFailureRepository failures;
 
-    public TableExtractionRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion) {
+    public TableExtractionRepository(JdbcClient jdbc, JsonMapper json, AppVersion appVersion,
+                                     LlmFailureRepository failures) {
         this.jdbc = jdbc;
         this.json = json;
         this.appVersion = appVersion;
+        this.failures = failures;
+    }
+
+    /** The failure records' name for the page: its element, page, and the table's caption. */
+    static ItemRef item(Target t) {
+        return ItemRef.tablePage(t.part().elementIndex(), t.part().pageIdx(), TableReextractionStepHandler.item(t));
     }
 
     /** Every stored page of the run by element index. */
@@ -110,7 +126,9 @@ public class TableExtractionRepository {
     }
 
     /** Deletes pages no longer selected, which happens when the classification or MinerU's output changed. */
+    @Transactional
     public int deleteOthers(UUID runId, Collection<Integer> keep) {
+        failures.keepOnly(runId, TableReextractionStepHandler.STEP_ID, keep.stream().map(ItemRef::elementKey).toList());
         String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
         return jdbc.sql("""
                         DELETE FROM gata_table_extractions
@@ -122,6 +140,8 @@ public class TableExtractionRepository {
                 .update();
     }
 
+    /** The page's grid, which ends any failure records it had. */
+    @Transactional
     public void saveRead(UUID runId, Target t, Method method, String imageKey, int rotation,
                          TableImageReader.Outcome.Read r) {
         jdbc.sql(UPSERT).paramSource(base(runId, t, method, imageKey, rotation)
@@ -137,16 +157,21 @@ public class TableExtractionRepository {
                         .addValue("outputTokens", null, Types.INTEGER)
                         .addValue("error", null, Types.VARCHAR))
                 .update();
+        failures.clear(runId, TableReextractionStepHandler.STEP_ID, item(t).key());
     }
 
     /**
-     * A page that could not be read.
+     * A page that could not be read, with the calls that failed for it.
      *
      * @param model      model that was asked; null when no call was made (image missing or unreadable)
      * @param durationMs time the calls took; null when no call was made
+     * @param calls      the failed calls, in order; empty when no call was made
+     * @param imageKeys  object key of each image the calls sent, by SHA-256
      */
+    @Transactional
     public void saveFailure(UUID runId, Target t, Method method, String imageKey, int rotation, String error,
-                            @Nullable String model, @Nullable Long durationMs, @Nullable Integer outputTokens) {
+                            @Nullable String model, @Nullable Long durationMs, @Nullable Integer outputTokens,
+                            List<FailedCall> calls, Map<String, String> imageKeys) {
         jdbc.sql(UPSERT).paramSource(base(runId, t, method, imageKey, rotation)
                         .addValue("status", Status.FAILED.name())
                         .addValue("cells", "[]")
@@ -160,6 +185,22 @@ public class TableExtractionRepository {
                         .addValue("outputTokens", outputTokens, Types.INTEGER)
                         .addValue("error", error == null || error.isBlank() ? "unknown error" : error))
                 .update();
+        failures.replace(runId, TableReextractionStepHandler.STEP_ID, item(t), TableImageReader.PROMPT_VERSION, calls,
+                imageKeys);
+    }
+
+    /** The error of the run's first failed item, in document order; null when none failed. */
+    public @Nullable String firstError(UUID runId) {
+        return jdbc.sql("""
+                        SELECT error FROM gata_table_extractions
+                        WHERE ingestion_run_id = :runId AND status = 'FAILED'
+                        ORDER BY element_index
+                        LIMIT 1
+                        """)
+                .param("runId", runId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
     }
 
     /** Totals for the step log. */

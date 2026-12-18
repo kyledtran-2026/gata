@@ -1,16 +1,18 @@
 package net.peaxy.gata.intake.context;
 
+import net.peaxy.gata.core.embedding.EmbeddingSpec;
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.chunking.ChunkText;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
-import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
+import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.llm.failure.ItemLabels;
@@ -32,7 +34,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Step 500: a one-sentence context line for each selected chunk, written by the chat model and
@@ -117,7 +118,8 @@ public class ChunkContextStepHandler implements StepHandler {
         long start = System.nanoTime();
         Refresh refresh = refreshes.forRun(ctx.runId());
         String model = generator.model();
-        ContextPlan.Plan plan = ContextPlan.of(repository.chunks(ctx.runId(), tokens::count), props, refresh, model,
+        List<ContextPlan.Chunk> chunks = repository.chunks(ctx.runId(), tokens::count);
+        ContextPlan.Plan plan = ContextPlan.of(chunks, props, refresh, model,
                 ContextPrompt.VERSION);
         Counts counts = new Counts(itemFailures.maxConsecutiveTimeouts());
 
@@ -174,7 +176,10 @@ public class ChunkContextStepHandler implements StepHandler {
         LOG.info("Run {}: context lines {} (selected {}, kept {}, reused {}, generated {}, failed {}, removed {})",
                 ctx.runId(), props.enabled() ? "on" : "off", plan.selected(), plan.keep().size(), reused,
                 counts.generated.get(), counts.failed.get(), plan.restore().size());
-        return StepResult.done(details);
+        // Chunks the settings leave out (kind, length, or lines turned off) are skipped on purpose.
+        long failed = repository.failedLines(ctx.runId());
+        return StepResult.done(details, new ItemCounts(chunks.size(), repository.lines(ctx.runId()), failed,
+                chunks.size() - plan.selected(), failed == 0 ? null : repository.firstError(ctx.runId())));
     }
 
     /** @return null when every chunk has its line stored; otherwise the Retry that stops the step */

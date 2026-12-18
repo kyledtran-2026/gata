@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $BuildNumber = if ($env:BUILD) { $env:BUILD } else { 'latest' }
 $MavenExtraArgs = $args
 $Module = 'gata-intake'
-$Image = 'peaxy/gata-intake'
+$Image = '738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-intake'
 
 # -pl builds the application, -am builds what it depends on (gata-core) first, from this checkout.
 Write-Host "Building $Module with revision $BuildNumber..."

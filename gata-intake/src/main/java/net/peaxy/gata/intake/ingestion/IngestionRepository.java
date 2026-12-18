@@ -250,14 +250,14 @@ public class IngestionRepository {
 
     /**
      * Creates a run at step 100 (upload) with status DONE, so the worker picks it up next. The step
-     * list and the project's hold point are copied inside the INSERT, so they are the values at
-     * this moment; changing either later does not affect the run.
+     * list with its optional steps, and the project's hold point, are copied inside the INSERT, so
+     * they are the values at this moment; changing them later does not affect the run.
      */
     public RunRow insertRun(UUID versionId, int runNo, String ext, String objectPrefix) {
         return jdbc.sql("""
-                        INSERT INTO gata_ingestion_runs (version_id, run_no, steps, current_step, step_status, object_prefix,
-                                                         hold_after_step)
-                        SELECT :versionId, :runNo, m.steps, gata_first_step(), 'DONE', :objectPrefix,
+                        INSERT INTO gata_ingestion_runs (version_id, run_no, steps, optional_steps, current_step,
+                                                         step_status, object_prefix, hold_after_step)
+                        SELECT :versionId, :runNo, m.steps, m.optional_steps, gata_first_step(), 'DONE', :objectPrefix,
                                (SELECT s.hold_after_step
                                 FROM gata_document_versions v
                                 JOIN gata_documents d ON d.id = v.document_id
@@ -275,15 +275,28 @@ public class IngestionRepository {
                 .single();
     }
 
-    /** Sets a FAILED run back to PENDING at its current step. Returns false if the run is not FAILED. */
+    /**
+     * Sets a FAILED run back to PENDING at its current step and deletes the step results of that
+     * step and every later one, so the failed step's FAILED row does not outlive the retry. One
+     * statement, so the two cannot disagree. Returns false if the run is not FAILED.
+     */
     public boolean retrigger(UUID runId) {
         return jdbc.sql("""
-                        UPDATE gata_ingestion_runs
-                        SET step_status = 'PENDING', attempts = 0, next_attempt_at = now(), error = NULL
-                        WHERE id = :runId AND step_status = 'FAILED'
+                        WITH run AS (
+                            UPDATE gata_ingestion_runs
+                            SET step_status = 'PENDING', attempts = 0, next_attempt_at = now(), error = NULL
+                            WHERE id = :runId AND step_status = 'FAILED'
+                            RETURNING id, current_step
+                        ), cleared AS (
+                            DELETE FROM gata_run_step_results s
+                            USING run
+                            WHERE s.ingestion_run_id = run.id AND s.step >= run.current_step
+                        )
+                        SELECT count(*) FROM run
                         """)
                 .param("runId", runId)
-                .update() == 1;
+                .query(Long.class)
+                .single() == 1;
     }
 
     /** Removes the run's hold point, so the worker continues it. Returns false if the run had none. */

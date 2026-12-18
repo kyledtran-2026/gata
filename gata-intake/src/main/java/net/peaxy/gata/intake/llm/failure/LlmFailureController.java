@@ -20,7 +20,7 @@ import java.util.UUID;
  * Failed model calls, for reading and for sending again (claude/step-outcomes.md, section 5).
  *
  * <pre>
- * GET /api/v1/runs/{runId}/llm-failures?step=60&amp;kind=TRUNCATED
+ * GET /api/v1/runs/{runId}/llm-failures?step=600&amp;kind=TRUNCATED
  * GET /api/v1/runs/{runId}/llm-failures/{failureId}
  * GET /api/v1/runs/{runId}/llm-failures/{failureId}/request?model=qwen3-14b&amp;inlineImages=true
  * GET /api/v1/projects/{projectId}/llm-failures?step=&amp;kind=&amp;model=&amp;limit=50&amp;before=

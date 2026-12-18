@@ -1,12 +1,23 @@
 package net.peaxy.gata.intake.ingestion.step;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Map;
 
 /** Outcome of one step attempt. The worker turns it into the run's next state. */
 public sealed interface StepResult {
 
-    /** The step finished; {@code details} goes to the step log. */
-    record Done(Map<String, Object> details) implements StepResult {
+    /**
+     * The step finished; {@code details} goes to the step log.
+     *
+     * @param items what the step produced for the run, for steps that work through items; null for
+     *              steps without items (parsing, chunking, completion)
+     */
+    record Done(Map<String, Object> details, @Nullable ItemCounts items) implements StepResult {
+
+        public Done(Map<String, Object> details) {
+            this(details, null);
+        }
     }
 
     /** A temporary problem; the step runs again after a backoff, up to gata.worker.max-attempts. */
@@ -23,6 +34,10 @@ public sealed interface StepResult {
 
     static StepResult done(Map<String, Object> details) {
         return new Done(details);
+    }
+
+    static StepResult done(Map<String, Object> details, ItemCounts items) {
+        return new Done(details, items);
     }
 
     static StepResult retry(String reason) {

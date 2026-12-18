@@ -251,7 +251,7 @@ JOIN gata_documents d ON d.id = v.document_id
 WHERE l.status = 'RUNNING';
 
 COMMENT ON VIEW gata_step_progress IS
-    'Step attempts running now, with item progress for steps that report it (25 image descriptions, 27 table descriptions) and a rough time remaining.';
+    'Step attempts running now, with item progress for steps that report it (300 image descriptions, 320 table descriptions) and a rough time remaining.';
 COMMENT ON COLUMN gata_step_progress.run_id IS
     'Run.';
 COMMENT ON COLUMN gata_step_progress.document_id IS
@@ -672,28 +672,28 @@ SELECT i.run_id,
        i.error,
        gata_error_signature(i.error)      AS error_signature,
        i.at
-FROM (SELECT ingestion_run_id AS run_id, 25 AS step, 'IMAGE' AS item_kind,
+FROM (SELECT ingestion_run_id AS run_id, 300 AS step, 'IMAGE' AS item_kind,
              CASE status WHEN 'DESCRIBED' THEN 'DONE' ELSE status END AS status,
              model, duration_ms IS NOT NULL AS model_call, duration_ms, output_tokens, error, updated AS at
       FROM gata_images
       UNION ALL
-      SELECT ingestion_run_id, 26, 'TABLE_PAGE',
+      SELECT ingestion_run_id, 310, 'TABLE_PAGE',
              CASE status WHEN 'READ' THEN 'DONE' ELSE status END,
              model, duration_ms IS NOT NULL, duration_ms, output_tokens, error, updated
       FROM gata_table_extractions
       UNION ALL
-      SELECT ingestion_run_id, 27, 'TABLE',
+      SELECT ingestion_run_id, 320, 'TABLE',
              CASE description_status WHEN 'DESCRIBED' THEN 'DONE' ELSE description_status END,
              model, duration_ms IS NOT NULL, duration_ms, output_tokens, error, updated
       FROM gata_tables
       WHERE description_status <> 'PENDING'
       UNION ALL
-      SELECT ingestion_run_id, 50, 'CHUNK_CONTEXT', status,
+      SELECT ingestion_run_id, 500, 'CHUNK_CONTEXT', status,
              model, reused_from IS NULL, CASE WHEN reused_from IS NULL THEN duration_ms END, output_tokens, error,
              created
       FROM gata_chunk_contexts
       UNION ALL
-      SELECT ingestion_run_id, 60, 'QUESTION_SET', status,
+      SELECT ingestion_run_id, 600, 'QUESTION_SET', status,
              model, reused_from IS NULL, CASE WHEN reused_from IS NULL THEN duration_ms END, output_tokens, error,
              created
       FROM gata_chunk_question_sets) i
@@ -707,7 +707,7 @@ WHERE c.deleted_at IS NULL
   AND p.deleted_at IS NULL;
 
 COMMENT ON VIEW gata_item_facts IS
-    'One row per item a model step worked on (IMAGE 25, TABLE_PAGE 26, TABLE 27, CHUNK_CONTEXT 50, QUESTION_SET 60) with its status, model time, and error signature. Only the latest result of each item is kept, so FAILED rows are items still failed. Filter by at for a period.';
+    'One row per item a model step worked on (IMAGE 300, TABLE_PAGE 310, TABLE 320, CHUNK_CONTEXT 500, QUESTION_SET 600) with its status, model time, and error signature. Only the latest result of each item is kept, so FAILED rows are items still failed. Filter by at for a period.';
 COMMENT ON COLUMN gata_item_facts.item_kind IS
     'IMAGE, TABLE_PAGE, TABLE, CHUNK_CONTEXT, or QUESTION_SET.';
 COMMENT ON COLUMN gata_item_facts.status IS
