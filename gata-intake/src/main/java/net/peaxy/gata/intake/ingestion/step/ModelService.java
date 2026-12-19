@@ -1,42 +1,58 @@
 package net.peaxy.gata.intake.ingestion.step;
 
+import net.peaxy.gata.core.catalog.CodedValue;
+
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
- * A service pipeline steps call, with the steps that need it. When a step finds its service down
- * ({@link StepResult.Paused}), the worker claims none of these steps until a probe finds the
- * service back.
- *
- * <p>The steps are named here rather than in the settings: which service a step calls is part of
- * the step's code, not of a deployment.
+ * An outside service a pipeline step depends on. Which service a step calls is part of the step's
+ * code, so each {@link Step} names its own ({@link Step#service()}) rather than configuration
+ * mapping steps to services.
  */
-public enum ModelService {
+public enum ModelService implements CodedValue {
 
-    /** MinerU, for parsing (step 200). */
-    MINERU(Steps.PARSE_MINERU),
-    /** The vision model: image descriptions (300) and table pages read again (310). */
-    VISION(Steps.DESCRIBE_IMAGES, Steps.REREAD_TABLE_PAGES),
-    /** The chat model: table descriptions (320), context lines (500), and questions (600). */
-    CHAT(Steps.EXTRACT_TABLES, Steps.CONTEXT_LINES, Steps.QUESTIONS),
-    /** The embedding server (700). */
-    EMBEDDING(Steps.EMBED);
+    MINERU("MinerU", "The MinerU document parser."),
+    VISION("Vision model", "The vision model that describes images and reads table pages."),
+    CHAT("Chat model", "The chat model that describes tables and writes context lines and questions."),
+    EMBEDDING("Embedding model", "The embedding model that turns chunks and questions into vectors.");
 
-    private final Set<Integer> steps;
+    private final String label;
+    private final String description;
 
-    ModelService(int... steps) {
-        this.steps = Arrays.stream(steps).boxed().collect(Collectors.toUnmodifiableSet());
+    ModelService(String label, String description) {
+        this.label = label;
+        this.description = description;
     }
 
-    /** The steps that call this service. */
-    public Set<Integer> steps() {
-        return steps;
+    /** The steps that call this service, in pipeline order. */
+    public List<Step> steps() {
+        return Arrays.stream(Step.values()).filter(step -> step.service() == this).toList();
     }
 
-    /** The service a step calls, if it calls one. */
-    public static Optional<ModelService> of(int step) {
-        return Arrays.stream(values()).filter(s -> s.steps.contains(step)).findFirst();
+    /**
+     * The service the step with this id calls, for code that holds a step id read from the
+     * database (a run's current or claim step). Empty for a step that calls none, and for an id
+     * that is no step.
+     */
+    public static Optional<ModelService> of(int stepId) {
+        // Optional.map turns the null service of a step that calls none into empty.
+        return Step.find(stepId).map(Step::service);
+    }
+
+    @Override
+    public String code() {
+        return name();
+    }
+
+    @Override
+    public String label() {
+        return label;
+    }
+
+    @Override
+    public String description() {
+        return description;
     }
 }

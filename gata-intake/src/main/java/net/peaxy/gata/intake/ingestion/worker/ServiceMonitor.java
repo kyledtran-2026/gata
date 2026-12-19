@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.ingestion.worker;
 
 import net.peaxy.gata.core.util.Durations;
 import net.peaxy.gata.intake.ingestion.step.ModelService;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.ServiceStatusRepository.PausedService;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -50,12 +51,13 @@ public class ServiceMonitor {
     /**
      * A service as the status API shows it.
      *
+     * @param steps         the steps that call it, in pipeline order; written as their ids in JSON
      * @param urls          where it is reached
      * @param pausedAt      null when it is not paused, like the four fields after it
      * @param lastError     the error that paused it, or of the last failed probe
      * @param probeFailures probes that failed since the pause
      */
-    public record ServiceState(ModelService service, Set<Integer> steps, List<URI> urls, boolean paused,
+    public record ServiceState(ModelService service, List<Step> steps, List<URI> urls, boolean paused,
                                @Nullable Instant pausedAt, @Nullable String lastError, @Nullable Instant nextProbeAt,
                                @Nullable Integer probeFailures) {
     }
@@ -83,7 +85,7 @@ public class ServiceMonitor {
         status.all().forEach(p -> paused.put(p.service(), p));
         return Arrays.stream(ModelService.values()).map(s -> {
             PausedService p = paused.get(s);
-            Set<Integer> steps = new TreeSet<>(s.steps());
+            List<Step> steps = s.steps();
             return p == null
                     ? new ServiceState(s, steps, probes.urls(s), false, null, null, null, null)
                     : new ServiceState(s, steps, probes.urls(s), true, p.pausedAt(), p.lastError(), p.nextProbeAt(),
@@ -106,17 +108,17 @@ public class ServiceMonitor {
         for (ModelService s : probes.sameServer(service)) {
             status.resume(s).ifPresent(d -> {
                 LOG.info("{} resumed by request after {} paused; its steps {} go on", s, Durations.human(d),
-                        new TreeSet<>(s.steps()));
+                        s.steps());
                 resumed.add(s);
             });
         }
         return new Resume.Up(List.copyOf(resumed));
     }
 
-    /** Steps the worker must not claim now: those of every paused service. */
+    /** Ids of the steps the worker must not claim now: those of every paused service. */
     public Set<Integer> blockedSteps() {
         Set<Integer> steps = new TreeSet<>();
-        status.paused().forEach(s -> steps.addAll(s.steps()));
+        status.paused().forEach(s -> steps.addAll(Step.ids(s.steps())));
         return steps;
     }
 
@@ -131,7 +133,7 @@ public class ServiceMonitor {
             ServiceStatusRepository.Pause pause = status.pause(s, error, settings.probeInterval());
             if (pause.started()) {
                 LOG.warn("{} paused: no step that needs it (steps {}) runs until it answers again; probing in {}. {}",
-                        s, new TreeSet<>(s.steps()), Durations.human(settings.probeInterval()), error);
+                        s, s.steps(), Durations.human(settings.probeInterval()), error);
             }
             if (next == null || pause.nextProbeAt().isBefore(next)) {
                 next = pause.nextProbeAt();
@@ -147,7 +149,7 @@ public class ServiceMonitor {
             Optional<String> down = probes.probe(paused.service());
             if (down.isEmpty()) {
                 status.resume(paused.service()).ifPresent(d -> LOG.info("{} answers again after {} paused; its steps {} go on",
-                        paused.service(), Durations.human(d), new TreeSet<>(paused.service().steps())));
+                        paused.service(), Durations.human(d), paused.service().steps()));
             } else {
                 Duration wait = backoff(settings.probeInterval(), settings.probeMaxInterval(), paused.probeFailures() + 1);
                 status.probeFailed(paused.service(), down.get(), wait);

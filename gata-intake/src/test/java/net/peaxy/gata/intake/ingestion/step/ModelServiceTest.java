@@ -2,40 +2,40 @@ package net.peaxy.gata.intake.ingestion.step;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.HashSet;
-import java.util.Optional;
-import java.util.Set;
+import java.util.Arrays;
+import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class ModelServiceTest {
 
     @Test
-    void eachModelStepHasItsService() {
-        assertEquals(Optional.of(ModelService.MINERU), ModelService.of(Steps.PARSE_MINERU));
-        assertEquals(Optional.of(ModelService.VISION), ModelService.of(Steps.DESCRIBE_IMAGES));
-        assertEquals(Optional.of(ModelService.VISION), ModelService.of(Steps.REREAD_TABLE_PAGES));
-        assertEquals(Optional.of(ModelService.CHAT), ModelService.of(Steps.EXTRACT_TABLES));
-        assertEquals(Optional.of(ModelService.CHAT), ModelService.of(Steps.CONTEXT_LINES));
-        assertEquals(Optional.of(ModelService.CHAT), ModelService.of(Steps.QUESTIONS));
-        assertEquals(Optional.of(ModelService.EMBEDDING), ModelService.of(Steps.EMBED));
+    void eachServiceListsTheStepsThatCallIt() {
+        assertThat(ModelService.MINERU.steps()).containsExactly(Step.PARSE_MINERU);
+        assertThat(ModelService.VISION.steps()).containsExactly(Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES);
+        assertThat(ModelService.CHAT.steps()).containsExactly(Step.EXTRACT_TABLES, Step.CONTEXT_LINES, Step.QUESTIONS);
+        assertThat(ModelService.EMBEDDING.steps()).containsExactly(Step.EMBED);
     }
 
     @Test
-    void stepsWithoutAModelHaveNoService() {
-        for (int step : new int[]{Steps.UPLOAD, Steps.PARSE_AUTHORED, Steps.CHUNK, Steps.COMPLETED}) {
-            assertTrue(ModelService.of(step).isEmpty(), "step " + step);
+    void stepsWithoutAServiceHaveNone() {
+        for (Step step : List.of(Step.UPLOAD, Step.PARSE_AUTHORED, Step.CHUNK, Step.COMPLETED)) {
+            assertThat(step.service()).as(step.toString()).isNull();
+            assertThat(ModelService.of(step.id())).as(step.toString()).isEmpty();
         }
     }
 
     @Test
-    void noStepBelongsToTwoServices() {
-        Set<Integer> seen = new HashSet<>();
-        for (ModelService service : ModelService.values()) {
-            for (int step : service.steps()) {
-                assertTrue(seen.add(step), "step " + step + " in two services");
-            }
-        }
+    void ofFindsTheServiceByStepId() {
+        assertThat(ModelService.of(310)).contains(ModelService.VISION);
+        assertThat(ModelService.of(600)).contains(ModelService.CHAT);
+        assertThat(ModelService.of(450)).isEmpty();
+    }
+
+    @Test
+    void noStepIsListedByTwoServices() {
+        List<Step> listed = Arrays.stream(ModelService.values()).flatMap(s -> s.steps().stream()).toList();
+        assertThat(listed).doesNotHaveDuplicates();
+        assertThat(Step.ids(listed)).isSorted();
     }
 }

@@ -1,9 +1,9 @@
 package net.peaxy.gata.intake.ingestion.step;
 
 /**
- * Every pipeline step's id: the one place Java writes the numbers. The ids are the rows of
- * gata_ingestion_steps and the step lists in V1_10__seed_data.sql; SQL names the first and last
- * steps with gata_first_step() and gata_last_step(). StepsTest checks that the three agree.
+ * Step ids as int constants, for code that has not moved to {@link Step} yet. {@link Step} is where
+ * a step is defined; these constants equal its ids ({@code StepTest} checks), and this class is
+ * removed once no caller is left.
  *
  * <p>The hundreds digit is the phase, and ids leave gaps, so a step can go between two others or
  * start a new phase without renumbering the rest:

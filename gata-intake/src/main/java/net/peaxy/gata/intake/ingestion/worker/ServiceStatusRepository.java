@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
 import net.peaxy.gata.intake.ingestion.step.ModelService;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -156,7 +157,7 @@ public class ServiceStatusRepository {
                             WHERE step_status = 'PENDING' AND next_attempt_at > now()
                               AND current_step = ANY (CAST(:steps AS integer[]))
                             """)
-                    .param("steps", RunRepository.array(service.steps()))
+                    .param("steps", RunRepository.array(Step.ids(service.steps())))
                     .update();
         }
         return down;

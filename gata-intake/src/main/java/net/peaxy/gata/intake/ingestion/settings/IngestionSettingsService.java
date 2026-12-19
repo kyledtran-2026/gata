@@ -10,6 +10,7 @@ import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.Docu
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.RunCounts;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.Settings;
 import net.peaxy.gata.intake.ingestion.step.ModelService;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.RunQueue;
 import net.peaxy.gata.intake.ingestion.worker.RunQueue.ProjectLane;
 import net.peaxy.gata.intake.ingestion.worker.ServiceStatusRepository;
@@ -92,10 +93,10 @@ public class IngestionSettingsService {
      * A paused service as a project sees it. The error and the server's address are left out: they
      * describe the platform, and GET /services shows them to platform keys.
      *
-     * @param steps       the steps that wait for it
+     * @param steps       the steps that wait for it, in pipeline order; written as their ids in JSON
      * @param nextProbeAt when GATA next checks whether it answers
      */
-    public record PausedServiceSummary(ModelService service, List<Integer> steps, Instant pausedSince,
+    public record PausedServiceSummary(ModelService service, List<Step> steps, Instant pausedSince,
                                        Instant nextProbeAt) {
     }
 
@@ -173,7 +174,7 @@ public class IngestionSettingsService {
     public IngestionOverview overview(UUID projectId) {
         project(projectId);
         List<PausedServiceSummary> paused = services.all().stream()
-                .map(p -> new PausedServiceSummary(p.service(), p.service().steps().stream().sorted().toList(),
+                .map(p -> new PausedServiceSummary(p.service(), p.service().steps(),
                         p.pausedAt(), p.nextProbeAt()))
                 .toList();
         return new IngestionOverview(response(projectId, settings.find(projectId)), settings.counts(projectId),

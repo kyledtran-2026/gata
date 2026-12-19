@@ -44,7 +44,8 @@ INSERT INTO gata_doctypes (id, description, content_types) VALUES
 -- Step catalog
 -- ---------------------------------------------------------------------------
 
--- Defined by the code (net.peaxy.gata.intake.ingestion.step.Steps; StepsTest checks this list).
+-- Defined by the code (net.peaxy.gata.intake.ingestion.step.Step): ids and codes must match the enum.
+-- StepTest checks this list in the build, StepCatalogVerifier checks the database at startup.
 -- The hundreds digit is the phase; ids leave gaps for steps between two others and for new phases.
 INSERT INTO gata_ingestion_steps (id, code, description) VALUES
     -- 100 intake

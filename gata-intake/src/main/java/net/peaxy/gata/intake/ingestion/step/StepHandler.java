@@ -11,5 +11,10 @@ public interface StepHandler {
 
     int stepId();
 
+    /** The step this handler runs; {@link Step#toString()} is the form messages use, {@code "400 (chunk)"}. */
+    default Step step() {
+        return Step.of(stepId());
+    }
+
     StepResult execute(RunContext context) throws Exception;
 }
