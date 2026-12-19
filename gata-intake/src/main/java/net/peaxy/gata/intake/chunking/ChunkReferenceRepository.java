@@ -43,7 +43,7 @@ public class ChunkReferenceRepository {
         byOrdinal.forEach((ordinal, refs) -> refs.forEach(r -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("ordinal", ordinal);
-            m.put("kind", r.kind().name());
+            m.put("kind", r.kind().code());
             m.put("label", r.label());
             m.put("target_section_no", r.targetSectionNo());
             m.put("target_element_index", r.targetElementIndex());

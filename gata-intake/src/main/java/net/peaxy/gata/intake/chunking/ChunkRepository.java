@@ -64,7 +64,7 @@ public class ChunkRepository {
     private static Map<String, Object> row(ChunkDraft c) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("ordinal", c.ordinal());
-        m.put("kind", c.kind().name());
+        m.put("kind", c.kind().code());
         m.put("section_no", c.sectionNo());
         m.put("section_path", c.sectionPath());
         m.put("header", c.header());

@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.structure.Caption;
 import net.peaxy.gata.intake.extraction.structure.Section;
 import net.peaxy.gata.intake.extraction.structure.StructuredDocument;
@@ -42,7 +44,43 @@ import java.util.regex.Pattern;
  */
 public final class ReferenceFinder {
 
-    public enum Kind { SECTION, TABLE, FIGURE, DOCUMENT }
+    /** What a reference points to (gata_chunk_references.kind). */
+    @Catalogued(name = "referenceKind", description = "What a reference in a chunk's text points to.",
+            columns = "gata_chunk_references.kind")
+    public enum Kind implements CodedValue {
+
+        SECTION("Section",
+                "A section number, such as paragraph 6-4.2, resolved within the chunk's document."),
+        TABLE("Table",
+                "A table by its caption label, such as Table 7-8."),
+        FIGURE("Figure",
+                "A figure by its caption label and sheet, such as Figure FO-45 Sheet 3."),
+        DOCUMENT("Document",
+                "Another document by its printed id, such as SG818-SZ-MMM-040, resolved when read.");
+
+        private final String label;
+        private final String description;
+
+        Kind(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     /**
      * One reference of a chunk.

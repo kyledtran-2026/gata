@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -13,11 +15,48 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-/** gata_split_word_decisions, and the evidence the chat model is shown. */
+/**
+ * gata_split_word_decisions, and the evidence the chat model is shown.
+ *
+ * <p>The source literals in the SQL below ({@code 'MODEL'}, {@code 'REVIEWER'}) are the codes of
+ * {@link Source} written out, because they are part of the statement text rather than parameters.
+ */
 @Repository
 public class SplitWordDecisionRepository {
 
-    public enum Source { MODEL, REVIEWER }
+    /** Who decided a form (gata_split_word_decisions.source). */
+    @Catalogued(name = "decisionSource", description = "Who made a project's decision on a hyphenated word form.",
+            columns = "gata_split_word_decisions.source")
+    public enum Source implements CodedValue {
+
+        MODEL("Chat model",
+                "The chat model decided the form; a reviewer's decision replaces it."),
+        REVIEWER("Reviewer",
+                "Set through the API; never replaced by a model answer.");
+
+        private final String label;
+        private final String description;
+
+        Source(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     public record DecisionRow(String formKey, String form, String joined, SplitWord.Decision decision, Source source,
                               @Nullable String model, @Nullable String promptVersion, Instant decidedAt) {
