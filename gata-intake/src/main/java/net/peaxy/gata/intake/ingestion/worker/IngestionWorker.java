@@ -3,6 +3,7 @@ package net.peaxy.gata.intake.ingestion.worker;
 import jakarta.annotation.PreDestroy;
 import net.peaxy.gata.core.util.Durations;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
 import org.slf4j.Logger;
@@ -15,16 +16,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 import java.util.stream.Collectors;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Moves ingestion runs through their steps (Phase 1 design, section 6). Replaces PipelineService.
@@ -59,7 +60,7 @@ public class IngestionWorker {
     private final Lanes lanes;
     private final ServiceMonitor monitor;
     private final JsonMapper json;
-    private final Map<Integer, StepHandler> handlers;
+    private final Map<Step, StepHandler> handlers;
     private final StepExecutor executor;
     private final String workerId;
     private volatile boolean running;
@@ -72,10 +73,15 @@ public class IngestionWorker {
         this.lanes = lanes;
         this.monitor = monitor;
         this.json = json;
-        this.handlers = handlerBeans.stream().collect(Collectors.toMap(StepHandler::stepId, Function.identity(),
-                (a, b) -> {
-                    throw new IllegalStateException("Two handlers for step " + a.stepId() + ": " + a + ", " + b);
-                }));
+        Map<Step, StepHandler> byStep = new EnumMap<>(Step.class);
+        for (StepHandler handler : handlerBeans) {
+            StepHandler other = byStep.putIfAbsent(handler.step(), handler);
+            if (other != null) {
+                throw new IllegalStateException("Two handlers for step " + handler.step() + ": " + other + ", "
+                        + handler);
+            }
+        }
+        this.handlers = Collections.unmodifiableMap(byStep);
         this.executor = new StepExecutor(props.stepConcurrency(), props.defaultConcurrency(), props.shutdownTimeout());
         this.workerId = props.workerId() + "-" + UUID.randomUUID().toString().substring(0, 8);
     }
@@ -87,14 +93,14 @@ public class IngestionWorker {
      */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
-        Set<Integer> mapped = runs.mappedStepIds();
-        Set<Integer> missing = mapped.stream()
-                .filter(step -> step != Steps.UPLOAD && !handlers.containsKey(step))  // the upload itself does step 100
-                .collect(Collectors.toSet());
+        Set<Step> mapped = runs.mappedSteps();
+        Set<Step> missing = mapped.stream()
+                .filter(step -> step != Step.first() && !handlers.containsKey(step))  // the upload itself is step 100
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(Step.class)));
         if (!missing.isEmpty()) {
             throw new IllegalStateException("No StepHandler for steps " + missing + " used in gata_map_ingestion_steps");
         }
-        Set<Integer> unknownLaneSteps = lanes.unknownSteps(mapped);
+        Set<Step> unknownLaneSteps = lanes.unknownSteps(mapped);
         if (!unknownLaneSteps.isEmpty()) {
             throw new IllegalStateException("gata.worker.lanes names steps " + unknownLaneSteps
                     + " that no step list in gata_map_ingestion_steps uses");
@@ -109,8 +115,8 @@ public class IngestionWorker {
             LOG.info("Gave up the slots of {} runs in lanes no longer configured", cleared);
         }
         for (Lane lane : lanes.all()) {
-            LOG.info("Lane {}: steps {}, {} run(s) at once, {} in it now", lane.name(),
-                    lane.steps().stream().sorted().toList(), lane.capacity(), runs.occupancy(lane));
+            LOG.info("Lane {}: steps {}, {} run(s) at once, {} in it now", lane.name(), lane.steps(),
+                    lane.capacity(), runs.occupancy(lane));
         }
         running = true;
         poller = Thread.ofVirtual().name("gata-poller").start(this::pollLoop);
@@ -131,9 +137,9 @@ public class IngestionWorker {
     public int pollOnce() {
         monitor.probeDue();
         // Steps without a free executor slot, and steps of paused services.
-        Set<Integer> blocked = handlers.keySet().stream()
+        Set<Step> blocked = handlers.keySet().stream()
                 .filter(step -> executor.available(step) == 0)
-                .collect(Collectors.toCollection(HashSet::new));
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(Step.class)));
         blocked.addAll(monitor.blockedSteps());
         List<ClaimedRun> claimed = new ArrayList<>();
         for (Lane lane : lanes.all()) {

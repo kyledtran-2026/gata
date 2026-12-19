@@ -10,8 +10,10 @@ import net.peaxy.gata.intake.authored.text.PlainTextContentList;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
+import net.peaxy.gata.intake.metrics.Metrics;
 import net.peaxy.gata.intake.objectstore.ObjectKeys;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreException;
@@ -32,7 +34,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.function.Function;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Step 210: convert a file that carries its own structure into a content list in MinerU's
@@ -70,7 +71,7 @@ public class AuthoredParseStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(AuthoredParseStepHandler.class);
 
-    static final int STEP_ID = Steps.PARSE_AUTHORED;
+    static final Step STEP = Step.PARSE_AUTHORED;
 
     /** Extensions with a converter, as registered in gata_doctypes with step 210 in their step list. */
     static final Set<String> EXTENSIONS = Set.of("md", "markdown", "txt", "csv", "tsv", "xlsx", "xls");
@@ -95,11 +96,9 @@ public class AuthoredParseStepHandler implements StepHandler {
         this.props = props;
     }
 
-    @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
-
     @Override
     public StepResult execute(RunContext ctx) {
         long start = System.nanoTime();

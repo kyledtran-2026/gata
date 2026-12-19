@@ -20,7 +20,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.RunRepository;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
@@ -97,7 +97,7 @@ public class TableReextractionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(TableReextractionStepHandler.class);
 
-    static final int STEP_ID = Steps.REREAD_TABLE_PAGES;
+    static final Step STEP = Step.REREAD_TABLE_PAGES;
 
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
@@ -128,8 +128,8 @@ public class TableReextractionStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     /** What every page read of the attempt shares. */
@@ -182,7 +182,7 @@ public class TableReextractionStepHandler implements StepHandler {
                 elements.size(), todo, refresh.mode());
 
         Job job = new Job(ctx, mineruPrefix, FileNames.stem(ctx.originalFilename()), saved, refresh, model,
-                progress.start(ctx.runId(), STEP_ID, (int) todo),
+                progress.start(ctx.runId(), STEP, (int) todo),
                 new TimeoutStreak(itemFailures.maxConsecutiveTimeouts()));
         StepResult stopped = readAll(job, targets.values());
         if (stopped != null) {

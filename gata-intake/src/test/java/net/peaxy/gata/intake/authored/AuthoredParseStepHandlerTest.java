@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.authored;
 
-import net.peaxy.gata.intake.ingestion.step.Steps;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import net.peaxy.gata.intake.mineru.content.ContentListReader;
@@ -53,7 +53,7 @@ class AuthoredParseStepHandlerTest {
     }
 
     private static RunContext ctx(String ext, long size, BooleanSupplier lease) {
-        return new RunContext(UUID.randomUUID(), "worker-1", Steps.PARSE_AUTHORED, 1, RUN, UUID.randomUUID(), "pump", "Pump." + ext,
+        return new RunContext(UUID.randomUUID(), "worker-1", Step.PARSE_AUTHORED, 1, RUN, UUID.randomUUID(), "pump", "Pump." + ext,
                 ext, 1, SOURCE, size, "text/plain", null, null, lease);
     }
 

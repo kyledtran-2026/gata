@@ -12,7 +12,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.llm.failure.ItemLabels;
@@ -93,7 +93,7 @@ public class ImageDescriptionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ImageDescriptionStepHandler.class);
 
-    static final int STEP_ID = Steps.DESCRIBE_IMAGES;
+    static final Step STEP = Step.DESCRIBE_IMAGES;
     /** Images up to this share of the page (MinerU's 0..1000 scale) are compared by fingerprint. */
     static final double ICON_MAX_PAGE_FRACTION = 0.025;
 
@@ -120,8 +120,8 @@ public class ImageDescriptionStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     @Override
@@ -168,7 +168,7 @@ public class ImageDescriptionStepHandler implements StepHandler {
         LOG.info("Run {}: {} image elements, {} files, {} icon twins, {} to describe (refresh {})", ctx.runId(),
                 elements.size(), firstByKey.size(), twins.size(), todo.size(), refresh.mode());
 
-        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
+        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP, todo.size());
         TimeoutStreak timeouts = new TimeoutStreak(itemFailures.maxConsecutiveTimeouts());
         StepResult stopped = describeAll(ctx, todo, timeouts, tracker);
         if (stopped != null) {

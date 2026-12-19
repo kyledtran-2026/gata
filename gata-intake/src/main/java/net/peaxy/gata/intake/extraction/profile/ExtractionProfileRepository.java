@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 
 /**
  * SQL for gata_extraction_profiles and the profile lookups of runs, documents and projects. JdbcClient, like
@@ -208,7 +208,7 @@ public class ExtractionProfileRepository {
                         """)
                 .param("projectId", projectId)
                 .param("limit", limit)
-                .param("parseStep", Steps.PARSE_MINERU)
+                .param("parseStep", Step.PARSE_MINERU.id())
                 .query(PARSED)
                 .list();
     }
@@ -227,7 +227,7 @@ public class ExtractionProfileRepository {
                         LIMIT 1
                         """)
                 .param("documentId", documentId)
-                .param("parseStep", Steps.PARSE_MINERU)
+                .param("parseStep", Step.PARSE_MINERU.id())
                 .query(PARSED)
                 .optional();
     }

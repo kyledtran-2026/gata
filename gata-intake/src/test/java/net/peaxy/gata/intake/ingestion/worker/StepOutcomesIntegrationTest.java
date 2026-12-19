@@ -11,11 +11,12 @@ import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.model.UploadResult;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Detail;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Summary;
 import net.peaxy.gata.intake.llm.failure.LlmFailureService;
+import net.peaxy.gata.intake.metrics.Metrics;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -170,7 +171,7 @@ class StepOutcomesIntegrationTest {
         RunStatus status = awaitCompletion(runId);
 
         assertThat(status.completeness()).isEqualTo(Completeness.COMPLETE_WITH_GAPS);
-        RunStepResult questions = result(status, Steps.QUESTIONS);
+        RunStepResult questions = result(status, Step.QUESTIONS);
         assertThat(questions.status()).isEqualTo(RunStepResult.Status.PARTIAL);
         assertThat(questions.itemsFailed()).as("the cut-off chunk and the slow one").isEqualTo(2);
         int meant = questions.itemsTotal() - questions.itemsSkipped();
@@ -178,8 +179,8 @@ class StepOutcomesIntegrationTest {
         assertThat(questions.coverage()).isLessThan(BigDecimal.ONE);
         assertThat(questions.error()).as("the first failed chunk in document order is the cut-off one")
                 .contains("cut off");
-        assertThat(result(status, Steps.EMBED).status()).isEqualTo(RunStepResult.Status.DONE);
-        assertThat(result(status, Steps.CHUNK).itemsTotal()).as("chunking has no items").isNull();
+        assertThat(result(status, Step.EMBED).status()).isEqualTo(RunStepResult.Status.DONE);
+        assertThat(result(status, Step.CHUNK).itemsTotal()).as("chunking has no items").isNull();
 
         // Searchable despite the gap: the run is the document's active run.
         assertThat(jdbc.sql("SELECT active_run_id FROM gata_documents WHERE id = :d")
@@ -187,10 +188,10 @@ class StepOutcomesIntegrationTest {
         assertThat(jdbc.sql("SELECT state FROM gata_run_status WHERE run_id = :r")
                 .param("r", runId).query(String.class).single()).isEqualTo("COMPLETED_WITH_GAPS");
         assertThat(jdbc.sql("SELECT gap_steps::text FROM gata_run_status WHERE run_id = :r")
-                .param("r", runId).query(String.class).single()).isEqualTo("{" + Steps.QUESTIONS + "}");
+                .param("r", runId).query(String.class).single()).isEqualTo("{" + Step.QUESTIONS.id() + "}");
 
         // ---------------------------------------------------------------- the failed calls are stored
-        List<Summary> failed = failures.forRun(runId, Steps.QUESTIONS, null);
+        List<Summary> failed = failures.forRun(runId, Step.QUESTIONS, null);
         assertThat(failed).extracting(Summary::kind).containsExactlyInAnyOrder(
                 FailedCall.Kind.TRUNCATED, FailedCall.Kind.TRUNCATED, FailedCall.Kind.TIMED_OUT);
         Map<String, List<Summary>> byItem = failed.stream().collect(Collectors.groupingBy(Summary::itemKey));
@@ -216,18 +217,18 @@ class StepOutcomesIntegrationTest {
 
         // ---------------------------------------------------------------- a gap refresh fills it
         STUB.heal();
-        ProjectRefresh refresh = refreshes.refreshProject(project, Steps.QUESTIONS, Refresh.Mode.FAILED, true);
+        ProjectRefresh refresh = refreshes.refreshProject(project, Step.QUESTIONS, Refresh.Mode.FAILED, true);
         assertThat(refresh.requested()).extracting(RunRefreshService.RequestedRun::runId).containsExactly(runId);
 
         RunStatus filled = awaitCompletion(runId);
 
         assertThat(filled.completeness()).isEqualTo(Completeness.COMPLETE);
-        RunStepResult refilled = result(filled, Steps.QUESTIONS);
+        RunStepResult refilled = result(filled, Step.QUESTIONS);
         assertThat(refilled.status()).isEqualTo(RunStepResult.Status.DONE);
         assertThat(refilled.itemsOk()).isEqualTo(meant);
         assertThat(refilled.coverage()).isEqualByComparingTo("1");
         assertThat(STUB.callsSinceHeal()).as("only the two failed chunks were asked again").isEqualTo(2);
-        assertThat(failures.forRun(runId, Steps.QUESTIONS, null)).as("failure records go with the failure").isEmpty();
+        assertThat(failures.forRun(runId, Step.QUESTIONS, null)).as("failure records go with the failure").isEmpty();
         assertThat(jdbc.sql("SELECT state FROM gata_run_status WHERE run_id = :r")
                 .param("r", runId).query(String.class).single()).isEqualTo("COMPLETED");
     }
@@ -248,7 +249,7 @@ class StepOutcomesIntegrationTest {
         throw new AssertionError("Run " + runId + " did not complete within " + COMPLETION_TIMEOUT);
     }
 
-    private static RunStepResult result(RunStatus status, int step) {
+    private static RunStepResult result(RunStatus status, Step step) {
         return status.results().stream().filter(r -> r.step() == step).findFirst()
                 .orElseThrow(() -> new AssertionError("No result for step " + step + " in " + status.results()));
     }

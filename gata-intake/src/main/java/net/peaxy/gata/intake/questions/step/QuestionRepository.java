@@ -154,7 +154,7 @@ public class QuestionRepository {
         if (chunkIds.isEmpty()) {
             return 0;
         }
-        failures.clearChunks(QuestionStepHandler.STEP_ID, chunkIds);
+        failures.clearChunks(QuestionStepHandler.STEP, chunkIds);
         return jdbc.sql("DELETE FROM gata_chunk_question_sets WHERE chunk_id = ANY (CAST(:ids AS uuid[]))")
                 .param("ids", ids(chunkIds))
                 .update();
@@ -163,7 +163,7 @@ public class QuestionRepository {
     /** Deletes every set of the run and its failure records: questions turned off for its extraction profile. */
     @Transactional
     public int deleteRunSets(UUID runId) {
-        failures.clearStep(runId, QuestionStepHandler.STEP_ID);
+        failures.clearStep(runId, QuestionStepHandler.STEP);
         return jdbc.sql("DELETE FROM gata_chunk_question_sets WHERE ingestion_run_id = :runId")
                 .param("runId", runId)
                 .update();
@@ -319,7 +319,7 @@ public class QuestionRepository {
                         .param("outputTokens", f.outputTokens())
                         .param("error", f.error())
                         .update();
-                failures.replace(runId, QuestionStepHandler.STEP_ID, item, f.promptVersion(), f.calls());
+                failures.replace(runId, QuestionStepHandler.STEP, item, f.promptVersion(), f.calls());
             }
         }
     }

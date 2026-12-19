@@ -1,7 +1,9 @@
 package net.peaxy.gata.intake.llm.failure;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import net.peaxy.gata.core.llm.LlmCall;
 import net.peaxy.gata.core.llm.LlmCall.CapturedImage;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,15 +30,23 @@ import java.util.stream.Collectors;
  *
  * <p><b>Reads</b> serve the failure API. Nullable filters are cast in SQL ({@code CAST(:step AS
  * integer) IS NULL}), because Postgres cannot type a bare null parameter.
+ *
+ * <p>Steps are {@link Step}s in every signature and bound as their ids, the column's type.
  */
 @Repository
 public class LlmFailureRepository {
 
     /** A failure without its request and response, for lists. */
-    public record Summary(UUID id, UUID runId, int step, ItemRef.Type itemType, String itemKey, String itemLabel,
+    public record Summary(UUID id, UUID runId, Step step, ItemRef.Type itemType, String itemKey, String itemLabel,
                           @Nullable UUID chunkId, @Nullable Integer elementIndex, @Nullable Integer pageIdx,
                           int callNo, FailedCall.Kind kind, String error, String model, String promptVersion,
                           long durationMs, Instant created) {
+
+        /** The step's code beside its id, which JSON writes as {@code step}. */
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     /**
@@ -55,7 +65,7 @@ public class LlmFailureRepository {
             f.page_idx, f.call_no, f.kind, f.error, f.model, f.prompt_version, f.duration_ms, f.created""";
 
     private static final RowMapper<Summary> SUMMARY = (rs, n) -> new Summary(
-            rs.getObject("id", UUID.class), rs.getObject("ingestion_run_id", UUID.class), rs.getInt("step"),
+            rs.getObject("id", UUID.class), rs.getObject("ingestion_run_id", UUID.class), Step.of(rs.getInt("step")),
             ItemRef.Type.valueOf(rs.getString("item_type")), rs.getString("item_key"), rs.getString("item_label"),
             rs.getObject("chunk_id", UUID.class), rs.getObject("element_index", Integer.class),
             rs.getObject("page_idx", Integer.class), rs.getInt("call_no"),
@@ -72,9 +82,9 @@ public class LlmFailureRepository {
 
     // ---------------------------------------------------------------- writes
 
-    /** {@link #replace(UUID, int, ItemRef, String, List, Map)} for calls without images. */
+    /** {@link #replace(UUID, Step, ItemRef, String, List, Map)} for calls without images. */
     @Transactional
-    public void replace(UUID runId, int step, ItemRef item, String promptVersion, List<FailedCall> calls) {
+    public void replace(UUID runId, Step step, ItemRef item, String promptVersion, List<FailedCall> calls) {
         replace(runId, step, item, promptVersion, calls, Map.of());
     }
 
@@ -86,7 +96,7 @@ public class LlmFailureRepository {
      *                  is stored without a key, and the API reports it as not kept
      */
     @Transactional
-    public void replace(UUID runId, int step, ItemRef item, String promptVersion, List<FailedCall> calls,
+    public void replace(UUID runId, Step step, ItemRef item, String promptVersion, List<FailedCall> calls,
                         Map<String, String> imageKeys) {
         clear(runId, step, item.key());
         for (int i = 0; i < calls.size(); i++) {
@@ -101,7 +111,7 @@ public class LlmFailureRepository {
                                 CAST(:images AS jsonb), CAST(:response AS jsonb), :durationMs)
                             """)
                     .param("runId", runId)
-                    .param("step", step)
+                    .param("step", step.id())
                     .param("itemType", item.type().name())
                     .param("itemKey", item.key())
                     .param("itemLabel", item.label())
@@ -123,16 +133,16 @@ public class LlmFailureRepository {
     }
 
     /** The item succeeded: its failure rows go. */
-    public int clear(UUID runId, int step, String itemKey) {
+    public int clear(UUID runId, Step step, String itemKey) {
         return jdbc.sql("DELETE FROM gata_llm_failures WHERE ingestion_run_id = :runId AND step = :step AND item_key = :key")
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("key", itemKey)
                 .update();
     }
 
     /** Items the step no longer processes (results deleted by a plan or a setting): their rows go. */
-    public int clear(UUID runId, int step, Collection<String> itemKeys) {
+    public int clear(UUID runId, Step step, Collection<String> itemKeys) {
         if (itemKeys.isEmpty()) {
             return 0;
         }
@@ -141,7 +151,7 @@ public class LlmFailureRepository {
                         WHERE ingestion_run_id = :runId AND step = :step AND item_key = ANY (CAST(:keys AS text[]))
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("keys", textArray(itemKeys))
                 .update();
     }
@@ -150,41 +160,41 @@ public class LlmFailureRepository {
      * Rows of CHUNK items of the step, by chunk id: chunk ids are unique across runs, so callers
      * that delete results by chunk need no run id.
      */
-    public int clearChunks(int step, Collection<UUID> chunkIds) {
+    public int clearChunks(Step step, Collection<UUID> chunkIds) {
         if (chunkIds.isEmpty()) {
             return 0;
         }
         return jdbc.sql("DELETE FROM gata_llm_failures WHERE step = :step AND chunk_id = ANY (CAST(:ids AS uuid[]))")
-                .param("step", step)
+                .param("step", step.id())
                 .param("ids", chunkIds.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}")))
                 .update();
     }
 
     /** Rows of the step's items other than {@code keep}: the step deleted the results of every other item. */
-    public int keepOnly(UUID runId, int step, Collection<String> keep) {
+    public int keepOnly(UUID runId, Step step, Collection<String> keep) {
         return jdbc.sql("""
                         DELETE FROM gata_llm_failures
                         WHERE ingestion_run_id = :runId AND step = :step
                           AND NOT (item_key = ANY (CAST(:keys AS text[])))
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("keys", textArray(keep))
                 .update();
     }
 
     /** Every row of the step for the run: the step's results were all deleted. */
-    public int clearStep(UUID runId, int step) {
+    public int clearStep(UUID runId, Step step) {
         return jdbc.sql("DELETE FROM gata_llm_failures WHERE ingestion_run_id = :runId AND step = :step")
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .update();
     }
 
     // ---------------------------------------------------------------- reads
 
     /** The run's failures, oldest first, so an item's calls are in order. */
-    public List<Summary> forRun(UUID runId, @Nullable Integer step, FailedCall.@Nullable Kind kind) {
+    public List<Summary> forRun(UUID runId, @Nullable Step step, FailedCall.@Nullable Kind kind) {
         return jdbc.sql("SELECT " + COLUMNS + """
 
                         FROM gata_llm_failures f
@@ -194,7 +204,7 @@ public class LlmFailureRepository {
                         ORDER BY f.id
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", id(step))
                 .param("kind", kind == null ? null : kind.name())
                 .query(SUMMARY)
                 .list();
@@ -205,7 +215,7 @@ public class LlmFailureRepository {
      *
      * @param before only failures older than this one (its id), for the next page; null for the first
      */
-    public List<Summary> forProject(UUID projectId, @Nullable Integer step, FailedCall.@Nullable Kind kind,
+    public List<Summary> forProject(UUID projectId, @Nullable Step step, FailedCall.@Nullable Kind kind,
                                     @Nullable String model, @Nullable UUID before, int limit) {
         return jdbc.sql("SELECT " + COLUMNS + """
 
@@ -222,7 +232,7 @@ public class LlmFailureRepository {
                         LIMIT :limit
                         """)
                 .param("projectId", projectId)
-                .param("step", step)
+                .param("step", id(step))
                 .param("kind", kind == null ? null : kind.name())
                 .param("model", model)
                 .param("before", before)
@@ -267,6 +277,11 @@ public class LlmFailureRepository {
             out.put(image.placeholder(), entry);
         }
         return out;
+    }
+
+    /** The step's id, or null for "every step". */
+    private static @Nullable Integer id(@Nullable Step step) {
+        return step == null ? null : step.id();
     }
 
     /** A Postgres text[] literal; each element quoted, with quotes and backslashes escaped. */

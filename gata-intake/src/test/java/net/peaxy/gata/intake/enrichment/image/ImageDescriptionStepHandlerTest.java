@@ -89,7 +89,7 @@ class ImageDescriptionStepHandlerTest {
         final ConcurrentLinkedQueue<String> items = new ConcurrentLinkedQueue<>();
 
         @Override
-        public Tracker start(UUID runId, int step, int count) {
+        public Tracker start(UUID runId, Step step, int count) {
             total.set(count);
             return new Tracker() {
                 @Override
@@ -339,7 +339,7 @@ class ImageDescriptionStepHandlerTest {
 
     private static RunContext context(String sourceContentType) {
         String ext = sourceContentType.equals("image/png") ? "png" : "pdf";
-        return new RunContext(RUN, "worker-1", Steps.DESCRIBE_IMAGES, 1, PREFIX, UUID.randomUUID(), "router", "Router Setup." + ext, ext,
+        return new RunContext(RUN, "worker-1", Step.DESCRIBE_IMAGES, 1, PREFIX, UUID.randomUUID(), "router", "Router Setup." + ext, ext,
                 1, "acme-1/manuals-2/router/v1/source/router." + ext, 1000, sourceContentType, null, null, () -> true);
     }
 

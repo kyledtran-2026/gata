@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.metrics;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
@@ -16,7 +18,8 @@ import java.util.UUID;
  *
  * <p>Same conventions as {@code PipelineStatus}: durations are whole seconds ({@code ...Seconds})
  * or milliseconds for single model calls ({@code ...Ms}), times are UTC instants, percentages are
- * 0 to 100 with one decimal, and null means "does not apply" (a percentile of no runs).
+ * 0 to 100 with one decimal, and null means "does not apply" (a percentile of no runs). A step is
+ * written as its id ({@code "step": 600}) with its code beside it ({@code "stepCode": "questions"}).
  *
  * <p>Every metric is computed over a {@link Scope}: a period and, optionally, one customer or one
  * project. Which timestamp falls in the period depends on what is counted and is stated on each
@@ -270,20 +273,27 @@ public final class Metrics {
      * @param secondsPerPage time of DONE attempts per page, over runs with pages
      * @param items          model items of the step; null for steps without them
      */
-    public record StepMetrics(int step, String stepCode, int runs, int attempts, int done, int retry, int gaveUp,
+    public record StepMetrics(Step step, int runs, int attempts, int done, int retry, int gaveUp,
                               int fail, int leaseLost, int interrupted, int running, long attemptSeconds,
                               BigDecimal sharePercent, @Nullable Long p50Seconds, @Nullable Long p95Seconds,
                               @Nullable Long maxSeconds, @Nullable BigDecimal secondsPerPage,
                               @Nullable StepItems items) {
 
+
+        /** The step's code beside its id, which JSON writes as {@code step}. */
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
+
         StepMetrics withShare(long totalSeconds) {
-            return new StepMetrics(step, stepCode, runs, attempts, done, retry, gaveUp, fail, leaseLost, interrupted,
+            return new StepMetrics(step, runs, attempts, done, retry, gaveUp, fail, leaseLost, interrupted,
                     running, attemptSeconds, percent(attemptSeconds, totalSeconds), p50Seconds, p95Seconds,
                     maxSeconds, secondsPerPage, items);
         }
 
         StepMetrics withItems(@Nullable StepItems stepItems) {
-            return new StepMetrics(step, stepCode, runs, attempts, done, retry, gaveUp, fail, leaseLost, interrupted,
+            return new StepMetrics(step, runs, attempts, done, retry, gaveUp, fail, leaseLost, interrupted,
                     running, attemptSeconds, sharePercent, p50Seconds, p95Seconds, maxSeconds, secondsPerPage,
                     stepItems);
         }
@@ -321,10 +331,16 @@ public final class Metrics {
      * @param sampleError the newest occurrence's message as written
      * @param sampleRunId the newest occurrence's run, for GET /pipeline/runs/{runId}/attempts
      */
-    public record FailureGroup(int rank, FailureSource source, int step, String stepCode, @Nullable String itemKind,
+    public record FailureGroup(int rank, FailureSource source, Step step, @Nullable String itemKind,
                                String signature, int occurrences, BigDecimal sharePercent, int terminal, int runs,
                                int documents, int projects, Instant firstSeen, Instant lastSeen, String sampleError,
                                UUID sampleRunId) {
+
+        /** The step's code beside its id, which JSON writes as {@code step}. */
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     // ---------------------------------------------------------------- slowest
@@ -345,8 +361,14 @@ public final class Metrics {
     public record SlowRun(UUID runId, String customer, String project, UUID documentId, String document,
                           String fileExt, RunOutcome outcome, @Nullable Integer pages, long sizeBytes,
                           long wallSeconds, long processingSeconds, long waitingSeconds,
-                          @Nullable BigDecimal secondsPerPage, @Nullable Integer slowestStep,
-                          @Nullable String slowestStepCode, @Nullable Long slowestStepSeconds, Instant created) {
+                          @Nullable BigDecimal secondsPerPage, @Nullable Step slowestStep,
+                          @Nullable Long slowestStepSeconds, Instant created) {
+
+        /** The slowest step's code beside its id; null when the run has no attempt yet. */
+        @JsonProperty
+        public @Nullable String slowestStepCode() {
+            return slowestStep == null ? null : slowestStep.code();
+        }
     }
 
     // ---------------------------------------------------------------- models
@@ -365,9 +387,15 @@ public final class Metrics {
      * @param outputTokens tokens the server reported; images and tables report them only for
      *                     failed answers, so compare within a kind, not across kinds
      */
-    public record ModelUse(int step, String stepCode, String itemKind, @Nullable String model, int items,
+    public record ModelUse(Step step, String itemKind, @Nullable String model, int items,
                            int modelCalls, int failed, long modelSeconds, @Nullable Long p50Ms, @Nullable Long p95Ms,
                            @Nullable Long outputTokens) {
+
+        /** The step's code beside its id, which JSON writes as {@code step}. */
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     // ---------------------------------------------------------------- coverage
@@ -392,10 +420,16 @@ public final class Metrics {
      * @param itemCoverage     items OK of the items meant to be processed, over every run together, so
      *                         a large document weighs more than a small one; null without items
      */
-    public record StepCoverage(int step, String stepCode, int results, int done, int partial, int skipped,
+    public record StepCoverage(Step step, int results, int done, int partial, int skipped,
                                int failed, @Nullable BigDecimal avgCoverage, int belowFull,
                                @Nullable BigDecimal belowFullPercent, long itemsTotal, long itemsOk, long itemsFailed,
                                long itemsSkipped, @Nullable BigDecimal itemCoverage) {
+
+        /** The step's code beside its id, which JSON writes as {@code step}. */
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     // ---------------------------------------------------------------- model failures
@@ -419,9 +453,15 @@ public final class Metrics {
      * @param items failed items: distinct run and item
      * @param p50Ms median time of the failed calls; for TIMED_OUT that is the request timeout
      */
-    public record ModelFailureGroup(int step, String stepCode, String kind, String model, int calls,
+    public record ModelFailureGroup(Step step, String kind, String model, int calls,
                                     BigDecimal sharePercent, int items, int runs, int documents, @Nullable Long p50Ms,
                                     Instant firstSeen, Instant lastSeen) {
+
+        /** The step's code beside its id, which JSON writes as {@code step}. */
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     // ---------------------------------------------------------------- helpers

@@ -119,7 +119,7 @@ public class ImageRepository {
      */
     @Transactional
     public int deleteOthers(UUID runId, Collection<Integer> keep) {
-        failures.keepOnly(runId, ImageDescriptionStepHandler.STEP_ID, keep.stream().map(ItemRef::elementKey).toList());
+        failures.keepOnly(runId, ImageDescriptionStepHandler.STEP, keep.stream().map(ItemRef::elementKey).toList());
         String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
         return jdbc.sql("""
                         DELETE FROM gata_images
@@ -175,10 +175,10 @@ public class ImageRepository {
         upsert(p);
         ItemRef item = item(e);
         if (outcome instanceof ImageOutcome.Failed f) {
-            failures.replace(runId, ImageDescriptionStepHandler.STEP_ID, item, ImageDescriber.PROMPT_VERSION, f.calls(),
+            failures.replace(runId, ImageDescriptionStepHandler.STEP, item, ImageDescriber.PROMPT_VERSION, f.calls(),
                     imageKeys(e, f.calls()));
         } else {
-            failures.clear(runId, ImageDescriptionStepHandler.STEP_ID, item.key());
+            failures.clear(runId, ImageDescriptionStepHandler.STEP, item.key());
         }
     }
 
@@ -203,7 +203,7 @@ public class ImageRepository {
         p.addValue("skipReason", null, Types.VARCHAR);
         p.addValue("error", error == null || error.isBlank() ? "unknown error" : error);
         upsert(p);
-        failures.replace(runId, ImageDescriptionStepHandler.STEP_ID, item(e), ImageDescriber.PROMPT_VERSION, List.of());
+        failures.replace(runId, ImageDescriptionStepHandler.STEP, item(e), ImageDescriber.PROMPT_VERSION, List.of());
     }
 
     /**

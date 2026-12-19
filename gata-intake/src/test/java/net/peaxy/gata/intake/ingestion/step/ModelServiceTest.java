@@ -21,15 +21,7 @@ class ModelServiceTest {
     void stepsWithoutAServiceHaveNone() {
         for (Step step : List.of(Step.UPLOAD, Step.PARSE_AUTHORED, Step.CHUNK, Step.COMPLETED)) {
             assertThat(step.service()).as(step.toString()).isNull();
-            assertThat(ModelService.of(step.id())).as(step.toString()).isEmpty();
         }
-    }
-
-    @Test
-    void ofFindsTheServiceByStepId() {
-        assertThat(ModelService.of(310)).contains(ModelService.VISION);
-        assertThat(ModelService.of(600)).contains(ModelService.CHAT);
-        assertThat(ModelService.of(450)).isEmpty();
     }
 
     @Test

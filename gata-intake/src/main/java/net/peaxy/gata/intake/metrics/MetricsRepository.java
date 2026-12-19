@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.metrics;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.metrics.Metrics.AttemptTotals;
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
 import net.peaxy.gata.intake.metrics.Metrics.FailureGroup;
@@ -41,6 +42,9 @@ import java.util.UUID;
  * {@code (CAST(:x AS type) IS NULL OR column = :x)}, rather than assembled from fragments: the SQL
  * here is exactly what runs and can be pasted into psql, at the cost of repeating the scope
  * conditions. The cast gives the planner a type when the value is null.
+ *
+ * <p>The views name each step's code beside its id; only the id is read, and {@link Step} gives the
+ * code, so the two cannot disagree.
  *
  * <p>Seconds are rounded in SQL to whole numbers ({@code round(...)::bigint}), percentiles taken
  * over {@code float8} because {@code percentile_cont} accepts only that or interval.
@@ -492,7 +496,7 @@ public class MetricsRepository {
     /** Steps without share or items; the service adds both. */
     public List<StepMetrics> steps(Scope scope) {
         return jdbc.sql(STEPS).params(params(scope))
-                .query((rs, n) -> new StepMetrics(rs.getInt("step"), rs.getString("step_code"), rs.getInt("runs"),
+                .query((rs, n) -> new StepMetrics(Step.of(rs.getInt("step")), rs.getInt("runs"),
                         rs.getInt("attempts"), rs.getInt("done"), rs.getInt("retry"), rs.getInt("gave_up"),
                         rs.getInt("fail"), rs.getInt("lease_lost"), rs.getInt("interrupted"), rs.getInt("running"),
                         rs.getLong("attempt_s"), BigDecimal.ZERO, nullableLong(rs, "p50_s"),
@@ -506,26 +510,26 @@ public class MetricsRepository {
      *
      * @param infrastructure include LEASE_LOST and INTERRUPTED attempts
      */
-    public RankedFailures failures(Scope scope, @Nullable FailureSource source, @Nullable Integer step,
+    public RankedFailures failures(Scope scope, @Nullable FailureSource source, @Nullable Step step,
                                    boolean infrastructure, int limit) {
         Map<String, Object> params = params(scope);
         params.put("source", source == null ? null : source.name());
-        params.put("step", step);
+        params.put("step", id(step));
         params.put("infrastructure", infrastructure);
         params.put("limit", limit);
         int[] total = {0};
         List<FailureGroup> groups = jdbc.sql(FAILURES).params(params).query((rs, n) -> {
             total[0] = rs.getInt("total");
             int occurrences = rs.getInt("occurrences");
-            return new FailureGroup(n + 1, FailureSource.valueOf(rs.getString("source")), rs.getInt("step"),
-                    rs.getString("step_code"), rs.getString("item_kind"), rs.getString("signature"), occurrences,
+            return new FailureGroup(n + 1, FailureSource.valueOf(rs.getString("source")),
+                    Step.of(rs.getInt("step")), rs.getString("item_kind"), rs.getString("signature"), occurrences,
                     BigDecimal.ZERO, rs.getInt("terminal"), rs.getInt("runs"), rs.getInt("documents"),
                     rs.getInt("projects"), instant(rs, "first_seen"), instant(rs, "last_seen"),
                     nonNull(rs.getString("sample_error")), rs.getObject("sample_run_id", UUID.class));
         }).list();
         // The share needs the total, which arrives with every row; set it once all rows are read.
         List<FailureGroup> shared = groups.stream()
-                .map(g -> new FailureGroup(g.rank(), g.source(), g.step(), g.stepCode(), g.itemKind(), g.signature(),
+                .map(g -> new FailureGroup(g.rank(), g.source(), g.step(), g.itemKind(), g.signature(),
                         g.occurrences(), Metrics.percent(g.occurrences(), total[0]), g.terminal(), g.runs(),
                         g.documents(), g.projects(), g.firstSeen(), g.lastSeen(), g.sampleError(), g.sampleRunId()))
                 .toList();
@@ -546,15 +550,14 @@ public class MetricsRepository {
                         rs.getString("file_ext"), RunOutcome.valueOf(rs.getString("outcome")),
                         rs.getObject("pages", Integer.class), rs.getLong("size_bytes"), rs.getLong("wall_s"),
                         rs.getLong("processing_s"), rs.getLong("waiting_s"), rs.getBigDecimal("seconds_per_page"),
-                        rs.getObject("slowest_step", Integer.class), rs.getString("slowest_step_code"),
-                        nullableLong(rs, "slowest_step_s"), instant(rs, "created")))
+                        nullableStep(rs, "slowest_step"), nullableLong(rs, "slowest_step_s"), instant(rs, "created")))
                 .list();
     }
 
     public List<ModelUse> models(Scope scope) {
         return jdbc.sql(MODELS).params(params(scope))
-                .query((rs, n) -> new ModelUse(rs.getInt("step"), rs.getString("step_code"),
-                        rs.getString("item_kind"), rs.getString("model"), rs.getInt("items"),
+                .query((rs, n) -> new ModelUse(Step.of(rs.getInt("step")), rs.getString("item_kind"),
+                        rs.getString("model"), rs.getInt("items"),
                         rs.getInt("model_calls"), rs.getInt("failed"), rs.getLong("model_s"),
                         nullableLong(rs, "p50_ms"), nullableLong(rs, "p95_ms"), nullableLong(rs, "output_tokens")))
                 .list();
@@ -562,7 +565,7 @@ public class MetricsRepository {
 
     public List<StepCoverage> coverage(Scope scope) {
         return jdbc.sql(COVERAGE).params(params(scope))
-                .query((rs, n) -> new StepCoverage(rs.getInt("step"), rs.getString("step_code"), rs.getInt("results"),
+                .query((rs, n) -> new StepCoverage(Step.of(rs.getInt("step")), rs.getInt("results"),
                         rs.getInt("done"), rs.getInt("partial"), rs.getInt("skipped"), rs.getInt("failed"),
                         rs.getBigDecimal("avg_coverage"), rs.getInt("below_full"),
                         Metrics.percentOrNull(rs.getInt("below_full"), rs.getInt("with_coverage")),
@@ -572,22 +575,22 @@ public class MetricsRepository {
     }
 
     /** The top failure groups and the number of calls they were ranked from. */
-    public RankedModelFailures modelFailures(Scope scope, @Nullable Integer step, int limit) {
+    public RankedModelFailures modelFailures(Scope scope, @Nullable Step step, int limit) {
         Map<String, Object> params = params(scope);
-        params.put("step", step);
+        params.put("step", id(step));
         params.put("limit", limit);
         long[] total = {0};
         List<ModelFailureGroup> groups = jdbc.sql(MODEL_FAILURES).params(params).query((rs, n) -> {
             total[0] = rs.getLong("total");
             int calls = rs.getInt("calls");
-            return new ModelFailureGroup(rs.getInt("step"), rs.getString("step_code"), rs.getString("kind"),
+            return new ModelFailureGroup(Step.of(rs.getInt("step")), rs.getString("kind"),
                     rs.getString("model"), calls, BigDecimal.ZERO, rs.getInt("items"), rs.getInt("runs"),
                     rs.getInt("documents"), nullableLong(rs, "p50_ms"), instant(rs, "first_seen"),
                     instant(rs, "last_seen"));
         }).list();
         // As in failures(): the share needs the total, which arrives with every row.
         List<ModelFailureGroup> shared = groups.stream()
-                .map(g -> new ModelFailureGroup(g.step(), g.stepCode(), g.kind(), g.model(), g.calls(),
+                .map(g -> new ModelFailureGroup(g.step(), g.kind(), g.model(), g.calls(),
                         Metrics.percent(g.calls(), total[0]), g.items(), g.runs(), g.documents(), g.p50Ms(),
                         g.firstSeen(), g.lastSeen()))
                 .toList();
@@ -611,6 +614,16 @@ public class MetricsRepository {
         params.put("customerId", scope.customerId());
         params.put("projectId", scope.projectId());
         return params;
+    }
+
+    /** The step's id, or null for "every step". */
+    private static @Nullable Integer id(@Nullable Step step) {
+        return step == null ? null : step.id();
+    }
+
+    private static @Nullable Step nullableStep(ResultSet rs, String column) throws SQLException {
+        Integer id = rs.getObject(column, Integer.class);
+        return id == null ? null : Step.of(id);
     }
 
     private static @Nullable Long nullableLong(ResultSet rs, String column) throws SQLException {

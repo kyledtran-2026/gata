@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.metrics;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
 import net.peaxy.gata.intake.metrics.Metrics.Coverage;
 import net.peaxy.gata.intake.metrics.Metrics.FailureSource;
@@ -100,7 +101,7 @@ public class MetricsController {
     @GetMapping("/failures")
     public Failures failures(ScopeParams params,
                              @RequestParam(required = false) @Nullable FailureSource source,
-                             @RequestParam(required = false) @Nullable Integer step,
+                             @RequestParam(required = false) @Nullable Step step,
                              @RequestParam(defaultValue = "false") boolean infrastructure,
                              @RequestParam(defaultValue = "10") int limit) {
         return service.failures(scope(params), source, step, infrastructure, limit);
@@ -132,7 +133,7 @@ public class MetricsController {
     @Unscoped(level = Level.READ, reason = SCOPED)
     @GetMapping("/model-failures")
     public ModelFailures modelFailures(ScopeParams params,
-                                       @RequestParam(required = false) @Nullable Integer step,
+                                       @RequestParam(required = false) @Nullable Step step,
                                        @RequestParam(defaultValue = "20") int limit) {
         return service.modelFailures(scope(params), step, limit);
     }

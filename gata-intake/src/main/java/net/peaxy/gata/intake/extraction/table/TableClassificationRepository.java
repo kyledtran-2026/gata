@@ -8,7 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 
 /** The reads table classification needs besides the content list: step 300's results and the source file. */
 @Repository
@@ -56,7 +56,7 @@ public class TableClassificationRepository {
                                        WHERE run_id = :runId AND step = :describeImages AND status = 'DONE')
                         """)
                 .param("runId", runId)
-                .param("describeImages", Steps.DESCRIBE_IMAGES)
+                .param("describeImages", Step.DESCRIBE_IMAGES.id())
                 .query(Boolean.class)
                 .single();
     }

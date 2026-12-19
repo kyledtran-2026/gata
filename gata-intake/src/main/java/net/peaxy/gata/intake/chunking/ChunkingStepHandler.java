@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 
 /**
  * Step 400: split the run's document into retrieval chunks and store them in gata_chunks.
@@ -64,7 +64,7 @@ public class ChunkingStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ChunkingStepHandler.class);
 
-    static final int STEP_ID = Steps.CHUNK;
+    static final Step STEP = Step.CHUNK;
 
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
@@ -96,8 +96,8 @@ public class ChunkingStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     @Override

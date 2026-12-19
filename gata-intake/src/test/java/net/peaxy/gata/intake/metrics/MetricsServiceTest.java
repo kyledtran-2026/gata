@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.metrics;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
 import net.peaxy.gata.intake.metrics.Metrics.ModelFailureGroup;
 import net.peaxy.gata.intake.metrics.Metrics.ModelFailures;
@@ -139,10 +140,11 @@ class MetricsServiceTest {
     @Test
     void stepsGetTheirShareOfAllAttemptTimeAndTheirModelItems() {
         Scope scope = service.scope(null, null, null, null);
-        when(repository.steps(scope)).thenReturn(List.of(step(200, 300), step(300, 600), step(700, 100)));
+        when(repository.steps(scope)).thenReturn(List.of(step(Step.PARSE_MINERU, 300),
+                step(Step.DESCRIBE_IMAGES, 600), step(Step.EMBED, 100)));
         when(repository.models(scope)).thenReturn(List.of(
-                new ModelUse(300, "describe_images", "IMAGE", "gemma", 10, 8, 2, 400, 20_000L, 45_000L, null),
-                new ModelUse(300, "describe_images", "IMAGE", null, 3, 0, 0, 0, null, null, null)));
+                new ModelUse(Step.DESCRIBE_IMAGES, "IMAGE", "gemma", 10, 8, 2, 400, 20_000L, 45_000L, null),
+                new ModelUse(Step.DESCRIBE_IMAGES, "IMAGE", null, 3, 0, 0, 0, null, null, null)));
 
         Steps steps = service.steps(scope);
 
@@ -160,7 +162,7 @@ class MetricsServiceTest {
     @Test
     void noAttemptsGiveZeroSharesRatherThanAnError() {
         Scope scope = service.scope(null, null, null, null);
-        when(repository.steps(scope)).thenReturn(List.of(step(200, 0)));
+        when(repository.steps(scope)).thenReturn(List.of(step(Step.PARSE_MINERU, 0)));
         when(repository.models(scope)).thenReturn(List.of());
 
         assertThat(service.steps(scope).steps().getFirst().sharePercent()).isEqualByComparingTo("0");
@@ -244,18 +246,18 @@ class MetricsServiceTest {
     @Test
     void modelFailuresCarryTheCallsTheyWereRankedFrom() {
         Scope scope = service.scope(null, null, null, null);
-        ModelFailureGroup cutOff = new ModelFailureGroup(600, "questions", "TRUNCATED", "qwen3-14b", 6,
+        ModelFailureGroup cutOff = new ModelFailureGroup(Step.QUESTIONS, "TRUNCATED", "qwen3-14b", 6,
                 new BigDecimal("75.0"), 3, 2, 2, 41_000L, NOW, NOW);
-        when(repository.modelFailures(scope, 600, 20)).thenReturn(new RankedModelFailures(8, List.of(cutOff)));
+        when(repository.modelFailures(scope, Step.QUESTIONS, 20)).thenReturn(new RankedModelFailures(8, List.of(cutOff)));
 
-        ModelFailures failures = service.modelFailures(scope, 600, 20);
+        ModelFailures failures = service.modelFailures(scope, Step.QUESTIONS, 20);
 
         assertThat(failures.calls()).isEqualTo(8);
         assertThat(failures.groups()).containsExactly(cutOff);
     }
 
-    private static StepMetrics step(int step, long seconds) {
-        return new StepMetrics(step, "s" + step, 1, 1, 1, 0, 0, 0, 0, 0, 0, seconds, BigDecimal.ZERO, null, null,
+    private static StepMetrics step(Step step, long seconds) {
+        return new StepMetrics(step, 1, 1, 1, 0, 0, 0, 0, 0, 0, seconds, BigDecimal.ZERO, null, null,
                 null, null, null);
     }
 

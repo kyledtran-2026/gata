@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.llm.failure;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Detail;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Summary;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
@@ -45,11 +46,11 @@ public class LlmFailureService {
         this.store = store;
     }
 
-    public List<Summary> forRun(UUID runId, @Nullable Integer step, FailedCall.@Nullable Kind kind) {
+    public List<Summary> forRun(UUID runId, @Nullable Step step, FailedCall.@Nullable Kind kind) {
         return repository.forRun(runId, step, kind);
     }
 
-    public Page forProject(UUID projectId, @Nullable Integer step, FailedCall.@Nullable Kind kind,
+    public Page forProject(UUID projectId, @Nullable Step step, FailedCall.@Nullable Kind kind,
                            @Nullable String model, @Nullable UUID before, int limit) {
         if (limit < 1 || limit > MAX_LIMIT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "limit must be 1 to " + MAX_LIMIT + ", not " + limit);

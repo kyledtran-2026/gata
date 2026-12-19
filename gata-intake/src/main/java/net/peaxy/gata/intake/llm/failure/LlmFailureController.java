@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.llm.failure;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Detail;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Summary;
 import net.peaxy.gata.intake.security.Level;
@@ -20,11 +21,14 @@ import java.util.UUID;
  * Failed model calls, for reading and for sending again (claude/step-outcomes.md, section 5).
  *
  * <pre>
- * GET /api/v1/runs/{runId}/llm-failures?step=600&amp;kind=TRUNCATED
+ * GET /api/v1/runs/{runId}/llm-failures?step=questions&amp;kind=TRUNCATED
  * GET /api/v1/runs/{runId}/llm-failures/{failureId}
  * GET /api/v1/runs/{runId}/llm-failures/{failureId}/request?model=qwen3-14b&amp;inlineImages=true
  * GET /api/v1/projects/{projectId}/llm-failures?step=&amp;kind=&amp;model=&amp;limit=50&amp;before=
  * </pre>
+ *
+ * <p>{@code step} is a step's code or its id: {@code step=questions} and {@code step=600} are the
+ * same filter.
  *
  * <p>Read access to the run or project is enough: a request holds the document's text, which is
  * exactly as visible as the document's chunks. 404 for an unknown run or project (from the access
@@ -45,7 +49,7 @@ public class LlmFailureController {
     @Access(type = ResourceType.RUN, param = "runId", level = Level.READ)
     @GetMapping("/runs/{runId}/llm-failures")
     public List<Summary> forRun(@PathVariable UUID runId,
-                                @RequestParam(required = false) Integer step,
+                                @RequestParam(required = false) Step step,
                                 @RequestParam(required = false) FailedCall.Kind kind) {
         return service.forRun(runId, step, kind);
     }
@@ -70,7 +74,7 @@ public class LlmFailureController {
     @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.READ)
     @GetMapping("/projects/{projectId}/llm-failures")
     public LlmFailureService.Page forProject(@PathVariable UUID projectId,
-                                             @RequestParam(required = false) Integer step,
+                                             @RequestParam(required = false) Step step,
                                              @RequestParam(required = false) FailedCall.Kind kind,
                                              @RequestParam(required = false) String model,
                                              @RequestParam(required = false) UUID before,

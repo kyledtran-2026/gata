@@ -156,18 +156,20 @@ gata:
     retry-backoff: 30s
     # On shutdown, running steps are interrupted; their leases expire and another instance resumes them.
     shutdown-timeout: 30s
-    # Max concurrent executions per step id; steps not listed use default.
+    # Max concurrent executions per step, keyed by step code with dashes (parse-mineru) or id; Spring
+    # drops underscores from map keys. Steps not listed use default.
     concurrency:
       default: ${WORKER_CONCURRENCY:1}
-      "200": ${MINERU_CONCURRENCY:1}    # MinerU parsing; one GPU in development
-      "700": ${EMBEDDING_CONCURRENCY:1} # embedding; the server batches requests itself
+      parse-mineru: ${MINERU_CONCURRENCY:1}  # 200, MinerU parsing; one GPU in development
+      embed: ${EMBEDDING_CONCURRENCY:1}      # 700, embedding; the server batches requests itself
     # Steps that share one resource, with how many runs may be in them at once. A run enters the lane
     # at its first lane step and leaves when its next step is outside it; others wait in the table.
     # llm: the model steps (300-600) on one model server, one document at a time, while MinerU (200)
-    # parses the next documents. 400 calls no model but sits between model steps, so it is in the lane.
+    # parses the next documents. chunk (400) calls no model but sits between model steps, so it is in
+    # the lane. Steps are written by code (or id).
     lanes:
       llm:
-        steps: [ 300, 310, 320, 400, 500, 600 ]
+        steps: [ describe_images, reread_table_pages, extract_tables, chunk, context_lines, questions ]
         capacity: ${LLM_LANE_CAPACITY:1}
     # A step that finds its service down pauses the service: no step that needs it is claimed
     # until a probe (GET /models, MinerU /v1/health) gets an answer. Chat and vision on one URL

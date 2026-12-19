@@ -6,7 +6,7 @@ import net.peaxy.gata.intake.ingestion.RunRefreshService.ProjectRefresh;
 import net.peaxy.gata.intake.ingestion.model.ProjectRef;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -19,7 +19,6 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -28,8 +27,8 @@ import static org.mockito.Mockito.when;
 /** The single-run errors stay as they were; a project refresh turns the same refusals into skipped documents. */
 class RunRefreshServiceTest {
 
-    private static final List<Integer> STEPS = List.of(Steps.UPLOAD, Steps.PARSE_MINERU, Steps.DESCRIBE_IMAGES,
-            Steps.CHUNK, Steps.QUESTIONS, Steps.EMBED, Steps.COMPLETED);
+    private static final List<Step> STEPS = List.of(Step.UPLOAD, Step.PARSE_MINERU, Step.DESCRIBE_IMAGES,
+            Step.CHUNK, Step.QUESTIONS, Step.EMBED, Step.COMPLETED);
     private static final UUID PROJECT = UUID.randomUUID();
 
     private RunRefreshRepository refreshes;
@@ -50,14 +49,14 @@ class RunRefreshServiceTest {
     private UUID run(String status, boolean requestAccepted) {
         UUID runId = UUID.randomUUID();
         when(refreshes.state(runId)).thenReturn(Optional.of(new RunState(STEPS, STEPS, status)));
-        when(refreshes.request(runId, Steps.QUESTIONS, Refresh.Mode.STALE)).thenReturn(requestAccepted);
+        when(refreshes.request(runId, Step.QUESTIONS, Refresh.Mode.STALE)).thenReturn(requestAccepted);
         return runId;
     }
 
     private UUID run(String status, Refresh.Mode mode) {
         UUID runId = UUID.randomUUID();
         when(refreshes.state(runId)).thenReturn(Optional.of(new RunState(STEPS, STEPS, status)));
-        when(refreshes.request(runId, Steps.QUESTIONS, mode)).thenReturn(true);
+        when(refreshes.request(runId, Step.QUESTIONS, mode)).thenReturn(true);
         return runId;
     }
 
@@ -72,18 +71,18 @@ class RunRefreshServiceTest {
     @Test
     void singleRunKeepsItsHttpErrors() {
         UUID busy = run("RUNNING", false);
-        assertThatThrownBy(() -> service.refresh(busy, Steps.QUESTIONS, Refresh.Mode.STALE))
+        assertThatThrownBy(() -> service.refresh(busy, Step.QUESTIONS, Refresh.Mode.STALE))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
 
         UUID unknown = UUID.randomUUID();
         when(refreshes.state(unknown)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.refresh(unknown, Steps.QUESTIONS, Refresh.Mode.STALE))
+        assertThatThrownBy(() -> service.refresh(unknown, Step.QUESTIONS, Refresh.Mode.STALE))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
 
         UUID done = run("DONE", true);
-        assertThatThrownBy(() -> service.refresh(done, Steps.REREAD_TABLE_PAGES, Refresh.Mode.STALE))
+        assertThatThrownBy(() -> service.refresh(done, Step.REREAD_TABLE_PAGES, Refresh.Mode.STALE))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
@@ -93,10 +92,10 @@ class RunRefreshServiceTest {
         UUID done = run("DONE", true);
         UUID failed = run("FAILED", true);
         UUID busy = run("RUNNING", false);
-        when(refreshes.projectDocuments(PROJECT, Steps.QUESTIONS)).thenReturn(List.of(
+        when(refreshes.projectDocuments(PROJECT, Step.QUESTIONS)).thenReturn(List.of(
                 document("a.pdf", done), document("b.pdf", busy), document("c.pdf", null), document("d.pdf", failed)));
 
-        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.STALE, false);
+        ProjectRefresh result = service.refreshProject(PROJECT, Step.QUESTIONS, Refresh.Mode.STALE, false);
 
         assertThat(result.documents()).isEqualTo(4);
         assertThat(result.requested()).extracting(RunRefreshService.RequestedRun::runId).containsExactly(done, failed);
@@ -112,13 +111,13 @@ class RunRefreshServiceTest {
         UUID skipped = run("DONE", Refresh.Mode.FAILED);
         UUID done = run("DONE", Refresh.Mode.FAILED);
         UUID noResult = run("DONE", Refresh.Mode.FAILED);
-        when(refreshes.projectDocuments(PROJECT, Steps.QUESTIONS)).thenReturn(List.of(
+        when(refreshes.projectDocuments(PROJECT, Step.QUESTIONS)).thenReturn(List.of(
                 document("a.pdf", partial, RunStepResult.Status.PARTIAL),
                 document("b.pdf", done, RunStepResult.Status.DONE),
                 document("c.pdf", skipped, RunStepResult.Status.SKIPPED),
                 document("d.pdf", noResult, null)));
 
-        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.FAILED, true);
+        ProjectRefresh result = service.refreshProject(PROJECT, Step.QUESTIONS, Refresh.Mode.FAILED, true);
 
         assertThat(result.onlyGaps()).isTrue();
         assertThat(result.requested()).extracting(RunRefreshService.RequestedRun::runId)
@@ -126,32 +125,32 @@ class RunRefreshServiceTest {
         assertThat(result.skipped()).extracting(RunRefreshService.SkippedDocument::reason).containsExactly(
                 "step 600 is DONE; no gap to fill",
                 "no result for step 600; a refresh without onlyGaps runs it");
-        verify(refreshes, never()).request(done, Steps.QUESTIONS, Refresh.Mode.FAILED);
-        verify(refreshes, never()).request(noResult, Steps.QUESTIONS, Refresh.Mode.FAILED);
+        verify(refreshes, never()).request(done, Step.QUESTIONS, Refresh.Mode.FAILED);
+        verify(refreshes, never()).request(noResult, Step.QUESTIONS, Refresh.Mode.FAILED);
     }
 
     @Test
     void stepMissingFromTheListIsSkippedNotFatal() {
         UUID runId = UUID.randomUUID();
-        List<Integer> noQuestions = List.of(Steps.UPLOAD, Steps.PARSE_MINERU, Steps.DESCRIBE_IMAGES, Steps.CHUNK,
-                Steps.EMBED, Steps.COMPLETED);
+        List<Step> noQuestions = List.of(Step.UPLOAD, Step.PARSE_MINERU, Step.DESCRIBE_IMAGES, Step.CHUNK,
+                Step.EMBED, Step.COMPLETED);
         when(refreshes.state(runId)).thenReturn(Optional.of(new RunState(noQuestions, noQuestions, "DONE")));
-        when(refreshes.projectDocuments(PROJECT, Steps.QUESTIONS)).thenReturn(List.of(document("csv-export.csv", runId)));
+        when(refreshes.projectDocuments(PROJECT, Step.QUESTIONS)).thenReturn(List.of(document("csv-export.csv", runId)));
 
-        ProjectRefresh result = service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.STALE, false);
+        ProjectRefresh result = service.refreshProject(PROJECT, Step.QUESTIONS, Refresh.Mode.STALE, false);
 
         assertThat(result.requested()).isEmpty();
         assertThat(result.skipped().getFirst().reason()).contains("not in the document type's step list");
-        verify(refreshes, never()).request(any(), anyInt(), any());
+        verify(refreshes, never()).request(any(), any(), any());
     }
 
     @Test
     void projectRequestErrorsComeBeforeAnyRun() {
-        assertThatThrownBy(() -> service.refreshProject(PROJECT, Steps.QUESTIONS, Refresh.Mode.NONE, false))
+        assertThatThrownBy(() -> service.refreshProject(PROJECT, Step.QUESTIONS, Refresh.Mode.NONE, false))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         // Both parsers come before the first step a refresh may start from.
-        for (int parsing : List.of(Steps.PARSE_MINERU, Steps.PARSE_AUTHORED)) {
+        for (Step parsing : List.of(Step.PARSE_MINERU, Step.PARSE_AUTHORED)) {
             assertThatThrownBy(() -> service.refreshProject(PROJECT, parsing, Refresh.Mode.STALE, false))
                     .isInstanceOfSatisfying(ResponseStatusException.class,
                             e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
@@ -159,9 +158,9 @@ class RunRefreshServiceTest {
 
         UUID unknown = UUID.randomUUID();
         when(projects.findActiveProject(unknown)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.refreshProject(unknown, Steps.QUESTIONS, Refresh.Mode.STALE, false))
+        assertThatThrownBy(() -> service.refreshProject(unknown, Step.QUESTIONS, Refresh.Mode.STALE, false))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
-        verify(refreshes, never()).projectDocuments(any(), anyInt());
+        verify(refreshes, never()).projectDocuments(any(), any());
     }
 }

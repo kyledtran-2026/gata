@@ -11,6 +11,7 @@ import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.model.StepStatus;
 import net.peaxy.gata.intake.ingestion.model.VersionRow;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -338,21 +339,21 @@ public class IngestionRepository {
                         ORDER BY started_at
                         """)
                 .param("runId", runId)
-                .query((rs, n) -> new RunStatus.StepAttempt(rs.getInt("step"), rs.getInt("attempt"), rs.getString("status"),
+                .query((rs, n) -> new RunStatus.StepAttempt(Step.of(rs.getInt("step")), rs.getInt("attempt"), rs.getString("status"),
                         rs.getString("worker_id"), instant(rs, "started_at"), instant(rs, "finished_at"), rs.getString("error")))
                 .list();
         List<RunStepResult> results = stepResults(runId);
         return jdbc.sql("""
-                        SELECT run_id, document_id, original_filename, version_no, run_no, current_step, current_step_code,
-                               step_status, attempts, error, is_active, run_created, run_updated, completed_at, lane
+                        SELECT run_id, document_id, original_filename, version_no, run_no, current_step, step_status,
+                               attempts, error, is_active, run_created, run_updated, completed_at, lane
                         FROM v_gata_ingestion_details
                         WHERE run_id = :runId
                         """)
                 .param("runId", runId)
                 .query((rs, n) -> new RunStatus(rs.getObject("run_id", UUID.class), rs.getObject("document_id", UUID.class),
                         rs.getString("original_filename"), rs.getInt("version_no"), rs.getInt("run_no"),
-                        rs.getInt("current_step"), rs.getString("current_step_code"),
-                        StepStatus.valueOf(rs.getString("step_status")), rs.getInt("attempts"), rs.getString("error"),
+                        Step.of(rs.getInt("current_step")), StepStatus.valueOf(rs.getString("step_status")),
+                        rs.getInt("attempts"), rs.getString("error"),
                         rs.getBoolean("is_active"), instant(rs, "run_created"), instant(rs, "run_updated"),
                         instant(rs, "completed_at"), Completeness.of(instant(rs, "completed_at"), results),
                         attempts, results, rs.getString("lane"), null, null))
@@ -364,7 +365,6 @@ public class IngestionRepository {
         return jdbc.sql("SELECT " + RunStepResult.COLUMNS + """
 
                         FROM gata_run_step_results res
-                        JOIN gata_ingestion_steps st ON st.id = res.step
                         WHERE res.ingestion_run_id = :runId
                         ORDER BY res.step
                         """)
@@ -388,7 +388,7 @@ public class IngestionRepository {
 
     private static final RowMapper<RunRow> RUN = (rs, n) -> new RunRow(
             rs.getObject("id", UUID.class), rs.getObject("version_id", UUID.class), rs.getInt("run_no"),
-            rs.getInt("current_step"), StepStatus.valueOf(rs.getString("step_status")), rs.getString("object_prefix"));
+            Step.of(rs.getInt("current_step")), StepStatus.valueOf(rs.getString("step_status")), rs.getString("object_prefix"));
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
         Timestamp t = rs.getTimestamp(column);

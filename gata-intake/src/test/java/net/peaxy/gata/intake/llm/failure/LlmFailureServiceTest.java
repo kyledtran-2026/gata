@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.llm.failure;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Detail;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Summary;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
@@ -47,7 +48,7 @@ class LlmFailureServiceTest {
     }
 
     private static Summary summary(UUID id) {
-        return new Summary(id, RUN, 25, ItemRef.Type.IMAGE, "element:7", "element 7, page 3", null, 7, 2, 1,
+        return new Summary(id, RUN, Step.DESCRIBE_IMAGES, ItemRef.Type.IMAGE, "element:7", "element 7, page 3", null, 7, 2, 1,
                 FailedCall.Kind.TRUNCATED, "cut off", "gemma4-12b", "v1", 1200, Instant.now());
     }
 

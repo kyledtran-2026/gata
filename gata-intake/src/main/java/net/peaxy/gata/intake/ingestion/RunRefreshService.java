@@ -1,8 +1,10 @@
 package net.peaxy.gata.intake.ingestion;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository.ProjectDocument;
 import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,7 +15,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * Re-runs a run from a step, with a refresh mode that tells the model steps which stored results
@@ -54,7 +55,7 @@ public class RunRefreshService {
      * or earlier would change element indexes under the stored results, so fromStep must be at
      * least this.
      */
-    static final int FIRST_AFTER_PARSING = Steps.DESCRIBE_IMAGES;
+    static final Step FIRST_AFTER_PARSING = Step.DESCRIBE_IMAGES;
 
     /** A run of a project refresh that was put back to {@code fromStep}. */
     public record RequestedRun(UUID runId, UUID documentId, String document) {
@@ -70,8 +71,14 @@ public class RunRefreshService {
     }
 
     /** What a project refresh requested; the runs themselves are processed by the worker afterwards. */
-    public record ProjectRefresh(UUID projectId, int fromStep, Refresh.Mode mode, boolean onlyGaps, int documents,
+    public record ProjectRefresh(UUID projectId, Step fromStep, Refresh.Mode mode, boolean onlyGaps, int documents,
                                  List<RequestedRun> requested, List<SkippedDocument> skipped) {
+
+        /** The step's code beside its id, which JSON writes as {@code fromStep}. */
+        @JsonProperty
+        public String fromStepCode() {
+            return fromStep.code();
+        }
     }
 
     /** The outcome of asking for one run's refresh, before it becomes a response or an error. */
@@ -96,7 +103,7 @@ public class RunRefreshService {
         this.projects = projects;
     }
 
-    public RunStatus refresh(UUID runId, int fromStep, Refresh.Mode mode) {
+    public RunStatus refresh(UUID runId, Step fromStep, Refresh.Mode mode) {
         checkRequest(fromStep, mode);
         return switch (attempt(runId, fromStep, mode)) {
             case Requested r -> ingestion.runStatus(runId);
@@ -110,7 +117,7 @@ public class RunRefreshService {
      * {@code onlyGaps} runs without a gap at {@code fromStep}, are skipped with their reason. 404
      * for an unknown or deleted project; 400 for a mode or step no run could take.
      */
-    public ProjectRefresh refreshProject(UUID projectId, int fromStep, Refresh.Mode mode, boolean onlyGaps) {
+    public ProjectRefresh refreshProject(UUID projectId, Step fromStep, Refresh.Mode mode, boolean onlyGaps) {
         checkRequest(fromStep, mode);
         if (projects.findActiveProject(projectId).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found");
@@ -140,18 +147,18 @@ public class RunRefreshService {
     }
 
     /** Why a run without a gap at the step is left alone, saying what it has instead. */
-    static String noGap(int fromStep, ProjectDocument d) {
+    static String noGap(Step fromStep, ProjectDocument d) {
         return d.result() == null
                 ? "no result for step " + fromStep + "; a refresh without onlyGaps runs it"
                 : "step " + fromStep + " is " + d.result() + "; no gap to fill";
     }
 
     /** Checks that apply to the request as a whole, before any run is looked at. */
-    private static void checkRequest(int fromStep, Refresh.Mode mode) {
+    private static void checkRequest(Step fromStep, Refresh.Mode mode) {
         if (mode == Refresh.Mode.NONE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode must be STALE, ALL, or FAILED");
         }
-        if (fromStep < FIRST_AFTER_PARSING) {
+        if (fromStep.isBefore(FIRST_AFTER_PARSING)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fromStep must come after parsing (step "
                     + FIRST_AFTER_PARSING + " or later); upload with incrementRun=true to start a new run from the"
                     + " beginning");
@@ -159,7 +166,7 @@ public class RunRefreshService {
     }
 
     /** Puts one run back to {@code fromStep} if it can be refreshed; never throws for the run's own state. */
-    Attempt attempt(UUID runId, int fromStep, Refresh.Mode mode) {
+    Attempt attempt(UUID runId, Step fromStep, Refresh.Mode mode) {
         RunRefreshRepository.RunState state = refreshes.state(runId).orElse(null);
         if (state == null) {
             return new Refused(HttpStatus.NOT_FOUND, "Run " + runId + " not found");

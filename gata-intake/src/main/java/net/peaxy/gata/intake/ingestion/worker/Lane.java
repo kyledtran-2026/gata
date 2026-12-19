@@ -1,7 +1,9 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -15,10 +17,11 @@ import java.util.regex.Pattern;
  * this one passes through them, and both then hold the resource.
  *
  * @param name     the lane's key in the settings; stored in gata_ingestion_runs.lane
- * @param steps    step ids of the lane; never the first or last step, which no handler runs
+ * @param steps    the lane's steps, iterated in pipeline order; never the first or last step, which
+ *                 no handler runs
  * @param capacity runs in the lane at once
  */
-public record Lane(String name, Set<Integer> steps, int capacity) {
+public record Lane(String name, Set<Step> steps, int capacity) {
 
     /** Fits gata_ingestion_runs.lane and its CHECK. */
     static final Pattern NAME = Pattern.compile("^[a-z][a-z0-9-]{0,39}$");
@@ -31,13 +34,15 @@ public record Lane(String name, Set<Integer> steps, int capacity) {
         if (steps == null || steps.isEmpty()) {
             throw new IllegalArgumentException("gata.worker.lanes." + name + ".steps is empty");
         }
-        if (steps.contains(Steps.FIRST) || steps.contains(Steps.LAST)) {
-            throw new IllegalArgumentException("gata.worker.lanes." + name + ".steps contains step " + Steps.FIRST
-                    + " or " + Steps.LAST + ", which no handler runs");
+        if (steps.contains(Step.first()) || steps.contains(Step.last())) {
+            throw new IllegalArgumentException("gata.worker.lanes." + name + ".steps contains " + Step.first()
+                    + " or " + Step.last() + ", which no handler runs");
         }
         if (capacity < 1) {
             throw new IllegalArgumentException("gata.worker.lanes." + name + ".capacity must be at least 1: " + capacity);
         }
-        steps = Set.copyOf(steps);
+        // An EnumSet iterates in declaration order, which is pipeline order, so logs and the lane
+        // view list the steps as the pipeline runs them.
+        steps = Collections.unmodifiableSet(EnumSet.copyOf(steps));
     }
 }

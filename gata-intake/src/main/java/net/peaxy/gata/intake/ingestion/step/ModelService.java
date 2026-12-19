@@ -4,7 +4,6 @@ import net.peaxy.gata.core.catalog.CodedValue;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * An outside service a pipeline step depends on. Which service a step calls is part of the step's
@@ -31,15 +30,6 @@ public enum ModelService implements CodedValue {
         return Arrays.stream(Step.values()).filter(step -> step.service() == this).toList();
     }
 
-    /**
-     * The service the step with this id calls, for code that holds a step id read from the
-     * database (a run's current or claim step). Empty for a step that calls none, and for an id
-     * that is no step.
-     */
-    public static Optional<ModelService> of(int stepId) {
-        // Optional.map turns the null service of a step that calls none into empty.
-        return Step.find(stepId).map(Step::service);
-    }
 
     @Override
     public String code() {

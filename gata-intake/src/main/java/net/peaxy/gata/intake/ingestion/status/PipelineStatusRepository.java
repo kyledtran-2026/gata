@@ -8,6 +8,7 @@ import net.peaxy.gata.intake.ingestion.status.PipelineStatus.RunFilter;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.State;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StateCount;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StepTime;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +44,7 @@ public class PipelineStatusRepository {
 
     private static final String RUN_COLUMNS = """
             s.run_id, s.project_id, s.project, s.document_id, s.document, s.version_no, s.run_no, s.state,
-            s.step, s.step_code, s.step_status, s.step_position, s.step_count, s.next_step, s.attempts,
+            s.step, s.step_status, s.step_position, s.step_count, s.next_step, s.attempts,
             s.items_total, s.items_done, s.items_failed, s.percent,
             extract(epoch FROM s.step_elapsed)::bigint    AS step_elapsed_s,
             extract(epoch FROM s.step_remaining)::bigint  AS step_remaining_s,
@@ -102,7 +104,7 @@ public class PipelineStatusRepository {
      * draw the whole pipeline; steps a refresh dropped from the list are not.
      */
     public List<StepTime> stepTimes(UUID runId, int currentPosition, String currentStepStatus) {
-        return jdbc.sql("SELECT u.position, u.step, s.code AS step_code,\n" + RunStepResult.COLUMNS + ",\n" + """
+        return jdbc.sql("SELECT u.position, u.step,\n" + RunStepResult.COLUMNS + ",\n" + """
                                coalesce(t.attempts, 0)        AS attempts,
                                coalesce(t.failed_attempts, 0) AS failed_attempts,
                                coalesce(t.running, false)     AS running,
@@ -111,17 +113,15 @@ public class PipelineStatusRepository {
                                t.first_started, t.last_finished
                         FROM gata_ingestion_runs r
                         CROSS JOIN LATERAL unnest(r.steps) WITH ORDINALITY AS u(step, position)
-                        JOIN gata_ingestion_steps s ON s.id = u.step
                         LEFT JOIN gata_run_step_times t ON t.run_id = r.id AND t.step = u.step
                         LEFT JOIN gata_run_step_results res ON res.ingestion_run_id = r.id AND res.step = u.step
-                        LEFT JOIN gata_ingestion_steps st ON st.id = res.step
                         WHERE r.id = :runId
                         ORDER BY u.position
                         """)
                 .param("runId", runId)
                 .query((rs, n) -> {
                     int position = rs.getInt("position");
-                    return new StepTime(position, rs.getInt("step"), rs.getString("step_code"),
+                    return new StepTime(position, Step.of(rs.getInt("step")),
                             StepTime.phase(position, currentPosition, currentStepStatus), rs.getInt("attempts"),
                             rs.getInt("failed_attempts"), rs.getBoolean("running"), nullableLong(rs, "total_s"),
                             nullableLong(rs, "done_s"), instant(rs, "first_started"), instant(rs, "last_finished"),
@@ -133,19 +133,18 @@ public class PipelineStatusRepository {
     /** Every attempt of the run, oldest first, with the step-specific details each one stored. */
     public List<Attempt> attempts(UUID runId) {
         return jdbc.sql("""
-                        SELECT l.id, l.step, s.code AS step_code, l.attempt, l.status, l.worker_id,
+                        SELECT l.id, l.step, l.attempt, l.status, l.worker_id,
                                l.started_at, l.finished_at,
                                extract(epoch FROM coalesce(l.finished_at, now()) - l.started_at)::bigint AS duration_s,
                                l.error, l.progress_total, l.progress_done, l.progress_failed,
                                l.progress_last_item, l.details::text AS details
                         FROM gata_ingestion_step_log l
-                        JOIN gata_ingestion_steps s ON s.id = l.step
                         WHERE l.run_id = :runId
                         ORDER BY l.started_at, l.id
                         """)
                 .param("runId", runId)
-                .query((rs, n) -> new Attempt(rs.getObject("id", UUID.class), rs.getInt("step"),
-                        rs.getString("step_code"), rs.getInt("attempt"), rs.getString("status"),
+                .query((rs, n) -> new Attempt(rs.getObject("id", UUID.class), Step.of(rs.getInt("step")),
+                        rs.getInt("attempt"), rs.getString("status"),
                         rs.getString("worker_id"), instant(rs, "started_at"), instant(rs, "finished_at"),
                         rs.getLong("duration_s"), rs.getString("error"), nullableInt(rs, "progress_total"),
                         rs.getInt("progress_done"), rs.getInt("progress_failed"), rs.getString("progress_last_item"),
@@ -174,7 +173,7 @@ public class PipelineStatusRepository {
         }
         return jdbc.sql("""
                         SELECT r.id AS run_id, p.id AS project_id, p.name AS project, d.original_filename AS document,
-                               r.current_step AS step, s.code AS step_code,
+                               r.current_step AS step,
                                coalesce(sp.attempt, r.attempts) AS attempt, r.locked_by,
                                coalesce(sp.started_at, r.updated) AS started_at,
                                extract(epoch FROM now() - coalesce(sp.started_at, r.updated))::bigint AS elapsed_s,
@@ -187,7 +186,6 @@ public class PipelineStatusRepository {
                         JOIN gata_document_versions v ON v.id = r.version_id
                         JOIN gata_documents d ON d.id = v.document_id
                         JOIN gata_projects p ON p.id = d.project_id
-                        JOIN gata_ingestion_steps s ON s.id = r.current_step
                         LEFT JOIN LATERAL (SELECT *
                                            FROM gata_step_progress x
                                            WHERE x.run_id = r.id AND x.step = r.current_step
@@ -201,8 +199,8 @@ public class PipelineStatusRepository {
                 .query((rs, n) -> {
                     long lease = rs.getLong("lease_s");
                     return new ActiveAttempt(rs.getObject("run_id", UUID.class), rs.getObject("project_id", UUID.class),
-                            rs.getString("project"), rs.getString("document"), rs.getInt("step"),
-                            rs.getString("step_code"), rs.getInt("attempt"), rs.getString("locked_by"),
+                            rs.getString("project"), rs.getString("document"),
+                            Step.of(rs.getInt("step")), rs.getInt("attempt"), rs.getString("locked_by"),
                             instant(rs, "started_at"), rs.getLong("elapsed_s"), nullableInt(rs, "progress_total"),
                             nullableInt(rs, "progress_done"), nullableInt(rs, "progress_failed"),
                             rs.getObject("percent", BigDecimal.class), nullableLong(rs, "remaining_s"),
@@ -225,12 +223,11 @@ public class PipelineStatusRepository {
                 """ + where(scope, params) + """
 
                 GROUP BY 1, 2
+                ORDER BY 1
                 """;
-        String grouped = "SELECT g.queue_step, st.code AS step_code, g.state, g.runs\nFROM (" + sql
-                + ") g\nJOIN gata_ingestion_steps st ON st.id = g.queue_step\nORDER BY g.queue_step";
-        return jdbc.sql(grouped)
+        return jdbc.sql(sql)
                 .params(params)
-                .query((rs, n) -> new StateCount(rs.getInt("queue_step"), rs.getString("step_code"),
+                .query((rs, n) -> new StateCount(Step.of(rs.getInt("queue_step")),
                         State.valueOf(rs.getString("state")), rs.getInt("runs")))
                 .list();
     }
@@ -274,15 +271,21 @@ public class PipelineStatusRepository {
         return new Run(rs.getObject("run_id", UUID.class), rs.getObject("project_id", UUID.class),
                 rs.getString("project"), rs.getObject("document_id", UUID.class), rs.getString("document"),
                 rs.getInt("version_no"), rs.getInt("run_no"), State.valueOf(rs.getString("state")),
-                rs.getInt("step"), rs.getString("step_code"), rs.getString("step_status"),
-                rs.getInt("step_position"), rs.getInt("step_count"), nullableInt(rs, "next_step"),
+                Step.of(rs.getInt("step")), rs.getString("step_status"),
+                rs.getInt("step_position"), rs.getInt("step_count"), nullableStep(rs, "next_step"),
                 rs.getInt("attempts"), nullableInt(rs, "items_total"), nullableInt(rs, "items_done"),
                 nullableInt(rs, "items_failed"), rs.getObject("percent", BigDecimal.class),
                 nullableLong(rs, "step_elapsed_s"), nullableLong(rs, "step_remaining_s"), rs.getString("last_item"),
                 nullableLong(rs, "since_last_item_s"), nullableLong(rs, "run_elapsed_s"),
-                nullableLong(rs, "run_waiting_s"), nullableInt(rs, "hold_after_step"), rs.getString("refresh_mode"),
+                nullableLong(rs, "run_waiting_s"), nullableStep(rs, "hold_after_step"), rs.getString("refresh_mode"),
                 nullableLong(rs, "retry_in_s"), rs.getString("error"), instant(rs, "created"),
-                instant(rs, "completed_at"), List.of((Integer[]) rs.getArray("gap_steps").getArray()));
+                instant(rs, "completed_at"),
+                Arrays.stream((Integer[]) rs.getArray("gap_steps").getArray()).map(Step::of).toList());
+    }
+
+    private static @Nullable Step nullableStep(ResultSet rs, String column) throws SQLException {
+        Integer id = rs.getObject(column, Integer.class);
+        return id == null ? null : Step.of(id);
     }
 
     private static @Nullable Integer nullableInt(ResultSet rs, String column) throws SQLException {

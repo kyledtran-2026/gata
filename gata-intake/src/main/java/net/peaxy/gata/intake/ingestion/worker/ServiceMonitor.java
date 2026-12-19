@@ -15,11 +15,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * Pauses a service a step found down, probes paused services, and resumes them when they answer.
@@ -115,10 +115,10 @@ public class ServiceMonitor {
         return new Resume.Up(List.copyOf(resumed));
     }
 
-    /** Ids of the steps the worker must not claim now: those of every paused service. */
-    public Set<Integer> blockedSteps() {
-        Set<Integer> steps = new TreeSet<>();
-        status.paused().forEach(s -> steps.addAll(Step.ids(s.steps())));
+    /** The steps the worker must not claim now: those of every paused service. */
+    public Set<Step> blockedSteps() {
+        Set<Step> steps = EnumSet.noneOf(Step.class);
+        status.paused().forEach(s -> steps.addAll(s.steps()));
         return steps;
     }
 

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.settings;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -16,7 +17,7 @@ import java.util.UUID;
 public class IngestionSettingsRepository {
 
     /** A project's settings: no hold and no candidates when the project has no rows. */
-    public record Settings(@Nullable Integer holdAfterStep, List<UUID> candidateProfileIds) {
+    public record Settings(@Nullable Step holdAfterStep, List<UUID> candidateProfileIds) {
         public Settings {
             candidateProfileIds = List.copyOf(candidateProfileIds);
         }
@@ -37,10 +38,11 @@ public class IngestionSettingsRepository {
     }
 
     public Settings find(UUID projectId) {
-        Integer hold = jdbc.sql("SELECT hold_after_step FROM gata_project_ingestion_settings WHERE project_id = :projectId")
+        Step hold = jdbc.sql("SELECT hold_after_step FROM gata_project_ingestion_settings WHERE project_id = :projectId")
                 .param("projectId", projectId)
                 .query((rs, n) -> rs.getObject("hold_after_step", Integer.class))
                 .optional()
+                .map(Step::of)
                 .orElse(null);
         List<UUID> candidates = jdbc.sql("""
                         SELECT profile_id
@@ -76,22 +78,15 @@ public class IngestionSettingsRepository {
     }
 
     /** Sets the hold alone, leaving the candidates as they are. */
-    public void saveHold(UUID projectId, @Nullable Integer holdAfterStep) {
+    public void saveHold(UUID projectId, @Nullable Step holdAfterStep) {
         jdbc.sql("""
                         INSERT INTO gata_project_ingestion_settings (project_id, hold_after_step)
                         VALUES (:projectId, :hold)
                         ON CONFLICT (project_id) DO UPDATE SET hold_after_step = EXCLUDED.hold_after_step
                         """)
                 .param("projectId", projectId)
-                .param("hold", holdAfterStep)
+                .param("hold", holdAfterStep == null ? null : holdAfterStep.id())
                 .update();
-    }
-
-    public boolean stepExists(int step) {
-        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM gata_ingestion_steps WHERE id = :step)")
-                .param("step", step)
-                .query(Boolean.class)
-                .single();
     }
 
     /** The document, if it and its project and customer are not soft deleted. */

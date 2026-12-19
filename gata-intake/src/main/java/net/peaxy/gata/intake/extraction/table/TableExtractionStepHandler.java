@@ -20,7 +20,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.RunRepository;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
@@ -106,7 +106,7 @@ public class TableExtractionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(TableExtractionStepHandler.class);
 
-    static final int STEP_ID = Steps.EXTRACT_TABLES;
+    static final Step STEP = Step.EXTRACT_TABLES;
 
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
@@ -140,8 +140,8 @@ public class TableExtractionStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     /**
@@ -168,7 +168,7 @@ public class TableExtractionStepHandler implements StepHandler {
             return StepResult.retry("Reading the content list failed: " + e.getMessage());
         }
 
-        // Step 310 records the profile; a run whose step list leaves 26 out records it here.
+        // Step 310 records the profile; a run whose step list leaves 310 out records it here.
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);
         if (resolved.source() != ExtractionProfileResolver.Source.RUN
                 && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
@@ -211,7 +211,7 @@ public class TableExtractionStepHandler implements StepHandler {
                 classified.tables().size(), rereadTables, todo.size(), resolved.profile().name(),
                 resolved.profile().version(), refresh.mode());
 
-        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
+        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP, todo.size());
         TimeoutStreak timeouts = new TimeoutStreak(itemFailures.maxConsecutiveTimeouts());
         StepResult stopped = describeAll(ctx, todo, timeouts, tracker);
         if (stopped != null) {

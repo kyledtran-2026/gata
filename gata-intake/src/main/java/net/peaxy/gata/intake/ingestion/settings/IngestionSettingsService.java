@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.settings;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.ProfileSummary;
 import net.peaxy.gata.intake.ingestion.IngestionRepository;
@@ -26,7 +27,6 @@ import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
-import net.peaxy.gata.intake.ingestion.step.Steps;
 
 /**
  * A project's ingestion settings, the hold workflow, and a document's own profile.
@@ -34,8 +34,8 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  * <p>The hold workflow:
  *
  * <ol>
- * <li>Set {@code holdAfterStep} to 200 (parse_mineru) or 210 (parse_authored). Runs created from then on
- *     stop after parsing.</li>
+ * <li>Set {@code holdAfterStep} to {@code parse_mineru} (200) or {@code parse_authored} (210). Runs
+ *     created from then on stop after parsing.</li>
  * <li>Upload sample documents and wait until they are held.</li>
  * <li>Ask for a profile recommendation, compare previews, and set {@code candidateProfileIds}
  *     (saving a new profile first if none fits).</li>
@@ -44,7 +44,7 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  *
  * <p>A run copies the hold point when it is created, so changing the setting affects new uploads
  * only; releasing is what lets existing runs continue. Profiles are not copied: a run takes its
- * profile when step 400 starts, from the document's profile or the project's candidates at that time.
+ * profile when step 400 (chunk) starts, from the document's profile or the project's candidates at that time.
  */
 @Service
 public class IngestionSettingsService {
@@ -75,8 +75,16 @@ public class IngestionSettingsService {
         }
     }
 
-    public record SettingsResponse(UUID projectId, @Nullable Integer holdAfterStep, ProfileSelection profileSelection,
+    /**
+     * @param holdAfterStep written as its id, with {@code holdAfterStepCode} beside it; null when runs do not stop
+     */
+    public record SettingsResponse(UUID projectId, @Nullable Step holdAfterStep, ProfileSelection profileSelection,
                                    List<ProfileSummary> candidateProfiles) {
+
+        @JsonProperty
+        public @Nullable String holdAfterStepCode() {
+            return holdAfterStep == null ? null : holdAfterStep.code();
+        }
     }
 
     /**
@@ -108,10 +116,11 @@ public class IngestionSettingsService {
      * Replaces the settings. Both fields are written as given: a null hold removes the hold, and a
      * null or empty list removes the candidates, so any visible profile may be chosen.
      *
-     * @param holdAfterStep       a step id between 10 and 100, such as 20
+     * @param holdAfterStep       a step after upload and before completed, as its code or id:
+     *                            {@code "parse_mineru"} or {@code 200} stops runs after parsing
      * @param candidateProfileIds profile versions visible to the project's customer; duplicates are ignored
      */
-    public record UpdateRequest(@Nullable Integer holdAfterStep, @Nullable List<UUID> candidateProfileIds) {
+    public record UpdateRequest(@Nullable Step holdAfterStep, @Nullable List<UUID> candidateProfileIds) {
     }
 
     /** @param profile the document's own profile; null when the project's candidates decide */
@@ -148,11 +157,12 @@ public class IngestionSettingsService {
     @Transactional
     public SettingsResponse update(UUID projectId, UpdateRequest request) {
         ProjectRef project = project(projectId);
-        Integer hold = request.holdAfterStep();
-        if (hold != null && (hold <= Steps.FIRST || hold >= Steps.LAST || !settings.stepExists(hold))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "holdAfterStep must be a pipeline step after "
-                    + Steps.FIRST + " (upload) and before " + Steps.LAST + " (completed), for example "
-                    + Steps.PARSE_MINERU + " to stop after parsing");
+        // An unknown step never gets here: reading the body refuses it (400), naming the known steps.
+        @Nullable Step hold = request.holdAfterStep();
+        if (hold == Step.first() || hold == Step.last()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "holdAfterStep must be a step after "
+                    + Step.first() + " and before " + Step.last() + ", for example " + Step.PARSE_MINERU
+                    + " to stop after parsing");
         }
         List<UUID> requested = request.candidateProfileIds() == null ? List.of() : request.candidateProfileIds();
         if (requested.contains(null)) { // List.copyOf below would throw a NullPointerException, a 500

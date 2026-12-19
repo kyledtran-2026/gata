@@ -9,8 +9,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class PlaceholderSteps {
 
-    /** Passes a step through unchanged. */
-    public record NoOpStep(int stepId) implements StepHandler {
+    /** Passes a step through unchanged; the record's {@code step()} is the handler's. */
+    public record NoOpStep(Step step) implements StepHandler {
         @Override
         public StepResult execute(RunContext context) {
             return StepResult.done();
@@ -20,6 +20,6 @@ public class PlaceholderSteps {
     /** The last step. The worker marks the run complete and sets the document's active run when this returns. */
     @Bean
     StepHandler completedStep() {
-        return new NoOpStep(Steps.COMPLETED);
+        return new NoOpStep(Step.last());
     }
 }

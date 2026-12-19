@@ -13,7 +13,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.llm.failure.ItemLabels;
@@ -70,7 +70,7 @@ public class ChunkContextStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ChunkContextStepHandler.class);
 
-    static final int STEP_ID = Steps.CONTEXT_LINES;
+    static final Step STEP = Step.CONTEXT_LINES;
 
     private final ChunkContextRepository repository;
     private final ContextGenerator generator;
@@ -95,8 +95,8 @@ public class ChunkContextStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     /** Counters shared by the generating threads. */
@@ -149,7 +149,7 @@ public class ChunkContextStepHandler implements StepHandler {
             todo = rest;
         }
 
-        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
+        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP, todo.size());
         StepResult stopped = generateAll(ctx, todo, model, tracker, counts);
         if (stopped != null) {
             return stopped;

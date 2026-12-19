@@ -146,9 +146,9 @@ public class ChunkContextRepository {
                 .param("outputTokens", outputTokens)
                 .update();
         if ("FAILED".equals(status)) {
-            failures.replace(runId, ChunkContextStepHandler.STEP_ID, item, promptVersion, failedCalls);
+            failures.replace(runId, ChunkContextStepHandler.STEP, item, promptVersion, failedCalls);
         } else {
-            failures.clear(runId, ChunkContextStepHandler.STEP_ID, item.key());
+            failures.clear(runId, ChunkContextStepHandler.STEP, item.key());
         }
         return setHeader(todo.chunk().chunkId(), header, embedSha256, headerTokens);
     }
@@ -160,7 +160,7 @@ public class ChunkContextRepository {
     @Transactional
     public boolean restore(ContextPlan.Chunk chunk, String embedSha256, int tokens) {
         jdbc.sql("DELETE FROM gata_chunk_contexts WHERE chunk_id = :id").param("id", chunk.chunkId()).update();
-        failures.clearChunks(ChunkContextStepHandler.STEP_ID, List.of(chunk.chunkId()));
+        failures.clearChunks(ChunkContextStepHandler.STEP, List.of(chunk.chunkId()));
         return setHeader(chunk.chunkId(), chunk.baseHeader(), embedSha256, tokens);
     }
 

@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * Item progress of a running step attempt, for steps that process many items one model call at a
- * time (25 image descriptions, 27 table descriptions). Read it from the gata_step_progress view.
+ * time (images in step 300, tables in step 320). Read it from the gata_step_progress view.
  *
  * <p>An interface, with {@link JdbcStepProgress} as the application's implementation, so a step
  * handler's tests pass {@link #NONE} instead of a database.
@@ -20,7 +20,7 @@ public interface StepProgress {
      * Records how many items the attempt has to process and resets the counts, so a step that
      * calls this again in the same attempt starts from zero.
      */
-    Tracker start(UUID runId, int step, int total);
+    Tracker start(UUID runId, Step step, int total);
 
     /** Progress of one attempt. Safe to use from many threads at once. */
     interface Tracker {

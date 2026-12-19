@@ -172,7 +172,7 @@ public class TableRepository {
      */
     @Transactional
     public int deleteOthers(UUID runId, Collection<Integer> keep) {
-        failures.keepOnly(runId, TableExtractionStepHandler.STEP_ID,
+        failures.keepOnly(runId, TableExtractionStepHandler.STEP,
                 keep.stream().map(ItemRef::elementKey).toList());
         String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
         return jdbc.sql("""
@@ -205,7 +205,7 @@ public class TableRepository {
             case DescriptionPlan.Skip s -> {
                 p.addValue("status", Status.SKIPPED.name());
                 p.addValue("skipReason", s.reason().name());
-                failures.clear(runId, TableExtractionStepHandler.STEP_ID, ItemRef.elementKey(t.elementIndex()));
+                failures.clear(runId, TableExtractionStepHandler.STEP, ItemRef.elementKey(t.elementIndex()));
                 yield withDescriptionReset();
             }
         };
@@ -257,7 +257,7 @@ public class TableRepository {
                 .param("promptVersion", TableDescriber.PROMPT_VERSION)
                 .param("appVersion", appVersion.version())
                 .update();
-        failures.clear(runId, TableExtractionStepHandler.STEP_ID, item.key());
+        failures.clear(runId, TableExtractionStepHandler.STEP, item.key());
     }
 
     /** A failure without a model answer, such as a table the describer refused: no call to record. */
@@ -271,7 +271,7 @@ public class TableRepository {
                 .param("id", tableId)
                 .param("error", error == null || error.isBlank() ? "unknown error" : error)
                 .update();
-        failures.replace(runId, TableExtractionStepHandler.STEP_ID, item, TableDescriber.PROMPT_VERSION, List.of());
+        failures.replace(runId, TableExtractionStepHandler.STEP, item, TableDescriber.PROMPT_VERSION, List.of());
     }
 
     /** A model answer that could not be used, with what it cost and the calls that failed. */
@@ -291,7 +291,7 @@ public class TableRepository {
                         .addValue("durationMs", failure.durationMs(), Types.BIGINT)
                         .addValue("outputTokens", failure.outputTokens(), Types.INTEGER))
                 .update();
-        failures.replace(runId, TableExtractionStepHandler.STEP_ID, item, TableDescriber.PROMPT_VERSION, failure.calls());
+        failures.replace(runId, TableExtractionStepHandler.STEP, item, TableDescriber.PROMPT_VERSION, failure.calls());
     }
 
     /** The error of the run's first failed item, in document order; null when none failed. */

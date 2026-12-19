@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.ingestion.status;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.security.access.Scope;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
@@ -20,6 +22,9 @@ import java.util.UUID;
  * plain numbers without parsing, and the views already cut intervals to whole seconds. Times are
  * UTC instants. A null field means "does not apply", for example item counts on a step that does
  * not report progress.
+ *
+ * <p>A step is written as its id ({@code "step": 400}), with its code beside it ({@code "stepCode":
+ * "chunk"}), both from the record's {@link Step}.
  */
 public final class PipelineStatus {
 
@@ -50,7 +55,7 @@ public final class PipelineStatus {
          */
         COMPLETED_WITH_GAPS;
 
-        /** COMPLETED or COMPLETED_WITH_GAPS: the run is at step 1000 and no worker will claim it again. */
+        /** COMPLETED or COMPLETED_WITH_GAPS: the run is at step 1000 (completed) and no worker will claim it again. */
         public boolean isCompleted() {
             return this == COMPLETED || this == COMPLETED_WITH_GAPS;
         }
@@ -72,18 +77,33 @@ public final class PipelineStatus {
      * @param gapSteps steps whose result is PARTIAL or SKIPPED, in step order; empty when none
      */
     public record Run(UUID runId, UUID projectId, String project, UUID documentId, String document,
-                      int versionNo, int runNo, State state, int step, String stepCode, String stepStatus,
-                      int stepPosition, int stepCount, @Nullable Integer nextStep, int attempts,
+                      int versionNo, int runNo, State state, Step step, String stepStatus,
+                      int stepPosition, int stepCount, @Nullable Step nextStep, int attempts,
                       @Nullable Integer itemsTotal, @Nullable Integer itemsDone, @Nullable Integer itemsFailed,
                       @Nullable BigDecimal percent, @Nullable Long stepElapsedSeconds,
                       @Nullable Long stepRemainingSeconds, @Nullable String lastItem,
                       @Nullable Long sinceLastItemSeconds, @Nullable Long runElapsedSeconds,
-                      @Nullable Long runWaitingSeconds, @Nullable Integer holdAfterStep,
+                      @Nullable Long runWaitingSeconds, @Nullable Step holdAfterStep,
                       @Nullable String refreshMode, @Nullable Long retryInSeconds, @Nullable String error,
-                      Instant created, @Nullable Instant completedAt, List<Integer> gapSteps) {
+                      Instant created, @Nullable Instant completedAt, List<Step> gapSteps) {
 
         public Run {
             gapSteps = List.copyOf(gapSteps);
+        }
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
+
+        @JsonProperty
+        public @Nullable String nextStepCode() {
+            return nextStep == null ? null : nextStep.code();
+        }
+
+        @JsonProperty
+        public @Nullable String holdAfterStepCode() {
+            return holdAfterStep == null ? null : holdAfterStep.code();
         }
     }
 
@@ -103,10 +123,15 @@ public final class PipelineStatus {
      * @param result where the step stands (DONE, PARTIAL, SKIPPED, FAILED) with its item counts and
      *               coverage; null while the step has not closed, and for steps 100 and 1000
      */
-    public record StepTime(int position, int step, String stepCode, StepPhase phase, int attempts,
+    public record StepTime(int position, Step step, StepPhase phase, int attempts,
                            int failedAttempts, boolean running, @Nullable Long totalSeconds,
                            @Nullable Long doneSeconds, @Nullable Instant firstStarted,
                            @Nullable Instant lastFinished, @Nullable RunStepResult result) {
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
 
         /** Phase from the step's position and the run's current position and step status. */
         public static StepPhase phase(int position, int currentPosition, String currentStepStatus) {
@@ -121,10 +146,15 @@ public final class PipelineStatus {
     }
 
     /** One row of gata_ingestion_step_log: a single attempt of a step, with its details. */
-    public record Attempt(UUID id, int step, String stepCode, int attempt, String status,
+    public record Attempt(UUID id, Step step, int attempt, String status,
                           @Nullable String workerId, Instant startedAt, @Nullable Instant finishedAt,
                           long durationSeconds, @Nullable String error, @Nullable Integer progressTotal,
                           int progressDone, int progressFailed, @Nullable String lastItem, JsonNode details) {
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     /**
@@ -137,13 +167,18 @@ public final class PipelineStatus {
      *                              growing well past the average per item means a slow or stuck
      *                              model call
      */
-    public record ActiveAttempt(UUID runId, UUID projectId, String project, String document, int step,
-                                String stepCode, int attempt, @Nullable String workerId, Instant startedAt,
+    public record ActiveAttempt(UUID runId, UUID projectId, String project, String document, Step step,
+                                int attempt, @Nullable String workerId, Instant startedAt,
                                 long elapsedSeconds, @Nullable Integer itemsTotal, @Nullable Integer itemsDone,
                                 @Nullable Integer itemsFailed, @Nullable BigDecimal percent,
                                 @Nullable Long remainingSeconds, @Nullable String lastItem,
                                 @Nullable Long sinceLastItemSeconds, long leaseExpiresInSeconds,
                                 boolean leaseExpired) {
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     /**
@@ -169,8 +204,12 @@ public final class PipelineStatus {
      * @param limit this instance's concurrency for the step (gata.worker.concurrency); with several
      *              instances the cluster runs up to the sum of theirs
      */
-    public record StepQueue(int step, String stepCode, int running, int queued, int retryWait, int held,
-                            int failed, int limit) {
+    public record StepQueue(Step step, int running, int queued, int retryWait, int held, int failed, int limit) {
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     /**
@@ -214,6 +253,6 @@ public final class PipelineStatus {
     }
 
     /** One group of the summary query: runs at a step in a state. */
-    public record StateCount(int step, String stepCode, State state, int runs) {
+    public record StateCount(Step step, State state, int runs) {
     }
 }

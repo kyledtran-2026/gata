@@ -23,6 +23,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class StepTest {
 
     private static final String SEED = "db/migration/V1_10__seed_data.sql";
+    private static final String FUNCTIONS = "db/migration/V1_01__extensions_and_functions.sql";
+    private static final String VIEWS = "db/migration/R__views.sql";
+    private static final Pattern STEP_FUNCTION = Pattern.compile(
+            "CREATE FUNCTION (gata_(?:first|last)_step)\\(\\).*?SELECT (\\d+)", Pattern.DOTALL);
+    /** A step id written into a view's select list: {@code SELECT ingestion_run_id AS run_id, 300 AS step}. */
+    private static final Pattern VIEW_STEP = Pattern.compile("SELECT ingestion_run_id(?: AS run_id)?, (\\d+)");
 
     @Test
     void constantsAreInIdOrder() {
@@ -58,6 +64,7 @@ class StepTest {
     void parseTrimsAndIgnoresCase() {
         assertThat(Step.parse(" chunk ")).isSameAs(Step.CHUNK);
         assertThat(Step.parse("Parse_MinerU")).isSameAs(Step.PARSE_MINERU);
+        assertThat(Step.parse("parse-mineru")).isSameAs(Step.PARSE_MINERU);
         assertThat(Step.parse("0400")).isSameAs(Step.CHUNK);
     }
 
@@ -138,22 +145,31 @@ class StepTest {
         assertThat(lists).isPositive();
     }
 
-    /** Steps keeps the numbers until every caller uses Step; until then the two must agree. */
     @Test
-    void agreesWithSteps() {
-        assertThat(Steps.UPLOAD).isEqualTo(Step.UPLOAD.id());
-        assertThat(Steps.PARSE_MINERU).isEqualTo(Step.PARSE_MINERU.id());
-        assertThat(Steps.PARSE_AUTHORED).isEqualTo(Step.PARSE_AUTHORED.id());
-        assertThat(Steps.DESCRIBE_IMAGES).isEqualTo(Step.DESCRIBE_IMAGES.id());
-        assertThat(Steps.REREAD_TABLE_PAGES).isEqualTo(Step.REREAD_TABLE_PAGES.id());
-        assertThat(Steps.EXTRACT_TABLES).isEqualTo(Step.EXTRACT_TABLES.id());
-        assertThat(Steps.CHUNK).isEqualTo(Step.CHUNK.id());
-        assertThat(Steps.CONTEXT_LINES).isEqualTo(Step.CONTEXT_LINES.id());
-        assertThat(Steps.QUESTIONS).isEqualTo(Step.QUESTIONS.id());
-        assertThat(Steps.EMBED).isEqualTo(Step.EMBED.id());
-        assertThat(Steps.COMPLETED).isEqualTo(Step.COMPLETED.id());
-        assertThat(Steps.FIRST).isEqualTo(Step.first().id());
-        assertThat(Steps.LAST).isEqualTo(Step.last().id());
+    void sqlFirstAndLastStepMatchTheEnum() throws IOException {
+        Map<String, Integer> functions = new LinkedHashMap<>();
+        Matcher fn = STEP_FUNCTION.matcher(resource(FUNCTIONS));
+        while (fn.find()) {
+            functions.put(fn.group(1), Integer.parseInt(fn.group(2)));
+        }
+        assertThat(functions).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "gata_first_step", Step.first().id(),
+                "gata_last_step", Step.last().id()));
+    }
+
+    /**
+     * gata_item_facts names each item table's step by its number, because SQL has no constants; a
+     * number that is not a step would drop the rows in its join to the catalog without an error.
+     */
+    @Test
+    void stepIdsWrittenInViewsAreSteps() throws IOException {
+        Matcher m = VIEW_STEP.matcher(resource(VIEWS));
+        int found = 0;
+        while (m.find()) {
+            assertThat(Step.find(Integer.parseInt(m.group(1)))).as("step id in %s", m.group()).isPresent();
+            found++;
+        }
+        assertThat(found).as("step ids found in " + VIEWS).isPositive();
     }
 
     /**
@@ -163,11 +179,7 @@ class StepTest {
      * leaves the state as it was, so it needs no special case.
      */
     private static String insertBlock(String table) throws IOException {
-        String sql;
-        try (InputStream in = StepTest.class.getClassLoader().getResourceAsStream(SEED)) {
-            assertThat(in).as(SEED + " on the classpath").isNotNull();
-            sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
+        String sql = resource(SEED);
         int start = sql.indexOf("INSERT INTO " + table + " ");
         assertThat(start).as("INSERT INTO " + table).isNotNegative();
         boolean inLiteral = false;
@@ -180,5 +192,13 @@ class StepTest {
             }
         }
         throw new AssertionError("INSERT INTO " + table + " has no closing semicolon");
+    }
+
+    /** A migration from the classpath, as Flyway reads it. */
+    private static String resource(String path) throws IOException {
+        try (InputStream in = StepTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertThat(in).as(path + " on the classpath").isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 }

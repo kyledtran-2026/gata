@@ -13,6 +13,7 @@ import net.peaxy.gata.intake.ingestion.model.StepStatus;
 import net.peaxy.gata.intake.ingestion.model.UploadAction;
 import net.peaxy.gata.intake.ingestion.model.UploadResult;
 import net.peaxy.gata.intake.ingestion.model.VersionRow;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.RunQueue;
 import net.peaxy.gata.intake.objectstore.ObjectKeys;
 import net.peaxy.gata.intake.objectstore.ObjectStoreProperties;
@@ -310,10 +311,11 @@ public class IngestionService {
                 : result(action, document, version, run.id(), run.runNo(), run.currentStep(), run.stepStatus(), restored);
     }
 
+    /** UploadResult keeps the step as its id, which is also how JSON writes a Step. */
     private static UploadResult result(UploadAction action, DocumentRow document, VersionRow version, UUID runId,
-                                       int runNo, int currentStep, StepStatus status, boolean restored) {
+                                       int runNo, Step currentStep, StepStatus status, boolean restored) {
         return new UploadResult(action, document.id(), version.id(), version.versionNo(), runId, runNo,
-                version.sha256(), currentStep, status, restored);
+                version.sha256(), currentStep.id(), status, restored);
     }
 
     private static UploadResult withRestored(UploadResult r) {

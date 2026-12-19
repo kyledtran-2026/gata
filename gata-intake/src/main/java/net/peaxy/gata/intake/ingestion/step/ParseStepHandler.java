@@ -54,9 +54,11 @@ public class ParseStepHandler implements StepHandler {
         this.runs = runs;
     }
 
+    static final Step STEP = Step.PARSE_MINERU;
+
     @Override
-    public int stepId() {
-        return Steps.PARSE_MINERU;
+    public Step step() {
+        return STEP;
     }
 
     @Override

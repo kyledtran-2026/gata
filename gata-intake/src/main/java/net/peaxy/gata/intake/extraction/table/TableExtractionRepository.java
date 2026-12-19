@@ -128,7 +128,7 @@ public class TableExtractionRepository {
     /** Deletes pages no longer selected, which happens when the classification or MinerU's output changed. */
     @Transactional
     public int deleteOthers(UUID runId, Collection<Integer> keep) {
-        failures.keepOnly(runId, TableReextractionStepHandler.STEP_ID, keep.stream().map(ItemRef::elementKey).toList());
+        failures.keepOnly(runId, TableReextractionStepHandler.STEP, keep.stream().map(ItemRef::elementKey).toList());
         String indexes = keep.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
         return jdbc.sql("""
                         DELETE FROM gata_table_extractions
@@ -157,7 +157,7 @@ public class TableExtractionRepository {
                         .addValue("outputTokens", null, Types.INTEGER)
                         .addValue("error", null, Types.VARCHAR))
                 .update();
-        failures.clear(runId, TableReextractionStepHandler.STEP_ID, item(t).key());
+        failures.clear(runId, TableReextractionStepHandler.STEP, item(t).key());
     }
 
     /**
@@ -185,7 +185,7 @@ public class TableExtractionRepository {
                         .addValue("outputTokens", outputTokens, Types.INTEGER)
                         .addValue("error", error == null || error.isBlank() ? "unknown error" : error))
                 .update();
-        failures.replace(runId, TableReextractionStepHandler.STEP_ID, item(t), TableImageReader.PROMPT_VERSION, calls,
+        failures.replace(runId, TableReextractionStepHandler.STEP, item(t), TableImageReader.PROMPT_VERSION, calls,
                 imageKeys);
     }
 

@@ -1,7 +1,9 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.step.ModelService;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -52,18 +54,24 @@ public class RunQueue {
     public record ProjectLane(String lane, int capacity, int inLane, int waiting) {
     }
 
-    /** A run in a lane or waiting for one, for the platform view. */
-    public record LaneRun(UUID runId, UUID projectId, String document, int step, String stepStatus,
+    /** A run in a lane or waiting for one, for the platform view; {@code step} is written as its id. */
+    public record LaneRun(UUID runId, UUID projectId, String document, Step step, String stepStatus,
                           @Nullable Instant enteredAt, @Nullable Integer position) {
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 
     /**
      * A lane with every run in it and the first runs waiting.
      *
+     * @param steps   the lane's steps in pipeline order, written as their ids
      * @param waiting the number of runs waiting
      * @param next    the first of them, in admission order
      */
-    public record LaneView(String lane, Set<Integer> steps, int capacity, List<LaneRun> inLane, int waiting,
+    public record LaneView(String lane, Set<Step> steps, int capacity, List<LaneRun> inLane, int waiting,
                            List<LaneRun> next) {
     }
 
@@ -90,8 +98,8 @@ public class RunQueue {
                         WHERE r.id = :runId
                         """)
                 .param("runId", status.runId())
-                .query((rs, n) -> new Upcoming(rs.getString("lane"), nullableInt(rs, "claim_step"),
-                        rs.getString("step_status"), rs.getInt("current_step")))
+                .query((rs, n) -> new Upcoming(rs.getString("lane"), nullableStep(rs, "claim_step"),
+                        rs.getString("step_status"), Step.of(rs.getInt("current_step"))))
                 .optional();
         if (found.isEmpty()) {
             return status;
@@ -99,10 +107,10 @@ public class RunQueue {
         Upcoming u = found.get();
         // A run given back by a pause is PENDING until the next probe, so no claim step yet; it waits
         // at its own step.
-        Integer next = u.claimStep() != null ? u.claimStep()
-                : "PENDING".equals(u.stepStatus()) ? Integer.valueOf(u.currentStep()) : null;
+        @Nullable Step next = u.claimStep() != null ? u.claimStep()
+                : "PENDING".equals(u.stepStatus()) ? u.currentStep() : null;
         ModelService waitingFor = next == null ? null
-                : ModelService.of(next).filter(services.paused()::contains).orElse(null);
+                : Optional.ofNullable(next.service()).filter(services.paused()::contains).orElse(null);
         if (u.lane() != null) {
             return status.withWaits(u.lane(), null, waitingFor);
         }
@@ -187,18 +195,23 @@ public class RunQueue {
         return out;
     }
 
-    private record Upcoming(@Nullable String lane, @Nullable Integer claimStep, String stepStatus, int currentStep) {
+    private record Upcoming(@Nullable String lane, @Nullable Step claimStep, String stepStatus, Step currentStep) {
     }
 
     private static LaneRun laneRun(ResultSet rs, int n) throws SQLException {
         OffsetDateTime entered = rs.getObject("lane_entered_at", OffsetDateTime.class);
         return new LaneRun(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
-                rs.getString("original_filename"), rs.getInt("step"), rs.getString("step_status"),
+                rs.getString("original_filename"), Step.of(rs.getInt("step")), rs.getString("step_status"),
                 entered == null ? null : entered.toInstant(), nullableInt(rs, "position"));
     }
 
     private static @Nullable Integer nullableInt(ResultSet rs, String column) throws SQLException {
         int value = rs.getInt(column);
         return rs.wasNull() ? null : value;
+    }
+
+    private static @Nullable Step nullableStep(ResultSet rs, String column) throws SQLException {
+        Integer id = nullableInt(rs, column);
+        return id == null ? null : Step.of(id);
     }
 }

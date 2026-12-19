@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.ingestion.model;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import net.peaxy.gata.intake.ingestion.step.ModelService;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
@@ -9,6 +11,9 @@ import java.util.UUID;
 
 /**
  * Response of GET /runs/{runId}.
+ *
+ * <p>Steps are written as their ids ({@code "currentStep": 400}), with the code beside them
+ * ({@code "currentStepCode": "chunk"}) taken from the same {@link Step}, so the two cannot disagree.
  *
  * @param completeness  COMPLETE or COMPLETE_WITH_GAPS once the run has completed; null before
  * @param steps         every attempt, oldest first: how the run got where it is
@@ -20,7 +25,7 @@ import java.util.UUID;
  *                      paused or the step needs none
  */
 public record RunStatus(UUID runId, UUID documentId, String originalFilename, int versionNo, int runNo,
-                        int currentStep, String currentStepCode, StepStatus stepStatus, int attempts, String error,
+                        Step currentStep, StepStatus stepStatus, int attempts, String error,
                         boolean active, Instant created, Instant updated, Instant completedAt,
                         @Nullable Completeness completeness, List<StepAttempt> steps, List<RunStepResult> results,
                         @Nullable String lane, @Nullable Integer queuePosition, @Nullable ModelService waitingFor) {
@@ -32,22 +37,33 @@ public record RunStatus(UUID runId, UUID documentId, String originalFilename, in
 
     /** A status read from the run alone, before what it waits for is known ({@link #withWaits}). */
     public RunStatus(UUID runId, UUID documentId, String originalFilename, int versionNo, int runNo,
-                     int currentStep, String currentStepCode, StepStatus stepStatus, int attempts, String error,
+                     Step currentStep, StepStatus stepStatus, int attempts, String error,
                      boolean active, Instant created, Instant updated, Instant completedAt,
                      @Nullable Completeness completeness, List<StepAttempt> steps, List<RunStepResult> results) {
-        this(runId, documentId, originalFilename, versionNo, runNo, currentStep, currentStepCode, stepStatus, attempts,
-                error, active, created, updated, completedAt, completeness, steps, results, null, null, null);
+        this(runId, documentId, originalFilename, versionNo, runNo, currentStep, stepStatus, attempts, error, active,
+                created, updated, completedAt, completeness, steps, results, null, null, null);
+    }
+
+    /** {@code currentStep}'s code, for a reader who does not know the ids. */
+    @JsonProperty
+    public String currentStepCode() {
+        return currentStep.code();
     }
 
     /** This status with what the run waits for. */
     public RunStatus withWaits(@Nullable String lane, @Nullable Integer queuePosition,
                                @Nullable ModelService waitingFor) {
-        return new RunStatus(runId, documentId, originalFilename, versionNo, runNo, currentStep, currentStepCode,
-                stepStatus, attempts, error, active, created, updated, completedAt, completeness, steps, results, lane,
-                queuePosition, waitingFor);
+        return new RunStatus(runId, documentId, originalFilename, versionNo, runNo, currentStep, stepStatus, attempts,
+                error, active, created, updated, completedAt, completeness, steps, results, lane, queuePosition,
+                waitingFor);
     }
 
-    public record StepAttempt(int step, int attempt, String status, String workerId,
+    public record StepAttempt(Step step, int attempt, String status, String workerId,
                               Instant startedAt, Instant finishedAt, String error) {
+
+        @JsonProperty
+        public String stepCode() {
+            return step.code();
+        }
     }
 }

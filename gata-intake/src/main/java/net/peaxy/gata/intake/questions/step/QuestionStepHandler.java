@@ -5,19 +5,13 @@ import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
-import net.peaxy.gata.intake.ingestion.step.ItemCounts;
-import net.peaxy.gata.intake.ingestion.step.ModelService;
-import net.peaxy.gata.intake.ingestion.step.Refresh;
-import net.peaxy.gata.intake.ingestion.step.RunContext;
-import net.peaxy.gata.intake.ingestion.step.StepHandler;
-import net.peaxy.gata.intake.ingestion.step.StepProgress;
-import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.*;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.llm.failure.ItemLabels;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.TimeoutStreak;
+import net.peaxy.gata.intake.metrics.Metrics;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
 import net.peaxy.gata.intake.questions.QuestionPrompt;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService.Resolved;
@@ -95,7 +89,7 @@ public class QuestionStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(QuestionStepHandler.class);
 
-    static final int STEP_ID = Steps.QUESTIONS;
+    static final Step STEP = Step.QUESTIONS;
 
     /** Failed chunk ordinals listed in the step's details; the count is always complete. */
     static final int MAX_LISTED_FAILURES = 50;
@@ -126,8 +120,8 @@ public class QuestionStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     /**
@@ -190,7 +184,7 @@ public class QuestionStepHandler implements StepHandler {
                 repository.copyReusable(ctx.runId(), ids, count, model, promptVersion, audience.row().id())));
         List<Candidate> todo = plan.missing().stream().filter(c -> !reusedIds.contains(c.chunkId())).toList();
 
-        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, todo.size());
+        StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP, todo.size());
         Generation generation = new Generation(itemFailures.maxConsecutiveTimeouts());
         StepResult stopped = generateAll(ctx, todo, audience, settings, tracker, generation);
         if (stopped != null) {

@@ -201,7 +201,9 @@ public enum Step implements CodedValue {
     /**
      * A step as a person or a configuration file writes it: an id ({@code 400}) or a code in any
      * letter case ({@code chunk}, {@code CHUNK}), with surrounding spaces ignored. The constant
-     * name is the code in capitals, so it is accepted as well.
+     * name is the code in capitals, so it is accepted as well. Dashes stand for underscores
+     * ({@code parse-mineru}): Spring Boot drops underscores from map keys in configuration, so a
+     * step keyed in YAML is written that way.
      *
      * @throws IllegalArgumentException for anything else, naming the known steps
      */
@@ -214,7 +216,7 @@ public enum Step implements CodedValue {
             }
             return of(Integer.parseInt(value));
         }
-        Step step = BY_CODE.get(value.toLowerCase(Locale.ROOT));
+        Step step = BY_CODE.get(value.toLowerCase(Locale.ROOT).replace('-', '_'));
         if (step == null) {
             throw new IllegalArgumentException("Unknown step '" + text + "'; use an id or a code: " + known());
         }

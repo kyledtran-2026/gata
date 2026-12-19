@@ -9,6 +9,7 @@ import net.peaxy.gata.intake.ingestion.status.PipelineStatus.State;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StateCount;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.StepQueue;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatus.Summary;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.WorkerProperties;
 import net.peaxy.gata.intake.security.Level;
 import net.peaxy.gata.intake.security.access.AccessGuard;
@@ -105,13 +106,13 @@ public class PipelineStatusService {
         for (State state : State.values()) {
             states.put(state, 0);
         }
-        Map<Integer, Counts> steps = new LinkedHashMap<>();
+        Map<Step, Counts> steps = new LinkedHashMap<>();
         int total = 0;
         for (StateCount c : repository.stateCounts(RunFilter.scope(scope.customerId(), scope.projectId(), latest))) {
             states.merge(c.state(), c.runs(), Integer::sum);
             total += c.runs();
             if (!c.state().isCompleted()) {
-                steps.computeIfAbsent(c.step(), s -> new Counts(c.stepCode())).add(c.state(), c.runs());
+                steps.computeIfAbsent(c.step(), s -> new Counts()).add(c.state(), c.runs());
             }
         }
         List<StepQueue> queues = new ArrayList<>();
@@ -125,23 +126,18 @@ public class PipelineStatusService {
     }
 
     /** The same rule StepExecutor applies: the step's own limit, else the default. */
-    private int limit(int step) {
+    private int limit(Step step) {
         return worker.stepConcurrency().getOrDefault(step, worker.defaultConcurrency());
     }
 
     /** Unfinished runs of one step while the summary is built. */
     private static final class Counts {
 
-        private final String stepCode;
         private int running;
         private int queued;
         private int retryWait;
         private int held;
         private int failed;
-
-        Counts(String stepCode) {
-            this.stepCode = stepCode;
-        }
 
         void add(State state, int runs) {
             switch (state) {
@@ -155,8 +151,8 @@ public class PipelineStatusService {
             }
         }
 
-        StepQueue toQueue(int step, int limit) {
-            return new StepQueue(step, stepCode, running, queued, retryWait, held, failed, limit);
+        StepQueue toQueue(Step step, int limit) {
+            return new StepQueue(step, running, queued, retryWait, held, failed, limit);
         }
     }
 }

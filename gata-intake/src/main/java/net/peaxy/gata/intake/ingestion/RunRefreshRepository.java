@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.ingestion;
 
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.Array;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,7 +26,7 @@ public class RunRefreshRepository {
      * @param currentSteps the step list a refresh gives it: the document type's list in
      *                     gata_map_ingestion_steps, or the run's own when the type has none any more
      */
-    public record RunState(List<Integer> runSteps, List<Integer> currentSteps, String stepStatus) {
+    public record RunState(List<Step> runSteps, List<Step> currentSteps, String stepStatus) {
 
         public RunState {
             runSteps = List.copyOf(runSteps);
@@ -32,12 +34,12 @@ public class RunRefreshRepository {
         }
 
         /** Steps the pipeline gained since the run copied its list. */
-        public List<Integer> added() {
+        public List<Step> added() {
             return currentSteps.stream().filter(s -> !runSteps.contains(s)).toList();
         }
 
         /** Steps the pipeline dropped since the run copied its list. */
-        public List<Integer> removed() {
+        public List<Step> removed() {
             return runSteps.stream().filter(s -> !currentSteps.contains(s)).toList();
         }
     }
@@ -112,7 +114,7 @@ public class RunRefreshRepository {
      * @return false when the run was not in a state to refresh, or {@code fromStep} is not in the
      *         current step list
      */
-    public boolean request(UUID runId, int fromStep, Refresh.Mode mode) {
+    public boolean request(UUID runId, Step fromStep, Refresh.Mode mode) {
         return jdbc.sql("WITH pipeline AS (" + CURRENT_STEPS + ")\n" + """
                         , run AS (
                             UPDATE gata_ingestion_runs r
@@ -134,7 +136,7 @@ public class RunRefreshRepository {
                         SELECT count(*) FROM run
                         """)
                 .param("runId", runId)
-                .param("fromStep", fromStep)
+                .param("fromStep", fromStep.id())
                 .param("mode", mode.name())
                 .query(Long.class)
                 .single() == 1;
@@ -144,7 +146,7 @@ public class RunRefreshRepository {
      * The project's documents with their active runs, by file name, and each active run's result
      * for {@code step}, so a refresh that fills gaps can pick the runs without a query per document.
      */
-    public List<ProjectDocument> projectDocuments(UUID projectId, int step) {
+    public List<ProjectDocument> projectDocuments(UUID projectId, Step step) {
         return jdbc.sql("""
                         SELECT d.id, d.original_filename, d.active_run_id, res.status
                         FROM gata_documents d
@@ -154,7 +156,7 @@ public class RunRefreshRepository {
                         ORDER BY lower(d.original_filename)
                         """)
                 .param("projectId", projectId)
-                .param("step", step)
+                .param("step", step.id())
                 .query((rs, n) -> {
                     String status = rs.getString("status");
                     return new ProjectDocument(rs.getObject("id", UUID.class), rs.getString("original_filename"),
@@ -164,7 +166,8 @@ public class RunRefreshRepository {
                 .list();
     }
 
-    private static List<Integer> steps(Array array) throws SQLException {
-        return List.of((Integer[]) array.getArray());
+    /** A step list as the run stores it; ids outside the enum stop at startup ({@code StepCatalogVerifier}). */
+    private static List<Step> steps(Array array) throws SQLException {
+        return Arrays.stream((Integer[]) array.getArray()).map(Step::of).toList();
     }
 }

@@ -27,7 +27,7 @@ public class JdbcStepProgress implements StepProgress {
     }
 
     @Override
-    public Tracker start(UUID runId, int step, int total) {
+    public Tracker start(UUID runId, Step step, int total) {
         jdbc.sql("""
                         UPDATE gata_ingestion_step_log
                         SET progress_total = :total, progress_done = 0, progress_failed = 0,
@@ -35,7 +35,7 @@ public class JdbcStepProgress implements StepProgress {
                         WHERE run_id = :runId AND step = :step AND status = 'RUNNING'
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("total", total)
                 .update();
         return new Tracker() {
@@ -51,7 +51,7 @@ public class JdbcStepProgress implements StepProgress {
         };
     }
 
-    private void advance(UUID runId, int step, boolean failed, @Nullable String item) {
+    private void advance(UUID runId, Step step, boolean failed, @Nullable String item) {
         jdbc.sql("""
                         UPDATE gata_ingestion_step_log
                         SET progress_done = progress_done + 1,
@@ -61,7 +61,7 @@ public class JdbcStepProgress implements StepProgress {
                         WHERE run_id = :runId AND step = :step AND status = 'RUNNING'
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("failed", failed)
                 .param("item", item)
                 .update();

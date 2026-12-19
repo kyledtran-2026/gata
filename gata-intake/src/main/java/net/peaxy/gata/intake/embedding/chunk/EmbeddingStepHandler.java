@@ -18,7 +18,7 @@ import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepProgress;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.version.AppVersion;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -63,7 +63,7 @@ public class EmbeddingStepHandler implements StepHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(EmbeddingStepHandler.class);
 
-    static final int STEP_ID = Steps.EMBED;
+    static final Step STEP = Step.EMBED;
 
     private final EmbeddingSpaceService spaces;
     private final ChunkEmbeddingRepository repository;
@@ -86,8 +86,8 @@ public class EmbeddingStepHandler implements StepHandler {
     }
 
     @Override
-    public int stepId() {
-        return STEP_ID;
+    public Step step() {
+        return STEP;
     }
 
     @Override
@@ -116,7 +116,7 @@ public class EmbeddingStepHandler implements StepHandler {
             if (oversized != null) {
                 return StepResult.fail(oversized);
             }
-            StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP_ID, embedder.batches(pending.size()));
+            StepProgress.Tracker tracker = progress.start(ctx.runId(), STEP, embedder.batches(pending.size()));
             ChunkEmbedder.Result result = embedder.embed(space, pending, tracker, ctx.leaseHeld());
 
             Counts counts = repository.counts(ctx.runId(), space.id());

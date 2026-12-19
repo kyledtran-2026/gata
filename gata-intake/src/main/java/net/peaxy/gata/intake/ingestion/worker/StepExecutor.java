@@ -1,6 +1,9 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
+
 import java.time.Duration;
+import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -10,7 +13,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Runs pipeline steps on virtual threads, with a separate concurrency limit per step id
+ * Runs pipeline steps on virtual threads, with a separate concurrency limit per step
  * (gata.worker.concurrency). Replaces AppThreadService, ThreadPoolService, ThreadPoolFactory and
  * ThreadPoolSettings.
  *
@@ -22,20 +25,20 @@ public final class StepExecutor implements AutoCloseable {
 
     private final ExecutorService executor =
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("gata-step-", 0).factory());
-    private final Map<Integer, Semaphore> limits = new ConcurrentHashMap<>();
-    private final Map<Integer, Integer> configured;
+    private final Map<Step, Semaphore> limits = new ConcurrentHashMap<>();
+    private final Map<Step, Integer> configured;
     private final int defaultLimit;
     private final Duration shutdownTimeout;
 
-    public StepExecutor(Map<Integer, Integer> limitsByStep, int defaultLimit, Duration shutdownTimeout) {
-        this.configured = Map.copyOf(limitsByStep);
+    public StepExecutor(Map<Step, Integer> limitsByStep, int defaultLimit, Duration shutdownTimeout) {
+        this.configured = limitsByStep.isEmpty() ? Map.of() : new EnumMap<>(limitsByStep);
         this.defaultLimit = defaultLimit;
         this.shutdownTimeout = shutdownTimeout;
     }
 
     /** Free slots for a step, so the poller claims no more runs than it can start right away. */
-    public int available(int stepId) {
-        return semaphore(stepId).availablePermits();
+    public int available(Step step) {
+        return semaphore(step).availablePermits();
     }
 
     /**
@@ -44,8 +47,8 @@ public final class StepExecutor implements AutoCloseable {
      * @return false if the step is at its limit or the executor is shutting down; the caller leaves
      *         the run for the next poll
      */
-    public boolean trySubmit(int stepId, Runnable task) {
-        Semaphore slots = semaphore(stepId);
+    public boolean trySubmit(Step step, Runnable task) {
+        Semaphore slots = semaphore(step);
         if (!slots.tryAcquire()) {
             return false;
         }
@@ -65,8 +68,8 @@ public final class StepExecutor implements AutoCloseable {
     }
 
     /** Running tasks for a step, for metrics. */
-    public int running(int stepId) {
-        return limit(stepId) - available(stepId);
+    public int running(Step step) {
+        return limit(step) - available(step);
     }
 
     /**
@@ -84,11 +87,11 @@ public final class StepExecutor implements AutoCloseable {
         }
     }
 
-    private Semaphore semaphore(int stepId) {
-        return limits.computeIfAbsent(stepId, id -> new Semaphore(limit(id)));
+    private Semaphore semaphore(Step step) {
+        return limits.computeIfAbsent(step, s -> new Semaphore(limit(s)));
     }
 
-    private int limit(int stepId) {
-        return configured.getOrDefault(stepId, defaultLimit);
+    private int limit(Step step) {
+        return configured.getOrDefault(step, defaultLimit);
     }
 }

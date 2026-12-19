@@ -7,7 +7,7 @@ import org.springframework.stereotype.Repository;
 import java.net.URI;
 import java.util.Map;
 import java.util.stream.Collectors;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 
 /**
  * {@link MineruLoad} backed by gata_ingestion_runs. A MinerU task is open while its run is still on
@@ -37,7 +37,7 @@ public class MineruLoadRepository implements MineruLoad {
                           AND mineru_instance IS NOT NULL
                         GROUP BY mineru_instance
                         """)
-                .param("parseStep", Steps.PARSE_MINERU)
+                .param("parseStep", Step.PARSE_MINERU.id())
                 .query((rs, n) -> Map.entry(URI.create(rs.getString("mineru_instance")), rs.getLong("open_tasks")))
                 .list()
                 .stream()

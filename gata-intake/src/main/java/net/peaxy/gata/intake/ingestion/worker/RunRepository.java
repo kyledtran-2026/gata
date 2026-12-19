@@ -3,7 +3,7 @@ package net.peaxy.gata.intake.ingestion.worker;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,6 +14,7 @@ import java.net.URI;
 import java.sql.Types;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -96,7 +97,7 @@ public class RunRepository {
      * step is a lane step is claimed here only if it already holds a slot of that lane; otherwise it
      * waits for {@link #admit}.
      */
-    public List<ClaimedRun> claim(int limit, String workerId, Duration lease, Collection<Integer> blockedSteps) {
+    public List<ClaimedRun> claim(int limit, String workerId, Duration lease, Collection<Step> blockedSteps) {
         return take(CANDIDATES.formatted(
                         "(r.lane IS NOT NULL OR s.step <> ALL (CAST(:laneSteps AS integer[])))", "r.next_attempt_at"),
                 "", limit, workerId, lease, blockedSteps)
@@ -119,7 +120,7 @@ public class RunRepository {
      */
     @Transactional
     public List<ClaimedRun> admit(Lane lane, int limit, String workerId, Duration lease,
-                                  Collection<Integer> blockedSteps) {
+                                  Collection<Step> blockedSteps) {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
                 .param("key", "gata.lane." + lane.name())
                 .query((rs, n) -> 1)
@@ -163,7 +164,7 @@ public class RunRepository {
     }
 
     private JdbcClient.StatementSpec take(String candidates, String laneSet, int limit, String workerId, Duration lease,
-                                          Collection<Integer> blockedSteps) {
+                                          Collection<Step> blockedSteps) {
         return jdbc.sql("WITH candidates AS (\n" + candidates + "\n)\n" + TAKE.formatted(laneSet))
                 .param("blockedSteps", array(blockedSteps))
                 .param("limit", limit)
@@ -172,13 +173,16 @@ public class RunRepository {
     }
 
     private static ClaimedRun claimed(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
-        return new ClaimedRun(rs.getObject("id", UUID.class), rs.getInt("current_step"), rs.getInt("attempts"),
-                rs.getBoolean("optional"));
+        return new ClaimedRun(rs.getObject("id", UUID.class), Step.of(rs.getInt("current_step")),
+                rs.getInt("attempts"), rs.getBoolean("optional"));
     }
 
-    /** A Postgres array literal of step ids, for {@code CAST(:x AS integer[])}. */
-    static String array(Collection<Integer> steps) {
-        return steps.stream().sorted().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
+    /**
+     * A Postgres array literal of the steps' ids, for {@code CAST(:x AS integer[])}: the database
+     * stores steps by id.
+     */
+    static String array(Collection<Step> steps) {
+        return steps.stream().map(Step::id).sorted().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
     }
 
     /** Gives a claimed run back without counting the attempt (no free slot for its step). */
@@ -225,7 +229,7 @@ public class RunRepository {
             return false;
         }
         leaveLaneUnlessNextStepIsIn(runId);
-        if (step.get() == Steps.COMPLETED) {
+        if (Step.of(step.get()) == Step.last()) {
             jdbc.sql("""
                             UPDATE gata_documents d
                             SET active_run_id = r.id
@@ -259,7 +263,7 @@ public class RunRepository {
         if (lane == null) {
             return;
         }
-        Set<Integer> laneSteps = lanes.find(lane).map(Lane::steps).orElse(Set.of());
+        Set<Step> laneSteps = lanes.find(lane).map(Lane::steps).orElse(Set.of());
         jdbc.sql("""
                         UPDATE gata_ingestion_runs
                         SET lane = NULL, lane_entered_at = NULL
@@ -317,13 +321,13 @@ public class RunRepository {
      * pauses of one step: a server that answers probes but fails every request of one document
      * must not pause the run forever.
      */
-    public int pauses(UUID runId, int step) {
+    public int pauses(UUID runId, Step step) {
         return jdbc.sql("""
                         SELECT count(*) FROM gata_ingestion_step_log
                         WHERE run_id = :runId AND step = :step AND outcome = 'PAUSED'
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .query(Integer.class)
                 .single();
     }
@@ -389,8 +393,9 @@ public class RunRepository {
                         """)
                 .param("runId", runId)
                 .query((rs, n) -> new RunContext(
-                        rs.getObject("id", UUID.class), workerId, rs.getInt("current_step"), rs.getInt("attempts"),
-                        rs.getString("object_prefix"), rs.getObject("document_id", UUID.class), rs.getString("object_name"),
+                        rs.getObject("id", UUID.class), workerId, Step.of(rs.getInt("current_step")),
+                        rs.getInt("attempts"), rs.getString("object_prefix"), rs.getObject("document_id", UUID.class),
+                        rs.getString("object_name"),
                         rs.getString("original_filename"), rs.getString("file_ext"), rs.getInt("version_no"),
                         rs.getString("source_key"), rs.getLong("size_bytes"), rs.getString("content_type"),
                         rs.getString("mineru_task_id"),
@@ -443,7 +448,7 @@ public class RunRepository {
     }
 
     /** Writes or replaces the step's gata_run_step_results row. */
-    void saveResult(UUID runId, int step, @Nullable UUID logId, StepDecision.Row row, String detailsJson) {
+    void saveResult(UUID runId, Step step, @Nullable UUID logId, StepDecision.Row row, String detailsJson) {
         ItemCounts items = row.items();
         jdbc.sql("""
                         INSERT INTO gata_run_step_results (ingestion_run_id, step, status, attempt_id,
@@ -458,7 +463,7 @@ public class RunRepository {
                             error = EXCLUDED.error, details = EXCLUDED.details, updated = now()
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("status", row.status().name())
                 .param("logId", logId, Types.OTHER)
                 .param("total", items == null ? null : items.total(), Types.INTEGER)
@@ -490,14 +495,14 @@ public class RunRepository {
                 .update();
     }
 
-    public UUID startAttempt(UUID runId, int step, int attempt, String workerId) {
+    public UUID startAttempt(UUID runId, Step step, int attempt, String workerId) {
         return jdbc.sql("""
                         INSERT INTO gata_ingestion_step_log (run_id, step, attempt, status, worker_id)
                         VALUES (:runId, :step, :attempt, 'RUNNING', :workerId)
                         RETURNING id
                         """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .param("attempt", attempt)
                 .param("workerId", workerId)
                 .query(UUID.class)
@@ -529,7 +534,7 @@ public class RunRepository {
      * so clock skew between GATA and Postgres can't distort it. A retriggered step starts a new
      * attempt 1, and the latest one counts.
      */
-    public Optional<Duration> timeSinceFirstAttempt(UUID runId, int step) {
+    public Optional<Duration> timeSinceFirstAttempt(UUID runId, Step step) {
         return jdbc.sql("""
                     SELECT extract(epoch FROM now() - started_at)
                     FROM gata_ingestion_step_log
@@ -538,17 +543,20 @@ public class RunRepository {
                     LIMIT 1
                     """)
                 .param("runId", runId)
-                .param("step", step)
+                .param("step", step.id())
                 .query(Double.class)
                 .optional()
                 .map(seconds -> Duration.ofMillis(Math.round(seconds * 1000)));
     }
 
-    /** Step ids used in any step list, for the startup check that each has a handler. */
-    public Set<Integer> mappedStepIds() {
-        return Set.copyOf(jdbc.sql("SELECT DISTINCT unnest(steps) FROM gata_map_ingestion_steps")
+    /** Steps used in any step list, for the startup check that each has a handler. */
+    public Set<Step> mappedSteps() {
+        Set<Step> steps = EnumSet.noneOf(Step.class);
+        jdbc.sql("SELECT DISTINCT unnest(steps) FROM gata_map_ingestion_steps")
                 .query(Integer.class)
-                .list());
+                .list()
+                .forEach(id -> steps.add(Step.of(id)));
+        return steps;
     }
 
     private boolean guarded(String sql, UUID runId, String workerId) {

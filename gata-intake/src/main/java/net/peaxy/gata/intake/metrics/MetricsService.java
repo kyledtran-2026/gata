@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.metrics;
 
+import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.metrics.Metrics.Bucket;
 import net.peaxy.gata.intake.metrics.Metrics.Coverage;
 import net.peaxy.gata.intake.metrics.Metrics.CustomerRollup;
@@ -34,10 +35,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -129,14 +130,14 @@ public class MetricsService {
     public Steps steps(Scope scope) {
         List<StepMetrics> rows = repository.steps(scope);
         long total = rows.stream().mapToLong(StepMetrics::attemptSeconds).sum();
-        Map<Integer, StepItems> items = itemsByStep(repository.models(scope));
+        Map<Step, StepItems> items = itemsByStep(repository.models(scope));
         List<StepMetrics> steps = rows.stream()
                 .map(s -> s.withShare(total).withItems(items.get(s.step())))
                 .toList();
         return new Steps(scope, total, steps);
     }
 
-    public Failures failures(Scope scope, @Nullable FailureSource source, @Nullable Integer step,
+    public Failures failures(Scope scope, @Nullable FailureSource source, @Nullable Step step,
                              boolean infrastructure, int limit) {
         checkLimit(limit);
         RankedFailures ranked = repository.failures(scope, source, step, infrastructure, limit);
@@ -156,7 +157,7 @@ public class MetricsService {
         return new Coverage(scope, repository.coverage(scope));
     }
 
-    public ModelFailures modelFailures(Scope scope, @Nullable Integer step, int limit) {
+    public ModelFailures modelFailures(Scope scope, @Nullable Step step, int limit) {
         checkLimit(limit);
         RankedModelFailures ranked = repository.modelFailures(scope, step, limit);
         return new ModelFailures(scope, ranked.calls(), ranked.groups());
@@ -165,8 +166,9 @@ public class MetricsService {
     // ---------------------------------------------------------------- helpers
 
     /** Model use summed per step, every kind and model together. */
-    static Map<Integer, StepItems> itemsByStep(List<ModelUse> uses) {
-        Map<Integer, StepItems> byStep = new TreeMap<>();
+    static Map<Step, StepItems> itemsByStep(List<ModelUse> uses) {
+        // An EnumMap iterates in pipeline order, as the TreeMap of ids did.
+        Map<Step, StepItems> byStep = new EnumMap<>(Step.class);
         for (ModelUse u : uses) {
             byStep.merge(u.step(), new StepItems(u.items(), u.modelCalls(), u.failed(), u.modelSeconds()),
                     StepItems::plus);
