@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.llm.JsonSchema;
 
 import java.util.Arrays;
@@ -43,18 +45,61 @@ public record TableDescription(Kind kind, String title, String purpose, String s
     static final int MAX_KEY_TERMS = 15;
     static final int MAX_KEY_TERM = 60;
 
-    public enum Kind {
-        PARTS_LIST,
-        SPECIFICATION,
-        SETTINGS_OR_LIMITS,
-        CONTROLS_AND_INDICATORS,
-        TROUBLESHOOTING,
-        PROCEDURE,
-        REFERENCE_LIST,
-        CROSS_REFERENCE,
-        REVISION_RECORD,
-        FORM,
-        OTHER
+    /**
+     * Closest table type (gata_tables.kind). The codes are the values of the schema's {@code kind}
+     * enum, so Jackson maps the model's answer straight to a constant. The labels and descriptions
+     * are for the catalog and are not sent to the model, so rewording them does not change
+     * {@link TableDescriber#PROMPT_VERSION}.
+     */
+    @Catalogued(name = "tableKind", description = "What a table lists, as the chat model classified it.",
+            columns = "gata_tables.kind")
+    public enum Kind implements CodedValue {
+
+        PARTS_LIST("Parts list",
+                "Parts with their numbers, descriptions, and quantities."),
+        SPECIFICATION("Specification",
+                "Technical data of equipment: dimensions, ratings, capacities, materials."),
+        SETTINGS_OR_LIMITS("Settings or limits",
+                "Settings, setpoints, tolerances, torques, or operating limits."),
+        CONTROLS_AND_INDICATORS("Controls and indicators",
+                "Switches, buttons, lamps, or screen elements and what each does."),
+        TROUBLESHOOTING("Troubleshooting",
+                "Symptoms or fault codes with their causes and remedies."),
+        PROCEDURE("Procedure",
+                "Steps to carry out, in order."),
+        REFERENCE_LIST("Reference list",
+                "Documents, drawings, or standards referred to."),
+        CROSS_REFERENCE("Cross-reference",
+                "One set of names or numbers mapped to another, such as part numbers to NSNs."),
+        REVISION_RECORD("Revision record",
+                "Changes made to the document or drawing, by revision."),
+        FORM("Form",
+                "Fields to fill in or a checklist to complete."),
+        OTHER("Other",
+                "A table none of the other kinds fits.");
+
+        private final String label;
+        private final String description;
+
+        Kind(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /**
@@ -93,7 +138,7 @@ public record TableDescription(Kind kind, String title, String purpose, String s
             "additionalProperties", false,
             "required", List.of("kind", "title", "purpose", "summary", "columns", "keyTerms"),
             "properties", Map.of(
-                    "kind", Map.of("type", "string", "enum", Arrays.stream(Kind.values()).map(Enum::name).toList()),
+                    "kind", Map.of("type", "string", "enum", Arrays.stream(Kind.values()).map(Kind::code).toList()),
                     "title", Map.of("type", "string", "maxLength", MAX_TITLE),
                     "purpose", Map.of("type", "string", "maxLength", MAX_PURPOSE),
                     "summary", Map.of("type", "string", "maxLength", MAX_SUMMARY),

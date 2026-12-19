@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.table.NormalizedTable.TableIssue;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
@@ -39,24 +41,91 @@ import java.util.stream.Collectors;
  * are written and deleted with the table's description status, in the same transaction, so a table
  * has failure records exactly while it is FAILED: a description, a skip, or the table no longer
  * being found removes them.
+ *
+ * <p>Coded values are bound by {@link CodedValue#code()}. The literals in the SQL below
+ * ({@code 'PENDING'}, {@code 'DESCRIBED'}, {@code 'REAL_COMPLETE'}) are the same codes written out,
+ * because they are part of the statement text rather than parameters.
  */
 @Repository
 public class TableRepository {
 
-    public enum Status { PENDING, DESCRIBED, SKIPPED, FAILED }
+    /** Where a table's description stands (gata_tables.description_status). */
+    @Catalogued(name = "descriptionStatus", description = "Where a table's description by the chat model stands.",
+            columns = "gata_tables.description_status")
+    public enum Status implements CodedValue {
 
-    public enum SkipReason {
-        /** DRAWING, LAYOUT, or IMAGE_TABLE: not described as a table of its own. */
-        NOT_A_DATA_TABLE,
-        /** REAL_INCOMPLETE: described once the missing pages are re-extracted. */
-        INCOMPLETE,
-        /** Classified as real but MinerU gave no rows. */
-        NO_ROWS,
+        PENDING("Waiting", "The table is to be described by the chat model."),
+        DESCRIBED("Described", "The chat model wrote a description of the table."),
+        SKIPPED("Skipped", "The table is not described; the skip reason says why."),
+        FAILED("Failed", "Describing the table failed; the step tries it again when it runs again.");
+
+        private final String label;
+        private final String description;
+
+        Status(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
+
+    /** Why a table is not described (gata_tables.skip_reason). */
+    @Catalogued(name = "tableSkipReason", description = "Why step 320 did not describe a table.",
+            columns = "gata_tables.skip_reason")
+    public enum SkipReason implements CodedValue {
+
+        /** DRAWING or LAYOUT. */
+        NOT_A_DATA_TABLE("Not a data table",
+                "A drawing table or a layout box: it belongs to its figure or to the text, not described on its own."),
+        /** REAL_INCOMPLETE, or an IMAGE_TABLE step 310 has not read: described once the pages are read. */
+        INCOMPLETE("Pages missing",
+                "A page of the table still has no rows; it is described once step 310 has read that page."),
+        /** Classified as real but no rows were extracted. */
+        NO_ROWS("No rows", "A data table without any rows, from MinerU or from step 310."),
         /**
          * MinerU fused the header into one cell ({@link TableIssue.CollapsedHeader}): without column
          * names the model would describe garbage. Described once the table is re-extracted.
          */
-        HEADER_COLLAPSED
+        HEADER_COLLAPSED("Header unreadable",
+                "MinerU fused the header into one cell and step 310 found no reliable grid, so the columns have"
+                        + " no names to describe the table by.");
+
+        private final String label;
+        private final String description;
+
+        SkipReason(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /**
@@ -198,13 +267,13 @@ public class TableRepository {
                     + "ON CONFLICT (ingestion_run_id, element_index) DO UPDATE SET " + STRUCTURE_UPDATE
                     + "\nRETURNING id";
             case DescriptionPlan.Pending pending -> {
-                p.addValue("status", Status.PENDING.name());
+                p.addValue("status", Status.PENDING.code());
                 p.addValue("skipReason", null, Types.VARCHAR);
                 yield withDescriptionReset();
             }
             case DescriptionPlan.Skip s -> {
-                p.addValue("status", Status.SKIPPED.name());
-                p.addValue("skipReason", s.reason().name());
+                p.addValue("status", Status.SKIPPED.code());
+                p.addValue("skipReason", s.reason().code());
                 failures.clear(runId, TableExtractionStepHandler.STEP, ItemRef.elementKey(t.elementIndex()));
                 yield withDescriptionReset();
             }
@@ -246,7 +315,7 @@ public class TableRepository {
                         WHERE id = :id
                         """)
                 .param("id", tableId)
-                .param("kind", d.kind().name())
+                .param("kind", d.kind().code())
                 .param("title", d.title())
                 .param("purpose", d.purpose())
                 .param("summary", d.summary())
@@ -347,7 +416,7 @@ public class TableRepository {
                 .addValue("elementIndex", t.elementIndex())
                 .addValue("elementIndexes", t.elementIndexes().stream().map(String::valueOf)
                         .collect(Collectors.joining(",", "{", "}")))
-                .addValue("category", t.category().name())
+                .addValue("category", t.category().code())
                 .addValue("label", t.label(), Types.VARCHAR)
                 .addValue("caption", t.caption(), Types.VARCHAR)
                 .addValue("sectionPath", t.sectionPath(), Types.VARCHAR)
@@ -366,29 +435,29 @@ public class TableRepository {
                 .addValue("sha", t.contentSha256());
     }
 
-    /** One issue as a JSON object with its type, so readers can filter without knowing the Java types. */
+    /**
+     * One issue as a JSON object with its type ({@link TableIssueType}), so readers can filter
+     * without knowing the Java types.
+     */
     static Map<String, Object> issue(TableIssue issue) {
         Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", TableIssueType.of(issue).code());
         switch (issue) {
             case TableIssue.ColumnMismatch c -> {
-                m.put("type", "ColumnMismatch");
                 m.put("pageIdx", c.pageIdx());
                 m.put("expected", c.expected());
                 m.put("found", c.found());
             }
             case TableIssue.SplitRowJoined s -> {
-                m.put("type", "SplitRowJoined");
                 m.put("pageIdx", s.pageIdx());
                 m.put("rowNo", s.rowNo());
             }
             case TableIssue.GroupValueCarried g -> {
-                m.put("type", "GroupValueCarried");
                 m.put("pageIdx", g.pageIdx());
                 m.put("rowNo", g.rowNo());
                 m.put("column", g.column());
             }
             case TableIssue.CollapsedHeader h -> {
-                m.put("type", "CollapsedHeader");
                 m.put("pageIdx", h.pageIdx());
                 m.put("column", h.column());
                 m.put("length", h.length());

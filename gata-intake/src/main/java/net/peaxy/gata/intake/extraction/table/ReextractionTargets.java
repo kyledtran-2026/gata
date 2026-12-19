@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -39,7 +41,41 @@ import java.util.Map;
  */
 public final class ReextractionTargets {
 
-    public enum Reason { MISSING_ROWS, IMAGE_TABLE, UNRELIABLE }
+    /** Why a page is read again (gata_table_extractions.reason). */
+    @Catalogued(name = "tablePageReason", description = "Why step 310 read a table page again.",
+            columns = "gata_table_extractions.reason")
+    public enum Reason implements CodedValue {
+
+        MISSING_ROWS("Missing rows",
+                "A page of a real table that MinerU left without rows or rendered as an image."),
+        IMAGE_TABLE("Image table",
+                "The image of a table that MinerU read as an image, read as a table."),
+        UNRELIABLE("Unreliable grid",
+                "A page of a table whose MinerU grid has a column mismatch or a collapsed header; every page of the table is read.");
+
+        private final String label;
+        private final String description;
+
+        Reason(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     /**
      * One page to read.

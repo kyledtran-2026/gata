@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.table.ReextractionTargets.Target;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
@@ -32,13 +34,81 @@ import java.util.stream.Collectors;
  * <p>A FAILED page has its failed model calls in gata_llm_failures under the same element
  * ({@link ItemRef#tablePage}), written in the transaction that stores the page: a read removes
  * them, a failure replaces them, and a page no longer selected takes them along.
+ *
+ * <p>Coded values are bound by {@link CodedValue#code()}. The literals in the SQL below
+ * ({@code 'READ'}, {@code 'MISSING_ROWS'}) are the same codes written out, because they are part of
+ * the statement text rather than parameters.
  */
 @Repository
 public class TableExtractionRepository {
 
-    public enum Status { READ, FAILED }
+    /** What step 310 got from a page (gata_table_extractions.status). */
+    @Catalogued(name = "tablePageStatus", description = "Whether step 310 read a table page.",
+            columns = "gata_table_extractions.status")
+    public enum Status implements CodedValue {
 
-    public enum Method { VISION, TEXT_LAYER }
+        READ("Read",
+                "The page's grid was read; step 320 puts its rows into the table."),
+        FAILED("Failed",
+                "Reading the page failed; the step tries it again when it runs again.");
+
+        private final String label;
+        private final String description;
+
+        Status(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
+
+    /** How a page was read (gata_table_extractions.method). */
+    @Catalogued(name = "tableReadMethod", description = "How step 310 read a table page.",
+            columns = "gata_table_extractions.method")
+    public enum Method implements CodedValue {
+
+        VISION("Vision model",
+                "The vision model read the page's table image."),
+        TEXT_LAYER("PDF text layer",
+                "The characters of the source PDF were read by their position on the page.");
+
+        private final String label;
+        private final String description;
+
+        Method(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     private static final TypeReference<List<List<String>>> GRID = new TypeReference<>() {
     };
@@ -145,7 +215,7 @@ public class TableExtractionRepository {
     public void saveRead(UUID runId, Target t, Method method, String imageKey, int rotation,
                          TableImageReader.Outcome.Read r) {
         jdbc.sql(UPSERT).paramSource(base(runId, t, method, imageKey, rotation)
-                        .addValue("status", Status.READ.name())
+                        .addValue("status", Status.READ.code())
                         .addValue("cells", json.writeValueAsString(r.rows()))
                         .addValue("rowCount", r.rows().size())
                         .addValue("columnCount", r.columns())
@@ -173,7 +243,7 @@ public class TableExtractionRepository {
                             @Nullable String model, @Nullable Long durationMs, @Nullable Integer outputTokens,
                             List<FailedCall> calls, Map<String, String> imageKeys) {
         jdbc.sql(UPSERT).paramSource(base(runId, t, method, imageKey, rotation)
-                        .addValue("status", Status.FAILED.name())
+                        .addValue("status", Status.FAILED.code())
                         .addValue("cells", "[]")
                         .addValue("rowCount", 0)
                         .addValue("columnCount", 0)
@@ -229,8 +299,8 @@ public class TableExtractionRepository {
                 .addValue("elementIndex", t.part().elementIndex())
                 .addValue("tableElement", t.tableElement())
                 .addValue("pageIdx", t.part().pageIdx())
-                .addValue("reason", t.reason().name())
-                .addValue("method", method.name())
+                .addValue("reason", t.reason().code())
+                .addValue("method", method.code())
                 .addValue("imageKey", imageKey)
                 .addValue("rotation", rotation)
                 .addValue("appVersion", appVersion.version());
