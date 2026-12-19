@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.step;
 
+import net.peaxy.gata.core.catalog.Catalogued;
 import net.peaxy.gata.core.catalog.CodedValue;
 
 import java.util.Arrays;
@@ -9,7 +10,11 @@ import java.util.List;
  * An outside service a pipeline step depends on. Which service a step calls is part of the step's
  * code, so each {@link Step} names its own ({@link Step#service()}) rather than configuration
  * mapping steps to services.
+ *
+ * <p>Stored by name in {@code gata_service_status.service} while the service is paused.
  */
+@Catalogued(name = "modelService", description = "An outside service pipeline steps depend on, which can be paused.",
+        columns = "gata_service_status.service")
 public enum ModelService implements CodedValue {
 
     MINERU("MinerU", "The MinerU document parser."),
@@ -29,7 +34,6 @@ public enum ModelService implements CodedValue {
     public List<Step> steps() {
         return Arrays.stream(Step.values()).filter(step -> step.service() == this).toList();
     }
-
 
     @Override
     public String code() {

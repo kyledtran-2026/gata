@@ -22,7 +22,7 @@ class LanesTest {
     void settingsBecomeLanesWithTheirSteps() {
         Lanes lanes = new Lanes(Lanes.of(Map.of("llm", LLM)));
 
-        assertEquals(Set.of(Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES, Step.EXTRACT_TABLES,Step.CHUNK, 
+        assertEquals(Set.of(Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES, Step.EXTRACT_TABLES, Step.CHUNK,
                 Step.CONTEXT_LINES, Step.QUESTIONS), lanes.allSteps());
         assertEquals("llm", lanes.laneOf(Step.CHUNK).orElseThrow().name());
         assertEquals(Optional.empty(), lanes.laneOf(Step.PARSE_MINERU));
@@ -37,7 +37,7 @@ class LanesTest {
                 "vision", new WorkerProperties.LaneSettings(List.of(Step.DESCRIBE_IMAGES), 1));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new Lanes(Lanes.of(settings)));
-        assertTrue(e.getMessage().contains("step Step.DESCRIBE_IMAGES"), e.getMessage());
+        assertTrue(e.getMessage().contains("step 300 (describe_images) is in lanes 'llm' and 'vision'"), e.getMessage());
     }
 
     @Test
@@ -56,9 +56,11 @@ class LanesTest {
 
     @Test
     void laneStepsNoStepListUsesAreReported() {
-        Lanes lanes = new Lanes(Lanes.of(Map.of("llm", new WorkerProperties.LaneSettings(List.of(Step.DESCRIBE_IMAGES, Step.EXTRACT_TABLES), 1))));
+        Lanes lanes = new Lanes(Lanes.of(Map.of("llm",
+                new WorkerProperties.LaneSettings(List.of(Step.DESCRIBE_IMAGES, Step.EXTRACT_TABLES), 1))));
 
-        assertEquals(Set.of(Step.EXTRACT_TABLES), lanes.unknownSteps(Set.of(Step.UPLOAD, Step.PARSE_MINERU, Step.DESCRIBE_IMAGES, Step.CHUNK, Step.COMPLETED)));
+        assertEquals(Set.of(Step.EXTRACT_TABLES), lanes.unknownSteps(
+                Set.of(Step.UPLOAD, Step.PARSE_MINERU, Step.DESCRIBE_IMAGES, Step.CHUNK, Step.COMPLETED)));
     }
 
     @Test
@@ -69,7 +71,8 @@ class LanesTest {
 
     @Test
     void stepIdsAreWrittenAsAPostgresArray() {
-        assertEquals("{Step.DESCRIBE_IMAGES,310,Step.CHUNK}", RunRepository.array(Set.of(Step.CHUNK, Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES)));
+        // Sorted by id whatever the order given, as Postgres compares the array with the run's steps.
+        assertEquals("{300,310,400}", RunRepository.array(Set.of(Step.CHUNK, Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES)));
         assertEquals("{}", RunRepository.array(Set.of()));
     }
 }

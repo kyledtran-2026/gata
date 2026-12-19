@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.ingestion.step;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import net.peaxy.gata.core.catalog.Catalogued;
 import net.peaxy.gata.core.catalog.CodedValue;
 import org.jspecify.annotations.Nullable;
 
@@ -38,7 +39,12 @@ import java.util.stream.Collectors;
  * match with step lists, and responses name the code beside it where a person reads it. Reading
  * JSON, and converting request parameters and configuration, accepts the id or the code.
  * {@link #toString()} is {@code "400 (chunk)"}, the form logs and error messages use.
+ *
+ * <p>Catalogued without columns: step columns hold the id and are checked by their foreign key to
+ * {@code gata_ingestion_steps}, not by a {@code CHECK} list.
  */
+@Catalogued(name = "step",
+        description = "A pipeline step. Stored and sent as its id (attributes.id); the code is its stable name.")
 public enum Step implements CodedValue {
 
     UPLOAD(100, "upload", Phase.INTAKE, null, "Upload",

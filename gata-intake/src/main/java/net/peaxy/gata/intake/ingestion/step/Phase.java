@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.step;
 
+import net.peaxy.gata.core.catalog.Catalogued;
 import net.peaxy.gata.core.catalog.CodedValue;
 
 /**
@@ -7,6 +8,7 @@ import net.peaxy.gata.core.catalog.CodedValue;
  * digit), with gaps, so a step can go between two others or start a new phase without renumbering;
  * this enum is that grouping as a value, so code asks {@code step.phase()} instead of dividing ids.
  */
+@Catalogued(name = "phase", description = "The stage of the pipeline a step belongs to.")
 public enum Phase implements CodedValue {
 
     INTAKE("Intake", "The file is stored and registered."),

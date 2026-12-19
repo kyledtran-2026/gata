@@ -122,9 +122,10 @@ class RunRefreshServiceTest {
         assertThat(result.onlyGaps()).isTrue();
         assertThat(result.requested()).extracting(RunRefreshService.RequestedRun::runId)
                 .containsExactly(partial, skipped);
+        // Messages name a step as Step.toString() writes it: its id and its code.
         assertThat(result.skipped()).extracting(RunRefreshService.SkippedDocument::reason).containsExactly(
-                "step 600 is DONE; no gap to fill",
-                "no result for step 600; a refresh without onlyGaps runs it");
+                "step 600 (questions) is DONE; no gap to fill",
+                "no result for step 600 (questions); a refresh without onlyGaps runs it");
         verify(refreshes, never()).request(done, Step.QUESTIONS, Refresh.Mode.FAILED);
         verify(refreshes, never()).request(noResult, Step.QUESTIONS, Refresh.Mode.FAILED);
     }
