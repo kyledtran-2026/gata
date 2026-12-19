@@ -35,5 +35,7 @@ build/
 /deploy/releases/
 /ScratchPad.txt
 
+### Maven
+.flattened-pom.xml
 
 /scripts/gata-in.toml
