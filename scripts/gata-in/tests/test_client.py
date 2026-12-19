@@ -9,8 +9,8 @@ from tests.fake_gata import FakeGata
 class PathTest(unittest.TestCase):
 
     def test_segments_are_encoded_and_none_dropped(self):
-        self.assertEqual("/api/v1/customers?name=US+Navy",
-                         path("/api/v1/customers", query={"name": "US Navy", "x": None}))
+        self.assertEqual("/api/v1/customers?name=Peterbilt+Trucks",
+                         path("/api/v1/customers", query={"name": "Peterbilt Trucks", "x": None}))
         self.assertEqual("/api/v1/runs/a%2Fb/retrigger", path("/api/v1/runs/{}/retrigger", "a/b"))
 
     def test_lists_repeat_and_booleans_are_lowercase(self):

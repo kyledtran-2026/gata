@@ -1,6 +1,6 @@
 # Releases: operating GATA-IN
 
-How to build, publish and ship releases to GATA-CHAT installs, and how feedback comes back. The format itself is [release-format.md](../release-format.md); the code is described in [modules.md](../modules.md).
+How to build, publish and ship releases to GATA-CHAT installs, and how feedback comes back. The format itself is `release-format.md`; the code is described in `claude/modules.md`.
 
 ## Setup
 
@@ -25,13 +25,13 @@ How to build, publish and ship releases to GATA-CHAT installs, and how feedback 
 
 and, at the top level when HTTPS ends at a proxy, `server.forward-headers-strategy: framework`, so the sync API sees the request as secure.
 
-**Signing key.** `./scripts/new-release-key.ps1` creates `deploy/keys/release-signing.key` and `.pub` (Ed25519), restricts the private key to the current user, and prints the key id and the two `deploy/.env` lines. Without them, releases are unsigned. Give the `.pub` file to every GATA-CHAT install that should trust the releases. `deploy/keys/` is not in git.
+**Signing key.** `gata-in keys new-release-key` creates `deploy/keys/release-signing.key` and `.pub` (Ed25519), restricts the private key to the current user, and prints the key id and the two `deploy/.env` lines. Without them, releases are unsigned. Give the `.pub` file to every GATA-CHAT install that should trust the releases. `deploy/keys/` is not in git.
 
 **Migrations.** `V1_31__releases.sql` (releases, the run pin, evaluation sets, sync keys, feedback) and `V1_32__release-manifest-bytes.sql` (the manifest and signature as written, for the sync API).
 
 ## Building a release
 
-Everything below takes an `X-API-Key` that reaches the project: a platform key, or a customer or project key of the project's customer ([key-management-plan.md](key-management-plan.md)). Building, publishing, retiring and deleting need a `WRITE` key; reading releases and manifests, a `READ` key. A project key reaches only its own project.
+Everything below takes an `X-API-Key` that reaches the project: a platform key, or a customer or project key of the project's customer (`claude/key-management-plan.md`). Building, publishing, retiring and deleting need a `WRITE` key; reading releases and manifests, a `READ` key. A project key reaches only its own project.
 
 1. **Optional documents.** A document that is not ready blocks a release unless it is marked not required:
    `PUT /api/v1/documents/{id}/release-required` with `{"required": false}`. A QA or VALIDATION release may then leave it out and is marked incomplete; a PRODUCTION release never is.

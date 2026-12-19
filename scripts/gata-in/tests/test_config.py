@@ -87,17 +87,33 @@ class FileTest(unittest.TestCase):
     def test_reads_toml_named_by_environment(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d, "gata-in.toml")
-            p.write_text('[profiles.local]\nbase-url = "http://h:1"\n[uploads.awe]\nproject = "P"\n',
+            p.write_text('[profiles.local]\nbase-url = "http://h:1"\n[uploads.peterbilt]\nproject = "P"\n',
                          encoding="utf-8")
             cfg = load_config({"GATA_IN_CONFIG": str(p)})
         self.assertTrue(cfg.exists and cfg.explicit)
         self.assertEqual("http://h:1", cfg.profiles["local"]["base-url"])
-        self.assertEqual({"project": "P"}, cfg.uploads["awe"])
+        self.assertEqual({"project": "P"}, cfg.uploads["peterbilt"])
 
     def test_missing_explicit_file_is_an_error_but_missing_default_is_not(self):
         with self.assertRaises(ConfigError):
             load_config({"GATA_IN_CONFIG": "/nonexistent/gata-in.toml"})
-        self.assertFalse(load_config({"XDG_CONFIG_HOME": "/nonexistent"}).exists)
+        cfg = load_config({"XDG_CONFIG_HOME": "/nonexistent"}, repo_config=Path("/nonexistent/gata-in.toml"))
+        self.assertFalse(cfg.exists)
+        self.assertEqual(2, len(cfg.searched))
+
+    def test_scripts_folder_beats_user_folder_and_environment_beats_both(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, user, env_file = Path(d, "repo.toml"), Path(d, "gata", "gata-in.toml"), Path(d, "env.toml")
+            user.parent.mkdir()
+            for f, url in ((repo, "http://repo:1"), (user, "http://user:1"), (env_file, "http://env:1")):
+                f.write_text(f'[profiles.local]\nbase-url = "{url}"\n', encoding="utf-8")
+            only_user = load_config({"XDG_CONFIG_HOME": d}, repo_config=Path(d, "missing.toml"))
+            repo_wins = load_config({"XDG_CONFIG_HOME": d}, repo_config=repo)
+            env_wins = load_config({"XDG_CONFIG_HOME": d, "GATA_IN_CONFIG": str(env_file)}, repo_config=repo)
+        self.assertEqual(("http://user:1", "user config folder"),
+                         (only_user.profiles["local"]["base-url"], only_user.source))
+        self.assertEqual(("http://repo:1", "scripts folder"), (repo_wins.profiles["local"]["base-url"], repo_wins.source))
+        self.assertEqual(("http://env:1", "env GATA_IN_CONFIG"), (env_wins.profiles["local"]["base-url"], env_wins.source))
 
     def test_invalid_toml_names_the_file(self):
         with tempfile.TemporaryDirectory() as d:

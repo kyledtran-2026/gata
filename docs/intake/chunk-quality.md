@@ -122,7 +122,7 @@ To apply chunking changes to an ingested document, upload it again as a new run 
 
 ## Measuring
 
-Changes to chunk text are measured with `POST /api/v1/search/evaluate` and `scripts/evaluate-search.ps1` against a question set in `gata-intake/src/test/resources/retrieval-eval/`, with a `group` per kind of question (procedure, part number, fault, specification, vendor manual), and each report is saved with its date and chunker version.
+Changes to chunk text are measured with `POST /api/v1/search/evaluate` and `gata-in search evaluate` against a question set in `gata-intake/src/test/resources/retrieval-eval/`, with a `group` per kind of question (procedure, part number, fault, specification, vendor manual), and each report is saved with its date and chunker version.
 
 ## Open points
 

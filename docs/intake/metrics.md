@@ -30,7 +30,7 @@ Every row on the Improvement and Tenants pages links down: a failure group to it
 5. **Slowest runs**: `slowest?sort=PER_PAGE&outcome=COMPLETED`, outliers once document length is taken out, with the step each spent longest in.
 6. **Model cost**: `models`, model time per item kind and model, with p50 / p95 per call and items still failed.
 7. **Coverage**: `coverage`, per step the runs DONE, PARTIAL, SKIPPED and FAILED, the average coverage and the runs below 1. A step with many runs below 1 is where a gap refresh pays, and where a better model or prompt would help most.
-8. **Model failures**: `model-failures`, failed calls by step, kind and model. Many TRUNCATED calls for one model point at a repetition loop or a max-tokens too low; TIMED_OUT at a gateway timeout below what the items need. The failure API (`claude/step-outcomes.md`, section 5) and `scripts/intake/replay-llm-failures.ps1` take it from there.
+8. **Model failures**: `model-failures`, failed calls by step, kind and model. Many TRUNCATED calls for one model point at a repetition loop or a max-tokens too low; TIMED_OUT at a gateway timeout below what the items need. The failure API (`claude/step-outcomes.md`, section 5) and `gata-in llm replay` take it from there.
 
 ## Metric catalog
 

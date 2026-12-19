@@ -30,6 +30,10 @@ ENV_API_KEY = "GATA_API_KEY"
 ENV_PROFILE = "GATA_PROFILE"
 ENV_CONFIG = "GATA_IN_CONFIG"
 
+# scripts/gata-in.toml: next to the launcher, found by the launcher and by an editable install
+# alike, so a checkout can carry its own settings. Keep it out of git; commit the example instead.
+REPO_CONFIG = Path(__file__).resolve().parents[2] / "gata-in.toml"
+
 # Keys a profile may hold. Anything else is a typo (base_url for base-url, say) and is refused
 # rather than ignored, because an ignored base-url silently sends commands to localhost.
 PROFILE_KEYS = frozenset({"base-url", "api-key"})
@@ -63,7 +67,9 @@ class ConfigFile:
 
     path: Path
     exists: bool
-    explicit: bool = False  # named by GATA_IN_CONFIG rather than the default location
+    explicit: bool = False  # named by GATA_IN_CONFIG
+    source: str = "user config folder"  # how it was found, for `config show`
+    searched: tuple[Path, ...] = ()  # every place looked in, when none had a file
     default_profile: str | None = None
     profiles: dict[str, dict[str, str]] = field(default_factory=dict)
     uploads: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -95,26 +101,38 @@ def default_config_path(env: Mapping[str, str] = os.environ, platform: str = sys
     return Path(base) / "gata" / "gata-in.toml"
 
 
-def load_config(env: Mapping[str, str] = os.environ) -> ConfigFile:
+def load_config(env: Mapping[str, str] = os.environ, repo_config: Path | None = None) -> ConfigFile:
     """
-    Reads the config file. A missing file at the default location is normal (built-in defaults
-    apply); a missing file named by GATA_IN_CONFIG is an error, since someone asked for it.
+    The first of: the file GATA_IN_CONFIG names, scripts/gata-in.toml, the user config folder.
+    A missing file at the last two is normal (built-in defaults apply); a missing file named by
+    GATA_IN_CONFIG is an error, since someone asked for it.
     """
+    repo_config = REPO_CONFIG if repo_config is None else repo_config  # read at call time, so tests can patch it
     explicit = env.get(ENV_CONFIG)
-    path = Path(explicit) if explicit else default_config_path(env)
-    if not path.is_file():
-        if explicit:
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file():
             raise ConfigError(f"{ENV_CONFIG} names {path}, which does not exist")
-        return ConfigFile(path=path, exists=False, explicit=bool(explicit))
+        return _read(path, explicit=True, source=f"env {ENV_CONFIG}")
+    if repo_config.is_file():
+        return _read(repo_config, explicit=False, source="scripts folder")
+    user = default_config_path(env)
+    if user.is_file():
+        return _read(user, explicit=False, source="user config folder")
+    return ConfigFile(path=user, exists=False, source="none found", searched=(repo_config, user))
+
+
+def _read(path: Path, explicit: bool, source: str) -> ConfigFile:
     try:
         with path.open("rb") as f:
             data = tomllib.load(f)
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}") from e
-    return parse_config(path, data, explicit=bool(explicit))
+    return parse_config(path, data, explicit=explicit, source=source)
 
 
-def parse_config(path: Path, data: Mapping[str, Any], explicit: bool = False) -> ConfigFile:
+def parse_config(path: Path, data: Mapping[str, Any], explicit: bool = False,
+                 source: str = "user config folder") -> ConfigFile:
     """Checks the shape of a parsed config file; separate from load_config so tests need no files."""
     unknown = set(data) - TOP_LEVEL_KEYS
     if unknown:
@@ -141,7 +159,7 @@ def parse_config(path: Path, data: Mapping[str, Any], explicit: bool = False) ->
 
     # Upload sets are checked by `documents upload`, which knows their keys.
     uploads = {name: dict(u) if isinstance(u, dict) else u for name, u in _table(path, data, "uploads").items()}
-    return ConfigFile(path=path, exists=True, explicit=explicit, default_profile=default_profile, profiles=profiles, uploads=uploads)
+    return ConfigFile(path=path, exists=True, explicit=explicit, source=source, default_profile=default_profile, profiles=profiles, uploads=uploads)
 
 
 def _table(path: Path, data: Mapping[str, Any], key: str) -> dict[str, Any]:
@@ -185,7 +203,7 @@ def _resolve_profile(overrides: Overrides, config: ConfigFile, env: Mapping[str,
     # A profile someone named (flag, environment, default-profile) has to exist.
     if profile.value not in config.profiles and profile.source != "default":
         known = ", ".join(sorted(config.profiles)) or "none"
-        where = config.path if config.exists else f"{config.path} (not found)"
+        where = config.path if config.exists else "the config file (none found)"
         raise ConfigError(f"Unknown profile '{profile.value}' (from {profile.source}); "
                           f"profiles in {where}: {known}")
     return profile

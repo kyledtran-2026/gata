@@ -1,5 +1,6 @@
 """
-Entry point: `gata-in <area> <action> [options]`.
+Entry point: `gata-in <area> <action> [options]`, or `gata-in` alone (or `gata-in <area>`) for
+the menu.
 
 Global options (--base-url, --api-key, --profile, --no-color) are accepted before or after the
 area and action, so `gata-in --profile govcloud runs status X` and `gata-in runs status X --profile
@@ -20,8 +21,9 @@ if sys.version_info < (3, 11):  # tomllib; checked before anything imports it
 from . import commands  # noqa: F401  registers every command
 from .client import GataError
 from .config import ConfigError, Overrides, load_config, resolve
+from .menu import Menu
 from .output import err, init_console
-from .registry import Context, areas, commands_in
+from .registry import Context, UsageError, areas, commands_in
 
 PROG = "gata-in"
 
@@ -63,12 +65,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     init_console(no_color=getattr(args, "no_color", False))
+    command = getattr(args, "command", None)
 
-    if args.area is None:
-        # The menu (stage 4) opens here; until then, the list of areas.
-        parser.print_help()
-        return 0
-    if getattr(args, "command", None) is None:
+    # No action: the menu, which needs a terminal to ask in. Without one (a pipe, a scheduled
+    # task) the help is printed instead of a prompt nobody can answer.
+    if command is None and not interactive():
+        if args.area is None:
+            parser.print_help()
+            return 0
         args.area_parser.print_help()
         return 2
 
@@ -77,8 +81,11 @@ def main(argv: list[str] | None = None) -> int:
         settings = resolve(Overrides(base_url=getattr(args, "base_url", None),
                                      api_key=getattr(args, "api_key", None),
                                      profile=getattr(args, "profile", None)), config)
-        return run(args.command, Context(settings), args)
-    except ConfigError as e:
+        ctx = Context(settings)
+        if command is None:
+            return Menu(parser, ctx, PROG, global_args(args)).run(start_area=args.area)
+        return run(command, ctx, args)
+    except (ConfigError, UsageError) as e:
         err(f"gata-in: {e}")
         return 2
     except GataError as e:
@@ -87,6 +94,22 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print(file=sys.stderr)
         return 130
+
+
+def interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def global_args(args: argparse.Namespace) -> list[str]:
+    """The connection options given at start, for the menu to pass on and print; never the key."""
+    out: list[str] = []
+    for option in ("profile", "base_url"):
+        value = getattr(args, option, None)
+        if value:
+            out += [f"--{option.replace('_', '-')}", value]
+    if getattr(args, "no_color", False):
+        out.append("--no-color")
+    return out
 
 
 def run(cmd, ctx: Context, args: argparse.Namespace) -> int:

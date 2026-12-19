@@ -91,6 +91,26 @@ def path(template: str, *segments: Any, query: Mapping[str, Any] | None = None) 
     return built
 
 
+def post_elsewhere(url: str, body: bytes, headers: Mapping[str, str], timeout: float) -> tuple[int, bytes]:
+    """
+    POST to a server that is not GATA-IN (a model server for llm replay): no X-API-Key, so the
+    GATA key never leaves for a third party, and any status is returned rather than raised.
+    socket.timeout and OSError propagate for the caller to classify.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"Invalid URL: {url}")
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    conn = cls(parts.hostname, parts.port, timeout=timeout)
+    try:
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        conn.request("POST", target, body=body, headers={"Content-Length": str(len(body)), **headers})
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
 class GataClient:
     """JSON in and out, API key on every request, errors raised as GataError."""
 
@@ -139,6 +159,11 @@ class GataClient:
         data = json.dumps(payload).encode("utf-8")
         return self.request("POST", request_path, body=data, timeout=timeout, ok=ok,
                             headers={"Content-Type": "application/json"}).json()
+
+    def post_bytes(self, request_path: str, body: bytes, content_type: str, timeout: float = DEFAULT_TIMEOUT) -> Any:
+        """A non-JSON request body (YAML, for search evaluate), JSON answer."""
+        return self.request("POST", request_path, body=body, timeout=timeout,
+                            headers={"Content-Type": content_type}).json()
 
     def get_raw(self, request_path: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:
         """The body as bytes, untouched: for requests that are forwarded as they are."""

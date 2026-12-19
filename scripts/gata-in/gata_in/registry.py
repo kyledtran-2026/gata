@@ -47,8 +47,9 @@ class Arg:
 
     name        option name without dashes ("project-id"); the positional's name if positional
     flag        a yes/no switch (store_true)
-    many        positional: one or more values; option: may be repeated
+    many        one or more values; an option may also be repeated
     picker      menu hint: "project" or "run" offers a list from the server instead of a bare prompt
+    aliases     other option names, without dashes, that mean the same ("project-id" for "project")
     """
 
     name: str
@@ -62,6 +63,7 @@ class Arg:
     positional: bool = False
     picker: str | None = None
     metavar: str | None = None
+    aliases: tuple[str, ...] = ()
 
     @property
     def dest(self) -> str:
@@ -73,7 +75,7 @@ class Arg:
 
     def add_to(self, parser: argparse.ArgumentParser) -> None:
         if self.flag:
-            parser.add_argument(self.option, dest=self.dest, action="store_true", help=self.help)
+            parser.add_argument(self.option, *self._aliases(), dest=self.dest, action="store_true", help=self.help)
             return
         help_text = self.help if self.default is None else f"{self.help} (default: {self.default})"
         kwargs: dict[str, Any] = {"help": help_text, "type": self.type, "metavar": self.metavar}
@@ -86,8 +88,12 @@ class Arg:
             return
         kwargs.update(dest=self.dest, required=self.required, default=self.default)
         if self.many:
-            kwargs["action"] = "append"
-        parser.add_argument(self.option, **kwargs)
+            # --files a b and --files a --files b both work: bash expands *.pdf into many words.
+            kwargs.update(action="extend", nargs="+")
+        parser.add_argument(self.option, *self._aliases(), **kwargs)
+
+    def _aliases(self) -> list[str]:
+        return [f"--{a}" for a in self.aliases]
 
 
 @dataclass(frozen=True)
@@ -98,6 +104,10 @@ class Command:
     args: tuple[Arg, ...]
     run: Callable[["Context", argparse.Namespace], int | None]
     needs_server: bool = True
+
+
+class UsageError(Exception):
+    """Arguments that argparse accepts one by one but that do not fit together; exit code 2."""
 
 
 _COMMANDS: list[Command] = []

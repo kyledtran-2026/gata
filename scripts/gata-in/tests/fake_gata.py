@@ -77,7 +77,8 @@ class FakeGata:
         return reply(rec) if callable(reply) else reply
 
     def __enter__(self) -> "FakeGata":
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # A short poll interval: shutdown() waits for the next poll, 0.5 s by default per test.
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         return self
 
     def __exit__(self, *exc: Any) -> None:

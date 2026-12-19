@@ -16,12 +16,13 @@ from ..registry import Arg, Context, command
 def show(ctx: Context, args: Namespace) -> int:
     s = ctx.settings
     cfg = s.config
-    file_state = str(cfg.path) if cfg.exists else f"{cfg.path} (not found; built-in defaults apply)"
+    file_state = (str(cfg.path) if cfg.exists
+                  else "none; built-in defaults apply (looked in " + " and ".join(map(str, cfg.searched)) + ")")
     rows = [
         ["profile", s.profile.value, s.profile.source],
         ["base-url", s.base_url.value, s.base_url.source],
         ["api-key", mask(s.api_key.value) or "(none)", s.api_key.source],
-        ["config file", file_state, "env GATA_IN_CONFIG" if cfg.explicit else "default location"],
+        ["config file", file_state, cfg.source],
     ]
     if cfg.exists:
         rows.append(["profiles", ", ".join(sorted(cfg.profiles)) or "(none)", ""])

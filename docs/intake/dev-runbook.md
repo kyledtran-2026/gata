@@ -4,6 +4,8 @@ Building and running GATA-Intake, resetting the development environment, then ta
 
 The curl commands are bash: Git Bash on Windows (installed with Git for Windows) or Ubuntu. They use `jq` to pick ids out of responses (`winget install jqlang.jq` on Windows, `sudo apt install jq` on Ubuntu). Without `jq`, drop the `| jq ...` part and copy ids from the JSON by hand.
 
+The same operations, with tables instead of JSON and from PowerShell as well as bash, are commands of the `gata-in` tool (section 15).
+
 ## 0. Build and run
 
 All commands run from the repository root: the application reads `deploy/.env` and `deploy/models` relative to its working directory (`claude/modules.md`).
@@ -59,7 +61,7 @@ H="X-API-Key: $GATA_API_KEY"
 J="Content-Type: application/json"
 ```
 
-The sections below use a platform key, which reaches everything. `scripts/new-api-key.ps1` makes a new one and prints the `sha256:` line for `GATA_API_KEYS`, so `deploy/.env` holds the key's hash rather than the key. A plain entry such as `change-me` also works, and the log warns about it at startup. Section 12 creates customer and project keys, which reach less.
+The sections below use a platform key, which reaches everything. `gata-in keys new-api-key` makes a new one and prints the `sha256:` line for `GATA_API_KEYS`, so `deploy/.env` holds the key's hash rather than the key. A plain entry such as `change-me` also works, and the log warns about it at startup. Section 12 creates customer and project keys, which reach less.
 
 ## 3. Check the server
 
@@ -74,19 +76,19 @@ The embedding space should be `ACTIVE`, `configured: true`, `indexValid: true`, 
 ## 4. Customer and project
 
 ```bash
-CUSTOMER_ID=$(curl -s -H "$H" -H "$J" -d '{"name":"KDT","description":"Development customer"}' \
+CUSTOMER_ID=$(curl -s -H "$H" -H "$J" -d '{"name":"Peterbilt Trucks","description":"Peterbilt Motors Company"}' \
   $GATA/api/v1/customers | jq -r .id)
 
-PROJECT_ID=$(curl -s -H "$H" -H "$J" -d '{"name":"AWE Manuals","description":"AWE technical manuals"}' \
+PROJECT_ID=$(curl -s -H "$H" -H "$J" -d '{"name":"Service Manuals","description":"Peterbilt truck service manuals"}' \
   $GATA/api/v1/customers/$CUSTOMER_ID/projects | jq -r .id)
 
 echo "customer $CUSTOMER_ID  project $PROJECT_ID"
 ```
 
-The names must be unique: a second customer called `KDT` answers 409. To find the ids again later:
+The names must be unique: a second customer called `Peterbilt Trucks` answers 409. To find the ids again later:
 
 ```bash
-curl -s -H "$H" "$GATA/api/v1/customers?name=KDT" | jq '.[] | {id, name}'
+curl -s -H "$H" "$GATA/api/v1/customers?name=Peterbilt%20Trucks" | jq '.[] | {id, name}'
 curl -s -H "$H" $GATA/api/v1/customers/$CUSTOMER_ID/projects | jq '.[] | {id, name}'
 ```
 
@@ -140,6 +142,8 @@ done
 
 Accepted types: pdf, png, jpg, jpeg, doc, docx, ppt, pptx, odt, odp, rtf, epub, html, htm (MinerU, step 200), and md, markdown, txt, csv, tsv, xlsx, xls (GATA, step 210).
 
+`gata-in documents upload` (section 15) does the same for files, folders, patterns and lists of files, and finds or creates the customer and project first.
+
 ## 7. Status
 
 ```bash
@@ -177,7 +181,7 @@ while true; do clear
 done
 ```
 
-From PowerShell, `scripts/watch-pipeline.ps1` shows the same as tables.
+`gata-in pipeline watch` shows the same as tables (section 15).
 
 A run is finished when its state is `COMPLETED` or `COMPLETED_WITH_GAPS` (step 1000). Searches find a document once its run is completed: that run becomes the document's active run. `COMPLETED_WITH_GAPS` means an optional step left items failed (PARTIAL) or could not run (SKIPPED); section 14 says how to read and fill the gaps.
 
@@ -246,7 +250,7 @@ jq '.groups' /tmp/eval-report.json                                          # th
 jq '.questions[] | {id, firstRelevant}' /tmp/eval-report.json               # rank of the first relevant hit, 0 = missed
 ```
 
-`scripts/evaluate-search.ps1` does the same from PowerShell and prints the grid.
+`gata-in search evaluate --set /tmp/eval.yaml` does the same and saves the report as `<date>-<name>.json` with a Markdown summary of the grid.
 
 ## 11. Clean up without a full reset (development API)
 
@@ -273,7 +277,7 @@ curl -s -H "$H" $GATA/api/v1/whoami | jq          # scope PLATFORM, keyRef confi
 A customer key, for a tool that manages the customer's projects. Without `expiresAt` it expires after `GATA_KEYS_DEFAULT_LIFETIME` (90 days):
 
 ```bash
-jq -n '{title: "KDT automation", ownerContact: "ops@kdt.example", scope: "CUSTOMER", level: "WRITE"}' \
+jq -n '{title: "Peterbilt automation", ownerContact: "ops@peterbilt.example", scope: "CUSTOMER", level: "WRITE"}' \
   | curl -s -H "$H" -H "$J" -d @- $GATA/api/v1/customers/$CUSTOMER_ID/api-keys | tee /tmp/customer-key.json \
   | jq '.apiKey | {id, keyPrefix, scope, level, expiresAt}'
 CUSTOMER_KEY=$(jq -r .key /tmp/customer-key.json)
@@ -285,7 +289,7 @@ A read-only project key for a dashboard, made with the customer key and expiring
 
 ```bash
 jq -n --arg p "$PROJECT_ID" --arg e "$(date -u -d '+30 days' +%FT%TZ)" \
-   '{title: "Manuals dashboard", ownerContact: "ops@kdt.example", scope: "PROJECT", projectId: $p,
+   '{title: "Manuals dashboard", ownerContact: "ops@peterbilt.example", scope: "PROJECT", projectId: $p,
      level: "READ", expiresAt: $e}' \
   | curl -s -H "X-API-Key: $CUSTOMER_KEY" -H "$J" -d @- $GATA/api/v1/customers/$CUSTOMER_ID/api-keys \
   | tee /tmp/project-key.json | jq '.apiKey | {id, scope, level, projectId, expiresAt}'
@@ -509,14 +513,52 @@ curl -s -H "$H" "$GATA/api/v1/metrics/model-failures?projectId=$PROJECT_ID" \
 | `REJECTED` | A 4xx, or an empty answer | The request: context too long, image too large, model name |
 | `TIMED_OUT` | GATA's request timeout or a gateway's 504 | Raise the gateway's or GATA's timeout above what the items need |
 
-`scripts/intake/replay-llm-failures.ps1` sends a project's or run's failed requests to another server or model and prints, per failure, the original kind against what the target returned, to try a model on exactly the items that failed before switching to it.
+`gata-in llm replay` sends a project's or run's failed requests to another server or model and prints, per failure, the original kind against what the target returned, to try a model on exactly the items that failed before switching to it. The requests go out byte for byte as GATA recorded them, and the target never receives the GATA key.
 
 ### Filling gaps
 
 Once the cause is fixed, refresh only the runs with a gap at the step, in FAILED mode: only the items still failed get model calls, and the later steps rebuild what those change (chunks with new descriptions, vectors of changed chunks and new questions).
 
 ```powershell
-.\scripts\intake\fill-gaps.ps1 -ProjectId $PROJECT_ID -Step 600 -Wait     # ./scripts/intake/fill-gaps.sh on Ubuntu
+gata-in pipeline fill-gaps --project "Peterbilt Trucks/Service Manuals" --step 600 --wait
 ```
 
-It calls `POST /projects/{projectId}/refresh?fromStep=600&mode=FAILED&onlyGaps=true` (section 9) and, with `-Wait`, prints each run's new completeness and result for the step. A run keeps its data searchable while the refresh runs. Fill from the earliest step with gaps first: a refresh from 320 runs 600 again for the same runs.
+It calls `POST /projects/{projectId}/refresh?fromStep=600&mode=FAILED&onlyGaps=true` (section 9) and, with `--wait`, prints each run's new completeness and result for the step. A run keeps its data searchable while the refresh runs. Fill from the earliest step with gaps first: a refresh from 320 runs 600 again for the same runs.
+
+## 15. The gata-in tool
+
+`gata-in` runs the operations of sections 6 to 14 from PowerShell or bash, and prints tables instead of JSON. It needs Python 3.11 or later and nothing else.
+
+```powershell
+py scripts\gata-in.py --help                  # python3 scripts/gata-in.py on Ubuntu
+pipx install -e scripts\gata-in               # optional: puts gata-in on the PATH; -e runs the checkout's code
+```
+
+**Settings.** Copy `scripts/gata-in/gata-in.example.toml` to `scripts/gata-in.toml`, which git ignores, and set the `local` profile's key. A flag (`--base-url`, `--api-key`, `--profile`) beats an environment variable (`GATA_BASE_URL`, `GATA_API_KEY`, `GATA_PROFILE`), which beats the profile, which beats the defaults (`http://localhost:8908`, no key). `GATA_IN_CONFIG` names another file; without `scripts/gata-in.toml` the tool reads `%APPDATA%\gata\gata-in.toml` on Windows or `~/.config/gata/gata-in.toml` elsewhere.
+
+```powershell
+gata-in config show --check                   # each setting and where it comes from; one call confirms URL and key
+```
+
+**Menu.** `gata-in` alone, or `gata-in <area>`, opens a menu in a terminal: an area, an action, then a prompt per option, with the projects and runs on the server listed to pick from. Before it runs a command it prints the command line, without the key, so what the menu did can be pasted into a script. `q` goes back, Ctrl-C cancels.
+
+**Commands.** A project is given as its id or as `Customer/Project` by name.
+
+```powershell
+gata-in documents upload --customer "Peterbilt Trucks" --project "Service Manuals" --files "C:/gata/docs/*.pdf"
+gata-in documents upload --set peterbilt --dry-run          # an [uploads.peterbilt] set in the config file
+gata-in pipeline watch --project "Peterbilt Trucks/Service Manuals"
+gata-in runs status <run-id>
+gata-in runs retrigger <run-id> --wait
+gata-in runs refresh <run-id> --from-step 320 --mode FAILED --wait
+gata-in pipeline fill-gaps --project "Peterbilt Trucks/Service Manuals" --step 600 --wait
+gata-in questions preview --project "Peterbilt Trucks/Service Manuals" --per-kind 6 --out question-review.md
+gata-in search evaluate --set eval.yaml --out-dir evaluations
+gata-in llm replay --project "Peterbilt Trucks/Service Manuals" --kind TRUNCATED --server http://localhost:8080/v1 --model qwen3-14b
+gata-in keys new-api-key
+gata-in keys new-release-key --name release-signing-2027
+```
+
+Each command's `--help` lists its options. Exit codes: 0 success, 1 a refused or failed request or run, 2 a usage or settings error, 130 interrupted. `--wait` prints a line when a run's step changes, keeps waiting through a GATA restart until `--timeout-minutes`, and Ctrl-C stops only the waiting: the requested runs go on.
+
+The tool's tests run from `scripts/gata-in` with `py -m unittest`, against a fake GATA-IN in the test process.

@@ -236,7 +236,7 @@ A chunk absent from a list gets nothing from it. `w_question` is `gata.search.qu
 
 Each hit reports its rank in each list and, when the question list ranked it, the question that matched. Reranking and expanding hits to neighbors or whole sections by `ordinal` and `section_no` are for the retrieval application; they are made per request and need no re-ingestion.
 
-**Evaluation.** `POST /api/v1/search/evaluate` scores a question set (questions with the pages, sections, or text that answer them) by hit rate at 1, 3, 5, 10 and k and by MRR, for every mode, question weight, and question count of its grid. `scripts/evaluate-search.ps1` runs a set and saves the report with a summary table.
+**Evaluation.** `POST /api/v1/search/evaluate` scores a question set (questions with the pages, sections, or text that answer them) by hit rate at 1, 3, 5, 10 and k and by MRR, for every mode, question weight, and question count of its grid. `gata-in search evaluate` runs a set and saves the report with a summary table.
 
 ## Releases to GATA-CHAT
 

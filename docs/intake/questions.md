@@ -1,8 +1,8 @@
 # Hypothetical questions (HyPE)
 
-How GATA generates the questions a technician would ask of each chunk (step 60, `q_and_a`), embeds them next to the chunk (step 70), and uses them in search. Package `net.peaxy.gata.intake.questions`; search in `net.peaxy.gata.intake.search`, with fusion in `net.peaxy.gata.core.search`.
+How GATA generates the questions a technician would ask of each chunk (step 600, `questions`), embeds them next to the chunk (step 700), and uses them in search. Package `net.peaxy.gata.intake.questions`; search in `net.peaxy.gata.intake.search`, with fusion in `net.peaxy.gata.core.search`.
 
-A user's question and a passage from a manual are written differently, and embedding models cluster text by form as well as meaning. A question therefore lands closer to other questions than to the passage that answers it. Step 60 has the chat model write questions that each chunk answers. Step 70 embeds them as `QUESTION` variants of the chunk, so a query is also matched question to question. All the work happens at intake: GATA-CHAT still embeds one query and makes no LLM call.
+A user's question and a passage from a manual are written differently, and embedding models cluster text by form as well as meaning. A question therefore lands closer to other questions than to the passage that answers it. Step 600 has the chat model write questions that each chunk answers. Step 700 embeds them as `QUESTION` variants of the chunk, so a query is also matched question to question. All the work happens at intake: GATA-CHAT still embeds one query and makes no LLM call.
 
 Background: HyPE (Vake, Vičič, Tošić, IEEE Access 2025) indexes only generated questions; QuOTE (arXiv 2502.10976) stores them next to their chunks, deduplicates hits by chunk, and found about 10–15 questions per chunk to work best. Gains are largest for questions about one fact or procedure, small where queries share many words with the text, and mixed for multi-hop questions. GATA keeps the content vectors and fuses the two retrievals with a weight, so the evaluation set decides how much questions count.
 
@@ -24,7 +24,7 @@ Background: HyPE (Vake, Vičič, Tošić, IEEE Access 2025) indexes only generat
 | | `maxQuestions` | Only questions with `question_no ≤ N` are searched, 1 to 20 (default all); shows what a release with N questions per chunk finds |
 | Release export | `maxQuestionsPerChunk` | Questions per chunk the release carries (`question_no ≤ N`) |
 
-**Why the count is split.** Intake runs once; its releases may go to a tablet and to a cloud deployment. Step 60 generates the larger number and each release carries the first N: 5 for a tablet, where the index must stay small, 10 elsewhere. The prompt asks for the most likely questions first, so the first 5 are the best 5. Raising a count later regenerates the sets it applies to; lowering it trims them.
+**Why the count is split.** Intake runs once; its releases may go to a tablet and to a cloud deployment. Step 600 generates the larger number and each release carries the first N: 5 for a tablet, where the index must stay small, 10 elsewhere. The prompt asks for the most likely questions first, so the first 5 are the best 5. Raising a count later regenerates the sets it applies to; lowering it trims them.
 
 ### Counts
 
@@ -57,23 +57,23 @@ DELETE /api/v1/projects/{projectId}/question-settings   back to the defaults
 
 The PUT replaces every field: a field left out or null is not set and falls back to the default. Every problem in a request is listed in one 400. The settings are a resource of their own, not fields of the ingestion settings PUT, for the same reason as the question profile below.
 
-**Recorded on the run.** Step 60 records the resolved settings in `gata_ingestion_runs.question_settings` on its first execution and keeps them through retries and `FAILED` refreshes, so a run's counts do not change under it. A `STALE` or `ALL` refresh from step 60 resolves them again: changing a project's counts and refreshing the project from step 60 applies them, trimming sets that are now too long without a model call and regenerating those that are too short.
+**Recorded on the run.** Step 600 records the resolved settings in `gata_ingestion_runs.question_settings` on its first execution and keeps them through retries and `FAILED` refreshes, so a run's counts do not change under it. A `STALE` or `ALL` refresh from step 600 resolves them again: changing a project's counts and refreshing the project from step 600 applies them, trimming sets that are now too long without a model call and regenerating those that are too short.
 
-## Generation (step 60)
+## Generation (step 600)
 
-`QuestionStepHandler` reads the run's chunks from step 30 and its question settings (see *Counts*). What to delete, trim, keep, and make is decided by `QuestionPlan`, without the database or the model; the handler carries it out. A chunk's count is its kind's count, and every rule below compares a chunk with its own count.
+`QuestionStepHandler` reads the run's chunks from step 400 and its question settings (see *Counts*). What to delete, trim, keep, and make is decided by `QuestionPlan`, without the database or the model; the handler carries it out. A chunk's count is its kind's count, and every rule below compares a chunk with its own count.
 
 1. **Off.** With `perChunk` 0, or no selected kind with a count above 0, it deletes the run's question sets and returns done. The step stays in every step list; turning it on is a settings change.
-2. **Audience.** The run records its question profile in `gata_ingestion_runs.question_profile_id` on its first execution and keeps it through retries and `FAILED` refreshes, so one document is written for one audience. A `STALE` or `ALL` refresh takes the project's current profile: selecting another profile and refreshing from step 60 is how a run changes audience.
+2. **Audience.** The run records its question profile in `gata_ingestion_runs.question_profile_id` on its first execution and keeps it through retries and `FAILED` refreshes, so one document is written for one audience. A `STALE` or `ALL` refresh takes the project's current profile: selecting another profile and refreshing from step 600 is how a run changes audience.
 3. **Selection.** Chunks whose kind has a count above 0 and whose text has at least `minTokens` tokens. Sets of chunks no longer selected are deleted.
 4. **Redo.** A selected chunk's set is deleted and made again when it `FAILED` (failed sets are retried on every execution, as image and table descriptions are), when the refresh says so (`STALE`: another model or prompt version; `ALL`: written before the refresh was requested), or when it was asked for fewer questions than its count.
 5. **Trim.** A `DONE` set asked for more than its count keeps its first that-many questions, and records the count as asked for, so raising the count later regenerates it.
-6. **Reuse.** A chunk without a set gets a copy of the set of an earlier chunk of the same document with the same `embed_sha256`, model, and prompt version, when that set is `DONE` and was asked for at least the chunk's count. That many questions are copied, and `reused_from` names the source. A re-run of an unchanged document makes no chat calls. Chunks are rewritten by every step 30 attempt, so a refresh from step 30 or earlier finds sets only in earlier runs of the document, not in its own.
+6. **Reuse.** A chunk without a set gets a copy of the set of an earlier chunk of the same document with the same `embed_sha256`, model, and prompt version, when that set is `DONE` and was asked for at least the chunk's count. That many questions are copied, and `reused_from` names the source. A re-run of an unchanged document makes no chat calls. Chunks are rewritten by every step 400 attempt, so a refresh from step 400 or earlier finds sets only in earlier runs of the document, not in its own.
 7. **Generate.** The remaining chunks, each asking for its count, on virtual threads behind the generator's fair semaphore of `max-concurrent-calls` permits. Each set is written in one transaction as it returns: the set row and its questions, replacing any earlier set of the chunk.
 
 Deleting a question, by any of these paths or by deleting its chunk, deletes its `QUESTION` vectors in every space through the trigger `gata_chunk_questions_drop_vector`, so no vector outlives the question it was made from.
 
-**Errors.** A chat server that is down stops the step with Retry; finished sets stay. An unusable answer (cut off twice, invalid JSON, no usable question) is stored as a `FAILED` set with its time and tokens, and the step continues: the chunk is still found by its content. A run without a recorded extraction profile fails.
+**Errors.** A chat server that is down stops the step with Retry; finished sets stay. An unusable answer (cut off twice, invalid JSON, no usable question) or a timed-out call is stored as a `FAILED` set with its time and tokens, each failed call is recorded in `gata_llm_failures` (`claude/step-outcomes.md`), and the step continues: the chunk is still found by its content. `gata.llm.items.max-consecutive-timeouts` chunks in a row timing out is a server problem and stops the step with Retry. A run without a recorded extraction profile fails.
 
 **Progress and details.** One progress item per generated chunk. Details: extraction and question profile, model, prompt version, the count per kind, `minTokens`, where each setting came from (family, project, default, or recorded on the run), chunks, selected, skipped by kind and by length, generated, failed, reused, kept, trimmed, redone (failed, refresh, too few), deleted unselected, questions stored, output tokens, model time, duration.
 
@@ -148,7 +148,7 @@ Schema, built per call because `maxItems` is the requested count:
 }
 ```
 
-The prompt version is `PromptVersion.of(SYSTEM_PROMPT, EXAMPLES, USER_PROMPT, schemaWithoutCount, audience, examples)`. Selecting another question profile, or another version of it, changes the prompt version, so a `STALE` refresh from step 60 regenerates exactly the sets written with a different audience. The count is stored on the set, so changing a count is not a prompt change.
+The prompt version is `PromptVersion.of(SYSTEM_PROMPT, EXAMPLES, USER_PROMPT, schemaWithoutCount, audience, examples)`. Selecting another question profile, or another version of it, changes the prompt version, so a `STALE` refresh from step 600 regenerates exactly the sets written with a different audience. The count is stored on the set, so changing a count is not a prompt change.
 
 ### Question profiles
 
@@ -223,7 +223,7 @@ public record QuestionProfile(String name, String description, String audience, 
 
 **Storage.** `gata_question_profiles` has the columns of `gata_extraction_profiles`: `id` (UUIDv7, a version), `customer_id` (null for built-ins), `name`, `version`, `description`, `source` (the YAML as submitted, comments included), `definition` (parsed, JSONB), `sha256` of the source, `builtin`, `created`. Rows are never changed; saving changed YAML under an existing name adds the next version, and saving the same YAML again returns the existing version. Built-ins are loaded from the classpath (`question-profiles/*.yaml`) at startup.
 
-The project's choice is `question_profile_id` in `gata_project_ingestion_settings`: a profile version, so a later edit of the profile does not change the project until it is selected. Null means `gata.questions.default-profile`. Step 60 records the version it uses on the run (see *Generation*), and each set records it too.
+The project's choice is `question_profile_id` in `gata_project_ingestion_settings`: a profile version, so a later edit of the profile does not change the project until it is selected. Null means `gata.questions.default-profile`. Step 600 records the version it uses on the run (see *Generation*), and each set records it too.
 
 **API**, matching the extraction profile endpoints:
 
@@ -274,11 +274,11 @@ One row per chunk that was given questions.
 | `question` | The question |
 | `question_sha256` | SHA-256 of `question`, for vector reuse |
 
-Primary key `(chunk_id, question_no)`. Deleting a chunk deletes its set and questions; step 60 deletes the matching `QUESTION` vectors itself, because a vector row references the chunk, not the question.
+Primary key `(chunk_id, question_no)`. Deleting a chunk deletes its set and questions; step 600 deletes the matching `QUESTION` vectors itself, because a vector row references the chunk, not the question.
 
 ### Model
 
-Questions are written by the configured chat model (`gata.llm.chat`, `gemma-4-31B-it-Q3_K_M`), the one that writes table descriptions. Writing questions about a passage of a few hundred tokens is reading and following instructions, not long reasoning, and a second model would compete with the chat, vision, and embedding models for the same GPU. Each set records its model and prompt version, so another model is a configuration change followed by a `STALE` refresh from step 60.
+Questions are written by the configured chat model (`gata.llm.chat`, `gemma-4-31B-it-Q3_K_M`), the one that writes table descriptions. Writing questions about a passage of a few hundred tokens is reading and following instructions, not long reasoning, and a second model would compete with the chat, vision, and embedding models for the same GPU. Each set records its model and prompt version, so another model is a configuration change followed by a `STALE` refresh from step 600.
 
 ### Preview
 
@@ -288,23 +288,23 @@ POST /api/v1/chunks/{chunkId}/question-preview?perChunk=10     YAML body: an uns
 GET  /api/v1/projects/{projectId}/question-preview/sample?perKind=6
 ```
 
-The first two return the questions the current model writes for the chunk, with the model, prompt version, time, prompt and output tokens, and the length of the model's reasoning, and store nothing. Without `profileId` the GET uses the project's selected profile; without `perChunk`, the count step 60 would ask for the chunk's kind, resolved from the run's extraction profile and the project's current settings. Each response also says whether step 60 would generate for the chunk and, if not, why (questions off, kind not selected or counted 0, text below `minTokens`), with the settings and where each comes from. The sample returns up to `perKind` random active chunks of each kind, because a plain random sample of a manual is mostly text and table rows.
+The first two return the questions the current model writes for the chunk, with the model, prompt version, time, prompt and output tokens, and the length of the model's reasoning, and store nothing. Without `profileId` the GET uses the project's selected profile; without `perChunk`, the count step 600 would ask for the chunk's kind, resolved from the run's extraction profile and the project's current settings. Each response also says (`questionStep`) whether step 600 would generate for the chunk and, if not, why (questions off, kind not selected or counted 0, text below `minTokens`), with the settings and where each comes from. The sample returns up to `perKind` random active chunks of each kind, because a plain random sample of a manual is mostly text and table rows.
 
-`scripts/preview-questions.ps1` previews a sample and writes the chunks, their passages, and their questions to a Markdown file with a checkbox per question, and the average time and output tokens per chunk. This is how a profile is tuned and a model judged before a collection is processed: try a draft on a few chunks with the POST, save the one that reads right, and select it.
+`gata-in questions preview --project <id or Customer/Project>` previews a sample and writes the chunks, their passages, and their questions to a Markdown file with a checkbox per question, and the average time and output tokens per chunk. This is how a profile is tuned and a model judged before a collection is processed: try a draft on a few chunks with the POST, save the one that reads right, and select it.
 
 ### Adding questions to finished runs
 
-A run that finished with step 60 off is caught up with a refresh:
+A run that finished with step 600 off is caught up with a refresh:
 
 ```
-POST /api/v1/runs/{runId}/refresh?fromStep=60&mode=STALE
+POST /api/v1/runs/{runId}/refresh?fromStep=600&mode=STALE
 ```
 
-The refresh runs steps 60, 70, and 100 again. Step 60 generates sets only for chunks that have none. Step 70 keeps every content vector and embeds only the new questions. The run stays the document's active run throughout, so its chunks stay searchable, and each question vector is searchable as soon as it is stored. The resolved settings must have a count above 0 for some kind when the refresh runs.
+The refresh runs steps 600, 700, and 1000 again. Step 600 generates sets only for chunks that have none. Step 700 keeps every content vector and embeds only the new questions. The run stays the document's active run throughout, so its chunks stay searchable, and each question vector is searchable as soon as it is stored. The resolved settings must have a count above 0 for some kind when the refresh runs.
 
-`POST /api/v1/projects/{projectId}/refresh?fromStep=60&mode=STALE` requests the refresh for the active run of every document in the project, so a collection gets its questions without a call per run. Each run is requested on its own, with the same checks as the single-run refresh. A document is skipped, with its reason, when it has no completed run yet, when its run is not `DONE` or `FAILED`, or when its document type's step list lacks `fromStep`; the other runs go ahead. The call answers 202 with the project, step, mode, the number of documents, the runs requested (run, document, file name) and the documents skipped (document, file name, run or null, reason). It answers 404 for an unknown or deleted project and 400 for `mode=NONE` or a step at or before parsing; `fromStep` has no default. Repeating the call later picks up the runs that were skipped as busy. The worker then processes the requested runs like any pending run, so a large project takes as long as its question generation does (hours per manual with a 31B model on one GPU).
+`POST /api/v1/projects/{projectId}/refresh?fromStep=600&mode=STALE` requests the refresh for the active run of every document in the project, so a collection gets its questions without a call per run. Each run is requested on its own, with the same checks as the single-run refresh. A document is skipped, with its reason, when it has no completed run yet, when its run is not `DONE` or `FAILED`, or when its document type's step list lacks `fromStep`; the other runs go ahead. The call answers 202 with the project, step, mode, the number of documents, the runs requested (run, document, file name) and the documents skipped (document, file name, run or null, reason). It answers 404 for an unknown or deleted project and 400 for `mode=NONE` or a step at or before parsing; `fromStep` has no default. Repeating the call later picks up the runs that were skipped as busy. The worker then processes the requested runs like any pending run, so a large project takes as long as its question generation does (hours per manual with a 31B model on one GPU).
 
-## Embeddings (step 70)
+## Embeddings (step 700)
 
 `EmbeddingStepHandler` embeds questions with the chunks: pending rows are content vectors and question vectors that do not exist yet.
 
@@ -414,7 +414,7 @@ Each question of the set is retrieved once. The query is embedded once, content 
 
 The report has one summary per setting (hit rate at 1, 3, 5, 10 and k, MRR, questions missed), and for each question the rank of its first relevant chunk and the top 3 hits per setting, each with the generated question that matched it. The context records the grid, k, `rrfK`, the space, the query instruction hashes, and the chunker versions.
 
-`scripts/evaluate-search.ps1 -Set <file>` posts a set and saves `<date>-<name>.json` with the full report and `<date>-<name>.md` with a table of settings by MRR, each against its mode's weight 0, and the questions whose rank differs between the best question setting and content only, with the question that matched.
+`gata-in search evaluate --set <file>` posts a set and saves `<date>-<name>.json` with the full report and `<date>-<name>.md` with a table of settings by MRR, each against its mode's weight 0, and the questions whose rank differs between the best question setting and content only, with the question that matched.
 
 ## Releases to GATA-CHAT
 
@@ -422,7 +422,7 @@ A release carries `gata_chunk_questions` and the `QUESTION` vectors with `questi
 
 ## Open points
 
-- **Question filtering.** Every question and its chunk have vectors, so a question whose cosine to its own chunk falls below a threshold could be dropped at step 70 as one the chunk does not answer. Measured against the evaluation set before it is used.
+- **Question filtering.** Every question and its chunk have vectors, so a question whose cosine to its own chunk falls below a threshold could be dropped at step 700 as one the chunk does not answer. Measured against the evaluation set before it is used.
 - **Near-duplicates.** Questions of one chunk that are nearly identical in embedding space could be pruned to keep the index smaller.
 - **Header with the question.** Embedding the question after the chunk's document line could help questions that name the system only loosely; the prompt's rule to name the equipment is meant to make that unnecessary.
-- **Summaries.** Step 50's section and chapter summary chunks can get questions through `kinds` once they exist.
+- **Summaries.** Section and chapter summary chunks can get questions through `kinds` once they exist.

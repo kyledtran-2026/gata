@@ -13,9 +13,15 @@ CLEAN_ENV = {k: v for k, v in os.environ.items()
              if k not in ("GATA_BASE_URL", "GATA_API_KEY", "GATA_PROFILE", "GATA_IN_CONFIG")}
 
 
+# No config file from the machine running the tests: not the checkout's scripts/gata-in.toml, not
+# the user's own. A test that wants one sets GATA_IN_CONFIG.
+NO_FILES = {"XDG_CONFIG_HOME": "/nonexistent", "APPDATA": "/nonexistent"}
+
+
 def run(argv, env=None):
     out, err = io.StringIO(), io.StringIO()
-    with mock.patch.dict(os.environ, {**CLEAN_ENV, **(env or {})}, clear=True), \
+    with mock.patch.dict(os.environ, {**CLEAN_ENV, **NO_FILES, **(env or {})}, clear=True), \
+            mock.patch("gata_in.config.REPO_CONFIG", Path("/nonexistent/gata-in.toml")), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             code = main(argv)
@@ -52,7 +58,7 @@ class ConfigShowTest(unittest.TestCase):
         self.assertIn("gpk_…ef", out)
         self.assertNotIn("0123456789", out)
         self.assertIn("env GATA_API_KEY", out)
-        self.assertIn("not found; built-in defaults apply", out)
+        self.assertIn("built-in defaults apply", out)
 
     def test_bad_profile_exits_2(self):
         code, _, err = run(["config", "show", "--profile", "nope"],
