@@ -1,5 +1,8 @@
 package net.peaxy.gata.intake.extraction.structure;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
+
 import java.util.List;
 
 /**
@@ -24,34 +27,85 @@ public record SplitWord(String form, String joined, Decision decision, Rule rule
         elementIndexes = List.copyOf(elementIndexes);
     }
 
-    public enum Decision {
-        /** A word broken at a line end: the hyphen is removed. */
-        JOIN,
-        /** A hyphenated word of the document's own: left as printed. */
-        KEEP,
-        /** The document alone cannot tell: left as printed, for a later decision. */
-        UNDECIDED
+    /**
+     * What step 400 did with a form (gata_run_split_words.decision). A project's own decision holds
+     * JOIN or KEEP only: {@link SplitWordDecision}.
+     */
+    @Catalogued(name = "splitDecision", description = "What step 400 did with a hyphenated word form.",
+            columns = "gata_run_split_words.decision")
+    public enum Decision implements CodedValue {
+
+        JOIN("Join",
+                "A word broken at a line end: the hyphen and the space after it are removed in chunk text."),
+        KEEP("Keep",
+                "A hyphenated word of the document's own: left as printed."),
+        UNDECIDED("Undecided",
+                "The document alone cannot tell: left as printed until the project decides the form.");
+
+        private final String label;
+        private final String description;
+
+        Decision(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
-    public enum Rule {
-        /** The joined word appears elsewhere at least as often as the hyphenated form. JOIN. */
-        VOCABULARY,
-        /** The joined word appears, but the hyphenated form is more common: the author's spelling. KEEP. */
-        HYPHENATED_MORE_COMMON,
-        /** The joined word never appears and the hyphenated form recurs: a compound ("TIE-DOWN"). KEEP. */
-        RECURRING_COMPOUND,
-        /**
-         * The first part is a prefix that also forms real hyphenated words ("re-cover" is not
-         * "recover"), so vocabulary alone does not decide. UNDECIDED.
-         */
-        PREFIX,
-        /** Neither the joined word nor more than a few hyphenated occurrences. UNDECIDED. */
-        UNSEEN,
-        /**
-         * The project has a decision for the form (gata_split_word_decisions), by the chat model or a
-         * reviewer; it takes precedence over the rules above. JOIN or KEEP.
-         */
-        DECIDED
+    /** Why a form got its decision (gata_run_split_words.rule). */
+    @Catalogued(name = "splitRule", description = "Why step 400 decided a hyphenated word form as it did.",
+            columns = "gata_run_split_words.rule")
+    public enum Rule implements CodedValue {
+
+        VOCABULARY("Vocabulary",
+                "The joined word appears in the document at least as often as the hyphenated form: JOIN."),
+        HYPHENATED_MORE_COMMON("Hyphen more common",
+                "The joined word appears, but less often than the hyphenated form: the author's spelling, KEEP."),
+        RECURRING_COMPOUND("Recurring compound",
+                "The joined word never appears and the form recurs three or more times: a compound such as TIE-DOWN, KEEP."),
+        PREFIX("Prefix",
+                "The first part is a prefix such as re- or pre-, whose joined spelling may be another word: UNDECIDED."),
+        UNSEEN("Unseen",
+                "The form is rare and the joined word never appears: UNDECIDED."),
+        DECIDED("Project decision",
+                "The project's decision for the form, by the chat model or a reviewer, applied before the rules: JOIN or KEEP.");
+
+        private final String label;
+        private final String description;
+
+        Rule(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     public String key() {

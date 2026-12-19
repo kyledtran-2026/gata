@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.chunking.SplitWordDecisionService.DecideResult;
 import net.peaxy.gata.intake.chunking.SplitWordRepository.ProjectRow;
 import net.peaxy.gata.intake.chunking.SplitWordRepository.RunRow;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
+import net.peaxy.gata.intake.extraction.structure.SplitWordDecision;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.security.Level;
 import net.peaxy.gata.intake.security.access.Access;
@@ -34,7 +35,7 @@ import java.util.UUID;
  * active runs), and the project's decisions for the forms the vocabulary could not decide.
  *
  * <p>Decisions take effect the next time step 400 runs for a document, for example with
- * {@code POST /projects/{projectId}/refresh?fromStep=30&mode=STALE}.
+ * {@code POST /projects/{projectId}/refresh?fromStep=chunk&mode=STALE}.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -97,11 +98,7 @@ public class SplitWordController {
     @PutMapping("/projects/{projectId}/split-word-decisions/{formKey}")
     public DecisionRow review(@PathVariable UUID projectId, @PathVariable String formKey,
                               @RequestBody ReviewRequest request) {
-        String value = decision(request.decision());
-        if (value == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "decision is required: JOIN or KEEP");
-        }
-        return decisions.review(projectId, formKey, SplitWord.Decision.valueOf(value));
+        return decisions.review(projectId, formKey, projectDecision(request.decision()));
     }
 
     /** Removes a decision, so the form goes back to the rules (and is asked again by the next decide). */
@@ -125,14 +122,31 @@ public class SplitWordController {
         return limit;
     }
 
+    /** A filter on what step 400 did: the code of a {@link SplitWord.Decision}, or null for every form. */
     private static @Nullable String decision(@Nullable String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
         try {
-            return SplitWord.Decision.valueOf(value.strip().toUpperCase(Locale.ROOT)).name();
+            return SplitWord.Decision.valueOf(value.strip().toUpperCase(Locale.ROOT)).code();
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "decision must be JOIN, KEEP, or UNDECIDED");
+        }
+    }
+
+    /**
+     * A reviewer's decision: JOIN or KEEP. UNDECIDED is refused like any unknown value; a form is left
+     * to the rules by deleting its decision.
+     */
+    static SplitWordDecision projectDecision(@Nullable String value) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "decision is required: JOIN or KEEP");
+        }
+        try {
+            return SplitWordDecision.valueOf(value.strip().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "decision must be JOIN or KEEP; DELETE the decision to leave the form to the rules");
         }
     }
 }

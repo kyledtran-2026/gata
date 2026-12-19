@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.context;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.chunking.ChunkText;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import org.jspecify.annotations.Nullable;
@@ -30,7 +31,7 @@ import java.util.UUID;
 public final class ContextPlan {
 
     /** A chunk's stored context row. */
-    public record Stored(String baseHeader, String status, @Nullable String context, @Nullable String model,
+    public record Stored(String baseHeader, GenerationStatus status, @Nullable String context, @Nullable String model,
                          @Nullable String promptVersion, @Nullable Instant created) {
     }
 
@@ -74,7 +75,7 @@ public final class ContextPlan {
                 continue;
             }
             selected++;
-            if (s != null && "DONE".equals(s.status())
+            if (s != null && s.status() == GenerationStatus.DONE
                     && !refresh.redo(s.model(), s.promptVersion(), s.created(), model, promptVersion)) {
                 keep.add(c);
                 continue;

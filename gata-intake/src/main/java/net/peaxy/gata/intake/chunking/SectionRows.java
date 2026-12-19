@@ -32,6 +32,7 @@ public final class SectionRows {
      *
      * @param sectionNo         index in {@code sections()}, as {@code gata_chunks.section_no}; 0 is the root
      * @param parentNo          the parent's section number; null for the root
+     * @param kind              the section's {@code SectionKind} code
      * @param heading           as quoted: "6-4.3 Platform Maintenance Extension", "APPENDIX K ..."
      * @param path              breadcrumb, as {@code gata_chunks.section_path}; empty for the root
      * @param chunks            chunks with this section number
@@ -96,7 +97,7 @@ public final class SectionRows {
             SectionPath p = paths.get(i);
             Section s = p.section();
             Integer parent = i == 0 ? null : p.ancestors().isEmpty() ? Integer.valueOf(0) : numbers.get(p.ancestors().getLast());
-            rows.add(new Row(i, parent, s.kind().name(), s.number(), s.title(), i == 0 ? "" : s.heading(),
+            rows.add(new Row(i, parent, s.kind().code(), s.number(), s.title(), i == 0 ? "" : s.heading(),
                     i == 0 ? "" : p.breadcrumb(), s.depth(), s.synthetic(), count[i], value(first[i]), value(last[i]),
                     value(subFirst[i]), value(subLast[i]), value(firstPage[i]), value(lastPage[i])));
         }

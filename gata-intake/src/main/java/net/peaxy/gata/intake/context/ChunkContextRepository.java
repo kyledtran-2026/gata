@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.context;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
@@ -27,6 +28,10 @@ import java.util.function.ToIntFunction;
  *
  * <p>A FAILED line has its failed model calls in gata_llm_failures, written and deleted with the
  * line in the same transaction: a DONE line or a removed line takes them away.
+ *
+ * <p>The status is a {@link GenerationStatus}, bound by its code. The literals in the SQL below
+ * ({@code 'DONE'}, {@code 'FAILED'}) are the same codes written out, because they are part of the
+ * statement text rather than parameters.
  */
 @Repository
 public class ChunkContextRepository {
@@ -60,7 +65,7 @@ public class ChunkContextRepository {
                     String status = rs.getString("status");
                     OffsetDateTime created = rs.getObject("created", OffsetDateTime.class);
                     ContextPlan.Stored stored = status == null ? null : new ContextPlan.Stored(rs.getString("base_header"),
-                            status, rs.getString("context"), rs.getString("model"), rs.getString("prompt_version"),
+                            GenerationStatus.valueOf(status), rs.getString("context"), rs.getString("model"), rs.getString("prompt_version"),
                             created == null ? null : created.toInstant());
                     String text = rs.getString("text");
                     return new ContextPlan.Chunk(rs.getObject("id", UUID.class), rs.getInt("ordinal"),
@@ -116,7 +121,8 @@ public class ChunkContextRepository {
      * @return whether the chunk's header changed (and its CONTENT vectors were deleted)
      */
     @Transactional
-    public boolean store(UUID runId, ContextPlan.Todo todo, String status, @Nullable String context, String model,
+    public boolean store(UUID runId, ContextPlan.Todo todo, GenerationStatus status, @Nullable String context,
+                         String model,
                          String promptVersion, @Nullable String error, @Nullable UUID reusedFrom, long durationMs,
                          @Nullable Integer outputTokens, String header, String embedSha256, int headerTokens,
                          ItemRef item, List<FailedCall> failedCalls) {
@@ -136,7 +142,7 @@ public class ChunkContextRepository {
                 .param("runId", runId)
                 .param("baseHeader", todo.baseHeader())
                 .param("baseSha", todo.baseSha256())
-                .param("status", status)
+                .param("status", status.code())
                 .param("context", context)
                 .param("model", model)
                 .param("promptVersion", promptVersion)
@@ -145,7 +151,7 @@ public class ChunkContextRepository {
                 .param("durationMs", durationMs)
                 .param("outputTokens", outputTokens)
                 .update();
-        if ("FAILED".equals(status)) {
+        if (status == GenerationStatus.FAILED) {
             failures.replace(runId, ChunkContextStepHandler.STEP, item, promptVersion, failedCalls);
         } else {
             failures.clear(runId, ChunkContextStepHandler.STEP, item.key());

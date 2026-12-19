@@ -3,7 +3,7 @@ package net.peaxy.gata.intake.chunking;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.chunking.SplitWordDecisionRepository.DecisionRow;
 import net.peaxy.gata.intake.chunking.SplitWordDecisionRepository.OpenForm;
-import net.peaxy.gata.intake.extraction.structure.SplitWord;
+import net.peaxy.gata.intake.extraction.structure.SplitWordDecision;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -107,7 +107,7 @@ public class SplitWordDecisionService {
                 if (broken == null) {
                     continue;
                 }
-                SplitWord.Decision decision = broken ? SplitWord.Decision.JOIN : SplitWord.Decision.KEEP;
+                SplitWordDecision decision = broken ? SplitWordDecision.JOIN : SplitWordDecision.KEEP;
                 if (repository.insertModel(projectId, batch.get(item.id() - 1), decision, judge.model(),
                         SplitWordPrompt.VERSION)) {
                     if (broken) {
@@ -147,15 +147,12 @@ public class SplitWordDecisionService {
 
     /**
      * A reviewer's decision on any form, including one the vocabulary decided or one not printed in
-     * the project yet (its display form is then the key).
+     * the project yet (its display form is then the key). Leaving a form to the rules is a DELETE of
+     * its decision, which is why a decision is only ever JOIN or KEEP.
      */
-    public DecisionRow review(UUID projectId, String formKey, SplitWord.Decision decision) {
+    public DecisionRow review(UUID projectId, String formKey, SplitWordDecision decision) {
         requireProject(projectId);
         String key = formKey(formKey);
-        if (decision == SplitWord.Decision.UNDECIDED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "decision must be JOIN or KEEP; DELETE the decision to leave the form to the rules");
-        }
         OpenForm seen = repository.seen(projectId, key).orElse(new OpenForm(key, key, key.replace("-", ""), 0, 0));
         return repository.upsertReviewer(projectId, key, seen.form(), seen.joined(), decision);
     }

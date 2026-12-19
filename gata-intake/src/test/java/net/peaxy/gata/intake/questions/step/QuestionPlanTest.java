@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import net.peaxy.gata.intake.questions.step.QuestionPlan.Candidate;
@@ -74,8 +75,8 @@ class QuestionPlanTest {
     @Test
     void staleRedoesSetsOfAnotherPromptVersionOrModel() {
         Map<UUID, StoredSet> sets = Map.of(
-                text.chunkId(), new StoredSet(text.chunkId(), true, 10, MODEL, "otherprompt1", BEFORE),
-                figure.chunkId(), new StoredSet(figure.chunkId(), true, 10, "gemma-4-12b", PROMPT, BEFORE));
+                text.chunkId(), new StoredSet(text.chunkId(), GenerationStatus.DONE, 10, MODEL, "otherprompt1", BEFORE),
+                figure.chunkId(), new StoredSet(figure.chunkId(), GenerationStatus.DONE, 10, "gemma-4-12b", PROMPT, BEFORE));
         Candidate current = candidate(5, ChunkKind.TEXT, 100);
         Map<UUID, StoredSet> all = new HashMap<>(sets);
         all.put(current.chunkId(), done(current, 10, BEFORE));
@@ -90,7 +91,7 @@ class QuestionPlanTest {
     @Test
     void withoutARefreshAStaleSetIsKept() {
         QuestionPlan plan = plan(List.of(text),
-                Map.of(text.chunkId(), new StoredSet(text.chunkId(), true, 10, MODEL, "otherprompt1", BEFORE)),
+                Map.of(text.chunkId(), new StoredSet(text.chunkId(), GenerationStatus.DONE, 10, MODEL, "otherprompt1", BEFORE)),
                 Refresh.NONE);
 
         assertThat(plan.missing()).isEmpty();
@@ -164,10 +165,10 @@ class QuestionPlanTest {
     }
 
     private static StoredSet done(Candidate c, int requested, Instant created) {
-        return new StoredSet(c.chunkId(), true, requested, MODEL, PROMPT, created);
+        return new StoredSet(c.chunkId(), GenerationStatus.DONE, requested, MODEL, PROMPT, created);
     }
 
     private static StoredSet failed(Candidate c) {
-        return new StoredSet(c.chunkId(), false, 10, MODEL, PROMPT, BEFORE);
+        return new StoredSet(c.chunkId(), GenerationStatus.FAILED, 10, MODEL, PROMPT, BEFORE);
     }
 }

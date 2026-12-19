@@ -24,7 +24,7 @@ import java.util.UUID;
 @Repository
 public class SplitWordRepository {
 
-    /** A run's form as stored. */
+    /** A run's form as stored; decision and rule are the codes of {@link SplitWord.Decision} and {@link SplitWord.Rule}. */
     public record RunRow(String form, String joined, String decision, String rule, int occurrences, int joinedCount,
                          List<Integer> elementIndexes) {
     }
@@ -101,7 +101,8 @@ public class SplitWordRepository {
 
     /**
      * Forms over the active runs of a project, most frequent first. With a decision, only forms that
-     * at least one document decided that way; UNDECIDED lists what step 1b of the plan must decide.
+     * at least one document decided that way; UNDECIDED lists the forms the chat model or a reviewer
+     * can decide for the project.
      */
     public List<ProjectRow> forProject(UUID projectId, @Nullable String decision, int limit) {
         return jdbc.sql("""
@@ -134,8 +135,8 @@ public class SplitWordRepository {
         m.put("form_key", w.key());
         m.put("form", w.form());
         m.put("joined", w.joined());
-        m.put("decision", w.decision().name());
-        m.put("rule", w.rule().name());
+        m.put("decision", w.decision().code());
+        m.put("rule", w.rule().code());
         m.put("occurrences", w.occurrences());
         m.put("joined_count", w.joinedCount());
         m.put("element_indexes", w.elementIndexes());

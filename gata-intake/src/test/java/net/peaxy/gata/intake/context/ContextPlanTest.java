@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.context;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
 import net.peaxy.gata.intake.chunking.ChunkText;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +33,7 @@ class ContextPlanTest {
     }
 
     private static ContextPlan.Stored done(String model, String version, Instant created) {
-        return new ContextPlan.Stored("SG818 Manual\nCHAPTER 6 > 6-4.3 PME Installation", "DONE",
+        return new ContextPlan.Stored("SG818 Manual\nCHAPTER 6 > 6-4.3 PME Installation", GenerationStatus.DONE,
                 "Steps of installing the PME.", model, version, created);
     }
 
@@ -70,7 +71,7 @@ class ContextPlanTest {
 
     @Test
     void aFailedLineIsTriedAgainOnTheBaseHeader() {
-        ContextPlan.Stored failed = new ContextPlan.Stored("BASE HEADER", "FAILED", null, MODEL, VERSION, WRITTEN);
+        ContextPlan.Stored failed = new ContextPlan.Stored("BASE HEADER", GenerationStatus.FAILED, null, MODEL, VERSION, WRITTEN);
         ContextPlan.Todo t = ContextPlan.of(List.of(chunk(1, 3, ChunkKind.TEXT, 100, failed)), props(true), Refresh.NONE,
                 MODEL, VERSION).todo().getFirst();
 

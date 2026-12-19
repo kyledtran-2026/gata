@@ -3,6 +3,7 @@ package net.peaxy.gata.intake.context;
 import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.chunking.ChunkText;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
@@ -143,7 +144,8 @@ public class ChunkContextStepHandler implements StepHandler {
                     rest.add(t);
                     continue;
                 }
-                store(ctx, t, "DONE", copy.context(), null, copy.sourceChunkId(), 0, null, model, counts, List.of());
+                store(ctx, t, GenerationStatus.DONE, copy.context(), null, copy.sourceChunkId(), 0, null, model, counts,
+                        List.of());
                 reused++;
             }
             todo = rest;
@@ -248,8 +250,8 @@ public class ChunkContextStepHandler implements StepHandler {
                 if (r.outputTokens() != null) {
                     counts.outputTokens.addAndGet(r.outputTokens());
                 }
-                if (store(ctx, t, "DONE", r.context(), null, null, r.durationMs(), r.outputTokens(), model, counts,
-                        List.of())) {
+                if (store(ctx, t, GenerationStatus.DONE, r.context(), null, null, r.durationMs(), r.outputTokens(), model,
+                        counts, List.of())) {
                     counts.generated.incrementAndGet();
                     tracker.done(item);
                 } else {
@@ -257,7 +259,7 @@ public class ChunkContextStepHandler implements StepHandler {
                 }
             }
             case ContextGenerator.Failure f -> {
-                store(ctx, t, "FAILED", null, f.error(), null, f.durationMs(), null, model, counts, f.calls());
+                store(ctx, t, GenerationStatus.FAILED, null, f.error(), null, f.durationMs(), null, model, counts, f.calls());
                 counts.failed.incrementAndGet();
                 LOG.warn("Run {}: context line for {} [{}] failed ({} calls recorded): {}", ctx.runId(), label(t),
                         t.chunk().chunkId(), f.calls().size(), f.error());
@@ -274,14 +276,14 @@ public class ChunkContextStepHandler implements StepHandler {
      * @param failedCalls the calls that failed, for a FAILED line from the model
      * @return whether the line was stored as DONE
      */
-    private boolean store(RunContext ctx, ContextPlan.Todo t, String status, @Nullable String context,
+    private boolean store(RunContext ctx, ContextPlan.Todo t, GenerationStatus status, @Nullable String context,
                           @Nullable String error, @Nullable UUID reusedFrom, long durationMs,
                           @Nullable Integer outputTokens, String model, Counts counts, List<FailedCall> failedCalls) {
         String header = ContextPlan.header(t.baseHeader(), context);
         int headerTokens = count(header, t.chunk().text());
         if (context != null && headerTokens > budget()) {
             counts.tooLong.incrementAndGet();
-            status = "FAILED";
+            status = GenerationStatus.FAILED;
             error = "context line would take the chunk to " + headerTokens + " tokens, over the model's " + budget();
             context = null;
             header = t.baseHeader();
@@ -292,7 +294,7 @@ public class ChunkContextStepHandler implements StepHandler {
                 ItemRef.chunk(t.chunk().chunkId(), label(t)), failedCalls)) {
             counts.headersChanged.incrementAndGet();
         }
-        return "DONE".equals(status);
+        return status == GenerationStatus.DONE;
     }
 
     /** The chunk as errors and failure records name it, with the header step 400 wrote. */

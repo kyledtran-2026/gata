@@ -3,6 +3,7 @@ package net.peaxy.gata.intake.chunking;
 import net.peaxy.gata.core.catalog.Catalogued;
 import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
+import net.peaxy.gata.intake.extraction.structure.SplitWordDecision;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -58,7 +59,7 @@ public class SplitWordDecisionRepository {
         }
     }
 
-    public record DecisionRow(String formKey, String form, String joined, SplitWord.Decision decision, Source source,
+    public record DecisionRow(String formKey, String form, String joined, SplitWordDecision decision, Source source,
                               @Nullable String model, @Nullable String promptVersion, Instant decidedAt) {
     }
 
@@ -72,7 +73,10 @@ public class SplitWordDecisionRepository {
         this.jdbc = jdbc;
     }
 
-    /** The decisions step 400 applies to a document: its project's, by form key. */
+    /**
+     * The decisions step 400 applies to a document: its project's, by form key, as the decision
+     * {@code TextRepair} applies (JOIN or KEEP; never UNDECIDED).
+     */
     public Map<String, SplitWord.Decision> forDocument(UUID documentId) {
         Map<String, SplitWord.Decision> out = new HashMap<>();
         jdbc.sql("""
@@ -82,7 +86,8 @@ public class SplitWordDecisionRepository {
                         WHERE d.id = :documentId
                         """)
                 .param("documentId", documentId)
-                .query((rs, n) -> Map.entry(rs.getString("form_key"), SplitWord.Decision.valueOf(rs.getString("decision"))))
+                .query((rs, n) -> Map.entry(rs.getString("form_key"),
+                        SplitWordDecision.valueOf(rs.getString("decision")).decision()))
                 .list()
                 .forEach(e -> out.put(e.getKey(), e.getValue()));
         return out;
@@ -97,7 +102,7 @@ public class SplitWordDecisionRepository {
                         """)
                 .param("projectId", projectId)
                 .query((rs, n) -> new DecisionRow(rs.getString("form_key"), rs.getString("form"), rs.getString("joined"),
-                        SplitWord.Decision.valueOf(rs.getString("decision")), Source.valueOf(rs.getString("source")),
+                        SplitWordDecision.valueOf(rs.getString("decision")), Source.valueOf(rs.getString("source")),
                         rs.getString("model"), rs.getString("prompt_version"),
                         rs.getObject("decided_at", OffsetDateTime.class).toInstant()))
                 .list();
@@ -164,7 +169,7 @@ public class SplitWordDecisionRepository {
     }
 
     /** A model decision; a decision already stored (a reviewer's above all) is left alone. */
-    public boolean insertModel(UUID projectId, OpenForm form, SplitWord.Decision decision, String model,
+    public boolean insertModel(UUID projectId, OpenForm form, SplitWordDecision decision, String model,
                                String promptVersion) {
         return jdbc.sql("""
                         INSERT INTO gata_split_word_decisions (project_id, form_key, form, joined, decision, source,
@@ -176,7 +181,7 @@ public class SplitWordDecisionRepository {
                 .param("formKey", form.formKey())
                 .param("form", form.form())
                 .param("joined", form.joined())
-                .param("decision", decision.name())
+                .param("decision", decision.code())
                 .param("model", model)
                 .param("promptVersion", promptVersion)
                 .update() == 1;
@@ -184,7 +189,7 @@ public class SplitWordDecisionRepository {
 
     /** A reviewer's decision, replacing any other. */
     public DecisionRow upsertReviewer(UUID projectId, String formKey, String form, String joined,
-                                      SplitWord.Decision decision) {
+                                      SplitWordDecision decision) {
         return jdbc.sql("""
                         INSERT INTO gata_split_word_decisions (project_id, form_key, form, joined, decision, source)
                         VALUES (:projectId, :formKey, :form, :joined, :decision, 'REVIEWER')
@@ -197,9 +202,9 @@ public class SplitWordDecisionRepository {
                 .param("formKey", formKey)
                 .param("form", form)
                 .param("joined", joined)
-                .param("decision", decision.name())
+                .param("decision", decision.code())
                 .query((rs, n) -> new DecisionRow(rs.getString("form_key"), rs.getString("form"), rs.getString("joined"),
-                        SplitWord.Decision.valueOf(rs.getString("decision")), Source.valueOf(rs.getString("source")),
+                        SplitWordDecision.valueOf(rs.getString("decision")), Source.valueOf(rs.getString("source")),
                         null, null, rs.getObject("decided_at", OffsetDateTime.class).toInstant()))
                 .single();
     }

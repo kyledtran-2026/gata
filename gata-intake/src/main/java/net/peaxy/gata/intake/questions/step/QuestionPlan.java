@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.questions.settings.QuestionSettings;
 import org.jspecify.annotations.Nullable;
@@ -47,8 +48,13 @@ record QuestionPlan(List<Candidate> selected, Set<UUID> delete, Map<UUID, Intege
     }
 
     /** What the run already has for a chunk. */
-    record StoredSet(UUID chunkId, boolean done, int requested, String model, String promptVersion,
+    record StoredSet(UUID chunkId, GenerationStatus status, int requested, String model, String promptVersion,
                      @Nullable Instant created) {
+
+        /** The set holds questions; a FAILED one is always made again. */
+        boolean done() {
+            return status == GenerationStatus.DONE;
+        }
     }
 
     /**

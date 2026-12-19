@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;
 import net.peaxy.gata.intake.questions.QuestionGenerator;
@@ -31,6 +32,10 @@ import java.util.stream.Collectors;
  * <p>A FAILED set has its failed model calls in gata_llm_failures. They are written and deleted
  * with the set, in the same transaction, so a chunk has failure records exactly while its set is
  * FAILED.
+ *
+ * <p>A set's status is a {@link GenerationStatus}. The literals in the SQL below ({@code 'DONE'},
+ * {@code 'FAILED'}) are its codes written out, because they are part of the statement text rather
+ * than parameters.
  *
  * <p>Lists of ids are bound as one Postgres array literal and cast in SQL, as in
  * ChunkSearchRepository: a collection parameter would be expanded into one placeholder per id.
@@ -139,7 +144,7 @@ public class QuestionRepository {
                 .param("runId", runId)
                 .query((rs, n) -> {
                     Timestamp created = rs.getTimestamp("created");
-                    return new StoredSet(rs.getObject("chunk_id", UUID.class), "DONE".equals(rs.getString("status")),
+                    return new StoredSet(rs.getObject("chunk_id", UUID.class), GenerationStatus.valueOf(rs.getString("status")),
                             rs.getInt("requested"), rs.getString("model"), rs.getString("prompt_version"),
                             created == null ? null : created.toInstant());
                 })
