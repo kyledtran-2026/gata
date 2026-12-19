@@ -9,6 +9,10 @@ import net.peaxy.gata.intake.ingestion.model.RunStatus;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.DocumentRef;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.RunCounts;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.Settings;
+import net.peaxy.gata.intake.ingestion.step.ModelService;
+import net.peaxy.gata.intake.ingestion.worker.RunQueue;
+import net.peaxy.gata.intake.ingestion.worker.RunQueue.ProjectLane;
+import net.peaxy.gata.intake.ingestion.worker.ServiceStatusRepository;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
@@ -73,8 +78,25 @@ public class IngestionSettingsService {
                                    List<ProfileSummary> candidateProfiles) {
     }
 
-    /** Settings plus the state of each document's latest run. */
-    public record IngestionOverview(SettingsResponse settings, RunCounts runs) {
+    /**
+     * Settings plus the state of each document's latest run, and what the project's runs wait for.
+     *
+     * @param lanes          each lane with the project's runs in it and waiting for it
+     * @param pausedServices services paused now; runs at their steps wait without using attempts
+     */
+    public record IngestionOverview(SettingsResponse settings, RunCounts runs, List<ProjectLane> lanes,
+                                    List<PausedServiceSummary> pausedServices) {
+    }
+
+    /**
+     * A paused service as a project sees it. The error and the server's address are left out: they
+     * describe the platform, and GET /services shows them to platform keys.
+     *
+     * @param steps       the steps that wait for it
+     * @param nextProbeAt when GATA next checks whether it answers
+     */
+    public record PausedServiceSummary(ModelService service, List<Integer> steps, Instant pausedSince,
+                                       Instant nextProbeAt) {
     }
 
     /** @param holdCleared the project setting was removed too, so new uploads no longer stop */
@@ -102,13 +124,18 @@ public class IngestionSettingsService {
     private final IngestionRepository ingestion;
     private final IngestionService ingestionService;
     private final ExtractionProfileService profiles;
+    private final RunQueue queue;
+    private final ServiceStatusRepository services;
 
     public IngestionSettingsService(IngestionSettingsRepository settings, IngestionRepository ingestion,
-                                    IngestionService ingestionService, ExtractionProfileService profiles) {
+                                    IngestionService ingestionService, ExtractionProfileService profiles,
+                                    RunQueue queue, ServiceStatusRepository services) {
         this.settings = settings;
         this.ingestion = ingestion;
         this.ingestionService = ingestionService;
         this.profiles = profiles;
+        this.queue = queue;
+        this.services = services;
     }
 
     @Transactional(readOnly = true)
@@ -145,7 +172,12 @@ public class IngestionSettingsService {
     @Transactional(readOnly = true)
     public IngestionOverview overview(UUID projectId) {
         project(projectId);
-        return new IngestionOverview(response(projectId, settings.find(projectId)), settings.counts(projectId));
+        List<PausedServiceSummary> paused = services.all().stream()
+                .map(p -> new PausedServiceSummary(p.service(), p.service().steps().stream().sorted().toList(),
+                        p.pausedAt(), p.nextProbeAt()))
+                .toList();
+        return new IngestionOverview(response(projectId, settings.find(projectId)), settings.counts(projectId),
+                queue.project(projectId), paused);
     }
 
     /**

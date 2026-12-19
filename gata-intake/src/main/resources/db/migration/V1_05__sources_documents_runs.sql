@@ -635,3 +635,33 @@ COMMENT ON COLUMN gata_service_status.next_probe_at IS
     'When the service is probed next. A worker moves it ahead before probing, so two instances do not probe at once; the runs it paused wait until then.';
 COMMENT ON COLUMN gata_service_status.probe_failures IS
     'Probes that failed since the pause; the wait before the next one doubles with each, up to gata.worker.services.probe-max-interval.';
+
+CREATE TABLE gata_service_pauses (
+    id             UUID PRIMARY KEY DEFAULT uuidv7(),
+    service        VARCHAR(20) NOT NULL,
+    paused_at      TIMESTAMPTZ NOT NULL,
+    resumed_at     TIMESTAMPTZ NOT NULL,
+    probe_failures INTEGER NOT NULL,
+    last_error     TEXT NOT NULL,
+    CONSTRAINT gata_service_pauses_service_ck CHECK (service IN ('MINERU', 'CHAT', 'VISION', 'EMBEDDING')),
+    CONSTRAINT gata_service_pauses_period_ck CHECK (resumed_at >= paused_at)
+);
+
+-- Range scans of the outage report: pauses that ended in or after a period.
+CREATE INDEX gata_service_pauses_resumed_ix
+    ON gata_service_pauses (resumed_at);
+
+COMMENT ON TABLE gata_service_pauses IS
+    'Finished service pauses, one row per pause, written when a probe or POST /services/{service}/resume finds the service back. A pause still going on is in gata_service_status. Read by GET /services/outages.';
+COMMENT ON COLUMN gata_service_pauses.id IS
+    'Pause id (UUIDv7).';
+COMMENT ON COLUMN gata_service_pauses.service IS
+    'MINERU, CHAT, VISION, or EMBEDDING.';
+COMMENT ON COLUMN gata_service_pauses.paused_at IS
+    'When the first step found the service down.';
+COMMENT ON COLUMN gata_service_pauses.resumed_at IS
+    'When the service answered again and its steps went on.';
+COMMENT ON COLUMN gata_service_pauses.probe_failures IS
+    'Probes that failed during the pause.';
+COMMENT ON COLUMN gata_service_pauses.last_error IS
+    'The last error before the service came back: from the step that paused it, or from the last failed probe.';

@@ -3,12 +3,19 @@ package net.peaxy.gata.intake.ingestion.worker;
 import net.peaxy.gata.core.util.Durations;
 import net.peaxy.gata.intake.ingestion.step.ModelService;
 import net.peaxy.gata.intake.ingestion.worker.ServiceStatusRepository.PausedService;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -38,6 +45,72 @@ public class ServiceMonitor {
         this.status = status;
         this.probes = probes;
         this.settings = props.services();
+    }
+
+    /**
+     * A service as the status API shows it.
+     *
+     * @param urls          where it is reached
+     * @param pausedAt      null when it is not paused, like the four fields after it
+     * @param lastError     the error that paused it, or of the last failed probe
+     * @param probeFailures probes that failed since the pause
+     */
+    public record ServiceState(ModelService service, Set<Integer> steps, List<URI> urls, boolean paused,
+                               @Nullable Instant pausedAt, @Nullable String lastError, @Nullable Instant nextProbeAt,
+                               @Nullable Integer probeFailures) {
+    }
+
+    /** What a resume asked for by hand found. Sealed, so the caller handles both answers. */
+    public sealed interface Resume {
+
+        /**
+         * The service answered.
+         *
+         * @param resumed the services that were paused and now are not: the one asked for and those
+         *                on its server; empty when none was paused
+         */
+        record Up(List<ModelService> resumed) implements Resume {
+        }
+
+        /** The service did not answer; nothing was changed. */
+        record Down(String reason) implements Resume {
+        }
+    }
+
+    /** Every service, paused or not, in enum order. */
+    public List<ServiceState> states() {
+        Map<ModelService, PausedService> paused = new EnumMap<>(ModelService.class);
+        status.all().forEach(p -> paused.put(p.service(), p));
+        return Arrays.stream(ModelService.values()).map(s -> {
+            PausedService p = paused.get(s);
+            Set<Integer> steps = new TreeSet<>(s.steps());
+            return p == null
+                    ? new ServiceState(s, steps, probes.urls(s), false, null, null, null, null)
+                    : new ServiceState(s, steps, probes.urls(s), true, p.pausedAt(), p.lastError(), p.nextProbeAt(),
+                    p.probeFailures());
+        }).toList();
+    }
+
+    /**
+     * Probes {@code service} now, whether its probe is due or not, and resumes it and the services
+     * on its server when it answers. For an operator who knows the server is back and does not want
+     * to wait up to {@code probe-max-interval}.
+     *
+     */
+    public Resume resumeNow(ModelService service) {
+        Optional<String> down = probes.probe(service);
+        if (down.isPresent()) {
+            return new Resume.Down(down.get());
+        }
+        List<ModelService> resumed = new ArrayList<>();
+        for (ModelService s : probes.sameServer(service)) {
+            status.resume(s).ifPresent(d -> {
+                LOG.info("{} resumed by request after {} paused; its steps {} go on", s, Durations.human(d),
+                        new TreeSet<>(s.steps()));
+                resumed.add(s);
+            });
+        }
+        return new Resume.Up(List.copyOf(resumed));
     }
 
     /** Steps the worker must not claim now: those of every paused service. */

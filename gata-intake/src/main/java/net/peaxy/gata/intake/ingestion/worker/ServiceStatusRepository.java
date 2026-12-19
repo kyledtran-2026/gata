@@ -9,14 +9,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * gata_service_status: which services are paused, and their probes. A row means paused; every
  * instance reads the same rows, so a service one instance found down is paused for all of them.
+ * A finished pause is kept in gata_service_pauses, for the outage report.
  */
 @Repository
 public class ServiceStatusRepository {
@@ -37,6 +41,17 @@ public class ServiceStatusRepository {
      * @param started     true when this call paused the service, false when it was paused already
      */
     public record Pause(Instant nextProbeAt, boolean started) {
+    }
+
+    /**
+     * A service's pauses in a period.
+     *
+     * @param pauses         pauses that overlap the period, the one going on included
+     * @param pausedSeconds  time paused inside the period
+     * @param longestSeconds the longest of those pauses, whole, including any part outside the period
+     * @param ongoing        the service is paused now
+     */
+    public record Outage(ModelService service, int pauses, long pausedSeconds, long longestSeconds, boolean ongoing) {
     }
 
     private final JdbcClient jdbc;
@@ -113,17 +128,22 @@ public class ServiceStatusRepository {
     }
 
     /**
-     * Resumes {@code service}: deletes its row and makes the runs waiting at its steps claimable
-     * now, instead of at the probe time they were given when they paused.
+     * Resumes {@code service}: moves its row to gata_service_pauses and makes the runs waiting at
+     * its steps claimable now, instead of at the probe time they were given when they paused.
      *
      * @return how long the service was paused; empty when it was not paused (another instance resumed it)
      */
     @Transactional
     public Optional<Duration> resume(ModelService service) {
         Optional<Duration> down = jdbc.sql("""
-                        DELETE FROM gata_service_status
-                        WHERE service = :service
-                        RETURNING extract(epoch FROM now() - paused_at)
+                        WITH resumed AS (
+                            DELETE FROM gata_service_status
+                            WHERE service = :service
+                            RETURNING service, paused_at, probe_failures, last_error
+                        )
+                        INSERT INTO gata_service_pauses (service, paused_at, resumed_at, probe_failures, last_error)
+                        SELECT service, paused_at, now(), probe_failures, last_error FROM resumed
+                        RETURNING extract(epoch FROM resumed_at - paused_at)
                         """)
                 .param("service", service.name())
                 .query(Double.class)
@@ -140,6 +160,49 @@ public class ServiceStatusRepository {
                     .update();
         }
         return down;
+    }
+
+    /**
+     * Time each service was paused in {@code [from, to)}: finished pauses from gata_service_pauses and
+     * the pause going on now, each cut to the period. Every service is listed, with zeros when it was
+     * not paused.
+     */
+    public List<Outage> outages(Instant from, Instant to) {
+        return jdbc.sql("""
+                        WITH pauses AS (
+                            SELECT service, paused_at, resumed_at, false AS ongoing
+                            FROM gata_service_pauses
+                            WHERE resumed_at > :from AND paused_at < :to
+                            UNION ALL
+                            SELECT service, paused_at, now(), true
+                            FROM gata_service_status
+                            WHERE paused_at < :to
+                        ),
+                        cut AS (
+                            SELECT service, ongoing,
+                                   extract(epoch FROM resumed_at - paused_at)                              AS whole,
+                                   extract(epoch FROM least(resumed_at, :to) - greatest(paused_at, :from)) AS inside
+                            FROM pauses
+                            WHERE least(resumed_at, :to) > greatest(paused_at, :from)
+                        )
+                        SELECT s.service,
+                               count(c.service)                       AS pauses,
+                               coalesce(round(sum(c.inside)), 0)      AS paused_seconds,
+                               coalesce(round(max(c.whole)), 0)       AS longest_seconds,
+                               coalesce(bool_or(c.ongoing), false)    AS ongoing
+                        FROM unnest(CAST(:services AS text[])) AS s (service)
+                        LEFT JOIN cut c ON c.service = s.service
+                        GROUP BY s.service
+                        ORDER BY s.service
+                        """)
+                // The PostgreSQL driver binds OffsetDateTime as timestamptz; it does not accept Instant.
+                .param("from", from.atOffset(ZoneOffset.UTC))
+                .param("to", to.atOffset(ZoneOffset.UTC))
+                .param("services", Arrays.stream(ModelService.values()).map(Enum::name)
+                        .collect(Collectors.joining(",", "{", "}")))
+                .query((rs, n) -> new Outage(ModelService.valueOf(rs.getString("service")), rs.getInt("pauses"),
+                        rs.getLong("paused_seconds"), rs.getLong("longest_seconds"), rs.getBoolean("ongoing")))
+                .list();
     }
 
     private static PausedService row(ResultSet rs, int n) throws SQLException {

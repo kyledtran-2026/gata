@@ -344,7 +344,7 @@ public class IngestionRepository {
         List<RunStepResult> results = stepResults(runId);
         return jdbc.sql("""
                         SELECT run_id, document_id, original_filename, version_no, run_no, current_step, current_step_code,
-                               step_status, attempts, error, is_active, run_created, run_updated, completed_at
+                               step_status, attempts, error, is_active, run_created, run_updated, completed_at, lane
                         FROM v_gata_ingestion_details
                         WHERE run_id = :runId
                         """)
@@ -355,7 +355,7 @@ public class IngestionRepository {
                         StepStatus.valueOf(rs.getString("step_status")), rs.getInt("attempts"), rs.getString("error"),
                         rs.getBoolean("is_active"), instant(rs, "run_created"), instant(rs, "run_updated"),
                         instant(rs, "completed_at"), Completeness.of(instant(rs, "completed_at"), results),
-                        attempts, results))
+                        attempts, results, rs.getString("lane"), null, null))
                 .optional();
     }
 

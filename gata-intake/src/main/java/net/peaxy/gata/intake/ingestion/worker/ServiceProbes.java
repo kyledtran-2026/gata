@@ -6,6 +6,7 @@ import net.peaxy.gata.core.llm.OpenAiCompatibleClient;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.ingestion.step.ModelService;
 import net.peaxy.gata.intake.llm.LlmService;
+import net.peaxy.gata.intake.mineru.MineruProperties;
 import net.peaxy.gata.intake.mineru.MineruService;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -35,13 +37,15 @@ public class ServiceProbes implements AutoCloseable {
 
     private final LlmService llm;
     private final MineruService mineru;
+    private final MineruProperties mineruProps;
     private final OpenAiCompatibleClient embedding;
     private final Duration timeout;
 
-    public ServiceProbes(LlmService llm, MineruService mineru, EmbeddingProperties embeddingProps, JsonMapper json,
-                         WorkerProperties props) {
+    public ServiceProbes(LlmService llm, MineruService mineru, MineruProperties mineruProps,
+                         EmbeddingProperties embeddingProps, JsonMapper json, WorkerProperties props) {
         this.llm = llm;
         this.mineru = mineru;
+        this.mineruProps = mineruProps;
         this.embedding = new OpenAiCompatibleClient(embeddingProps.clientSettings(), json);
         this.timeout = props.services().probeTimeout();
     }
@@ -80,6 +84,12 @@ public class ServiceProbes implements AutoCloseable {
         Set<ModelService> same = EnumSet.of(service);
         Arrays.stream(ModelService.values()).filter(s -> Objects.equals(url(s), url)).forEach(same::add);
         return same;
+    }
+
+    /** The servers a service is reached at: the model server's base URL, or MinerU's router or instances. */
+    public List<URI> urls(ModelService service) {
+        URI url = url(service);
+        return url != null ? List.of(url) : mineruProps.baseUrls();
     }
 
     /** A model server's base URL without a trailing slash; null for MinerU, which can be several servers. */

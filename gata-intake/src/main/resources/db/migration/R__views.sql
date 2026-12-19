@@ -84,7 +84,9 @@ SELECT c.id                                    AS customer_id,
                 AND r.current_step <> gata_last_step()
                 AND r.steps[array_position(r.steps, r.current_step) + 1] > r.hold_after_step,
                 false)                         AS is_held,
-       r.extraction_profile_id
+       r.extraction_profile_id,
+       r.lane,
+       r.lane_entered_at
 FROM gata_ingestion_runs r
 JOIN gata_document_versions v ON v.id = r.version_id
 JOIN gata_documents d         ON d.id = v.document_id
@@ -106,6 +108,10 @@ COMMENT ON COLUMN v_gata_ingestion_details.is_held IS
     'True when the run finished every step up to its hold point and waits to be released.';
 COMMENT ON COLUMN v_gata_ingestion_details.extraction_profile_id IS
     'Profile version extraction used for the run, once step 400 has started.';
+COMMENT ON COLUMN v_gata_ingestion_details.lane IS
+    'Lane the run is in (gata.worker.lanes), holding one of its slots; NULL when it is in none, including while it waits to enter one.';
+COMMENT ON COLUMN v_gata_ingestion_details.lane_entered_at IS
+    'When the run entered its lane; NULL when it is in none.';
 
 -- Step timing, from gata_ingestion_step_log, which has one row per attempt with its start and end.
 -- Durations of attempts still RUNNING count up to now(), so a step in progress shows its time so

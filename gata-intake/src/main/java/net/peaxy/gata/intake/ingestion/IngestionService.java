@@ -13,6 +13,7 @@ import net.peaxy.gata.intake.ingestion.model.StepStatus;
 import net.peaxy.gata.intake.ingestion.model.UploadAction;
 import net.peaxy.gata.intake.ingestion.model.UploadResult;
 import net.peaxy.gata.intake.ingestion.model.VersionRow;
+import net.peaxy.gata.intake.ingestion.worker.RunQueue;
 import net.peaxy.gata.intake.objectstore.ObjectKeys;
 import net.peaxy.gata.intake.objectstore.ObjectStoreProperties;
 import net.peaxy.gata.intake.objectstore.ObjectStoreService;
@@ -63,14 +64,16 @@ public class IngestionService {
     private final ObjectStoreProperties storeProps;
     private final TransactionTemplate tx;
     private final JsonMapper json;
+    private final RunQueue queue;
 
     public IngestionService(IngestionRepository repository, ObjectStoreService store, ObjectStoreProperties storeProps,
-                            PlatformTransactionManager transactionManager, JsonMapper json) {
+                            PlatformTransactionManager transactionManager, JsonMapper json, RunQueue queue) {
         this.repository = repository;
         this.store = store;
         this.storeProps = storeProps;
         this.tx = new TransactionTemplate(transactionManager);
         this.json = json;
+        this.queue = queue;
     }
 
     /**
@@ -171,9 +174,10 @@ public class IngestionService {
         return repository.processableExtensions();
     }
 
-    /** Status of a run with its step attempts. */
+    /** Status of a run with its step attempts, and the lane or paused service it waits for. */
     public RunStatus runStatus(UUID runId) {
         return repository.findRunStatus(runId)
+                .map(queue::annotate)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run " + runId + " not found"));
     }
 
