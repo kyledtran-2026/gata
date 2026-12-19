@@ -1,6 +1,6 @@
 # Tenancy readiness
 
-GATA-IN runs as **one deployment per customer**: its own application, database and buckets. Isolation between customers comes from the deployment boundary. Inside a deployment, customer and project API keys with `READ` or `WRITE` access limit each caller to its customer or project ([key-management-plan.md](key-management-plan.md)). Configured platform keys in `gata.security.api-keys` reach everything in their deployment.
+GATA-IN runs as **one deployment per customer**: its own application, database and buckets. Isolation between customers comes from the deployment boundary. Inside a deployment, customer and project API keys with `READ` or `WRITE` access limit each caller to its customer or project (`claude/key-management-plan.md`). Configured platform keys in `gata.security.api-keys` reach everything in their deployment.
 
 Shared tenancy, with several customers in one deployment, remains a supported future option. The key management plan already gives it scoped keys, `ApiPrincipal`, `AccessInterceptor`, `TenantResolver` and `AccessRegistryTest`. The two models can run side by side on the same build. Large or regulated customers get their own deployment, and small ones share one.
 
@@ -13,7 +13,7 @@ This document lists the rules that keep shared tenancy a small change rather tha
 | **Tenant root** | The tenant tables themselves | `gata_customers`, `gata_projects` |
 | **Tenant table** | Holds one customer's or one project's data and carries `customer_id` or `project_id` | `gata_documents`, `gata_sources`, `gata_releases`, `gata_export_jobs`, sync keys, `gata_api_keys`, `gata_api_key_events` |
 | **Child table** | Holds tenant data and reaches its tenant through a parent foreign key | `gata_document_versions` → `gata_documents`, `gata_ingestion_runs` → versions, chunks, images, embeddings → runs |
-| **Platform table** | Shared by every tenant of a deployment; has no tenant | `gata_doctypes`, `gata_ingestion_steps`, `gata_map_ingestion_steps`, embedding spaces, app config |
+| **Platform table** | Shared by every tenant of a deployment; has no tenant | `gata_doctypes`, `gata_ingestion_steps`, `gata_map_ingestion_steps`, embedding spaces, app config, `gata_service_status`, `gata_service_pauses` |
 | **Customer-or-shared table** | `customer_id` is nullable. NULL means built-in and visible to every customer; a value means that customer's own | Extraction profiles, question profiles |
 
 ## Rules
@@ -65,7 +65,7 @@ public List<DocumentRow> documents(UUID projectId) {
 
 ### R4. Object keys start with the customer and project
 
-All keys are built by `ObjectKeys`, whose layout begins `{customer}/{project}/…`. The source inbox uses one folder per customer and project in its own bucket ([source-model.md](source-model.md)).
+All keys are built by `ObjectKeys`, whose layout begins `{customer}/{project}/…`. The source inbox uses one folder per customer and project in its own bucket (`claude/source-model.md`).
 
 - **New object types are added to `ObjectKeys`** under `projectPrefix` or `customerPrefix`. No key is concatenated elsewhere.
 - **Platform objects** (release signing material, if it is ever stored) go under a fixed top-level prefix that can never be a customer `object_name`. Customer names always end with eight hex characters of the id.
@@ -74,7 +74,7 @@ All keys are built by `ObjectKeys`, whose layout begins `{customer}/{project}/�
 
 ### R5. The caller is identified in one place
 
-`ApiKeyAuthenticationFilter` sets an `ApiPrincipal` (`Platform`, `Customer` or `Project`) in the `SecurityContext`. Code that needs to know the caller reads it through `CurrentCaller` and nowhere else. Access decisions go through `AccessPolicy.decide`, called by `AccessInterceptor` for annotated endpoints and by `AccessGuard` for lists and bodies ([key-management-plan.md](key-management-plan.md), *Authentication* and *Authorization framework*).
+`ApiKeyAuthenticationFilter` sets an `ApiPrincipal` (`Platform`, `Customer` or `Project`) in the `SecurityContext`. Code that needs to know the caller reads it through `CurrentCaller` and nowhere else. Access decisions go through `AccessPolicy.decide`, called by `AccessInterceptor` for annotated endpoints and by `AccessGuard` for lists and bodies (`claude/key-management-plan.md`, *Authentication* and *Authorization framework*).
 
 - **Workers and schedulers never call `CurrentCaller`.** Their scope comes from the row they claimed (a run, a source, an export job), never from a request that started them.
 - **The sync API keeps its own `SyncPrincipal`** and its own filter chain. Neither principal type is ever accepted where the other is expected.
@@ -90,18 +90,20 @@ In a shared deployment, one customer's large ingest must not starve another's. W
 | Work | Claim | Limit |
 |---|---|---|
 | Pipeline runs | `RunRepository.claim` (`FOR UPDATE SKIP LOCKED`, ordered by `next_attempt_at`) | Per-step slots in `IngestionWorker`, MinerU load tracking |
+| Runs entering a lane | `RunRepository.admit` (advisory lock per lane, ordered by `created, id`) | `gata.worker.lanes.<name>.capacity` |
+| Steps of a paused service | — | `ServiceMonitor.blockedSteps`, from `gata_service_status` |
 | Source syncs | `SourceRepository.claimDue` | `gata.sources` scheduler settings |
-| Vision calls | — | `VisionCallLimiter` |
+| Chat and vision calls | — | `ModelServerLimiter`, one per server URL (`gata.llm.chat` and `gata.llm.vision` `max-concurrent-calls`) |
 
 - **New background work** claims rows through a single repository method with `SKIP LOCKED` and a lease, like the two above. It never polls from several places.
 - **New calls to a shared service** (LLM, embedding, MinerU) go through the existing client and limiter for that service.
 
-*Why:* per-customer fairness, for example round-robin by `customer_id` in the claim query or a per-customer slot limit, then goes in one query and one limiter.
+*Why:* per-customer fairness, for example round-robin by `customer_id` in the claim and admission queries or a per-customer slot limit, then goes in one query and one limiter.
 
 ### R7. Logs and metrics carry the tenant
 
 - **Worker log lines for a run** put `customerId`, `projectId` and `runId` in the MDC for the duration of the step. Request logs carry `keyRef` (key management plan, *Authentication*).
-- **Metrics** keep the `customerId`/`projectId` dimensions they have today ([metrics.md](metrics.md)). New metrics add them where the data has a tenant.
+- **Metrics** keep the `customerId`/`projectId` dimensions they have today (`claude/metrics.md`). New metrics add them where the data has a tenant.
 
 *Why:* in a shared deployment, operators have to answer "whose run is this" from a log line alone.
 
@@ -116,6 +118,7 @@ These stay shared in a shared deployment. A customer who needs one of them separ
 | Built-in extraction and question profiles | Shipped with the build and readable by every customer. Customers add their own beside them (customer-or-shared tables). |
 | Doc types and step lists | Part of the build, not tenant data. |
 | LLM, embedding and MinerU servers | Stateless. Documents pass through them and are not stored. Contracts that forbid shared inference are met with dedicated servers, which only changes configuration. |
+| Lanes and service pauses | Capacity of the shared servers. A paused service pauses every tenant's steps that need it; `GET /services` and `GET /lanes` are platform-only, and a project sees only its own runs in `GET /projects/{projectId}/ingestion`. |
 
 ## Single-customer guard
 
@@ -144,7 +147,7 @@ import java.util.TreeSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** R1 of docs/intake/tenancy-readiness.md: every table resolves to its tenant, or is shared on purpose. */
+/** R1 of claude/tenancy-readiness.md: every table resolves to its tenant, or is shared on purpose. */
 @Tag("integration")
 @SpringBootTest
 class SchemaScopeTest {
@@ -213,7 +216,7 @@ The `gata\_` pattern escapes the underscore, so only GATA's tables are checked, 
 - `TenantResolverTest` (tag `integration`) runs every resource type's owner query against the current schema, so a table that stops resolving to its tenant fails (R1).
 - `AccessMatrixTest` calls one endpoint of each annotation shape with platform, customer and project keys at both levels and with another customer's key, through the real filter chain and interceptor (R5).
 
-The full list is in [key-management-plan.md](key-management-plan.md), *Tests*.
+The full list is in `claude/key-management-plan.md`, *Tests*.
 
 ### ArchUnit rules in `ModuleBoundaryTest`
 
@@ -235,9 +238,9 @@ For each change that adds a table, endpoint, service method or job:
 
 ## What shared tenancy adds
 
-Customer and project keys already confine every caller to its customer ([key-management-plan.md](key-management-plan.md)). When a deployment first holds two customers, the remaining work is:
+Customer and project keys already confine every caller to its customer (`claude/key-management-plan.md`). When a deployment first holds two customers, the remaining work is:
 
-1. Per-customer fairness in `RunRepository.claim` and `SourceRepository.claimDue`, and per-customer limits in `VisionCallLimiter` (R6). About 1 day.
+1. Per-customer fairness in `RunRepository.claim`, `RunRepository.admit` and `SourceRepository.claimDue` (R6): today a lane admits by upload time, so one customer's large upload fills the lane queue ahead of another's. About 1 day.
 2. `gata.tenancy.single-customer` set to `false` for that deployment.
 
 Each rule above that has been followed removes a cleanup task from that list.

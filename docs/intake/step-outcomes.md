@@ -2,7 +2,7 @@
 
 A run finishes when every **required** step finishes. Model steps that only enrich a document are **optional**: a problem with one of their items is recorded and the run goes on, and a step that cannot do its work on this document is recorded as skipped and the run goes on. Every step reports what it produced (status and coverage), and every failed model call is stored with the exact request, so anyone can reproduce it against the same or another model.
 
-Server problems are not data problems. A model server that is down, refuses work, or times out on several items in a row stops the step with Retry, required or optional, and the run fails after `gata.worker.max-attempts` as any other step does.
+Server problems are not data problems. A service that does not answer (MinerU, a model server, the embedding server) stops the step with Paused: the service is paused, no step that needs it runs until a probe finds it back, and the run waits without using attempts (`claude/llm-lane-plan.md`, stage 3). A server that answers but times out on several items in a row stops the step with Retry, required or optional, and the run fails after `gata.worker.max-attempts` as any other step does.
 
 ## 1. Required and optional steps
 
@@ -30,12 +30,15 @@ Step handlers return the same `StepResult` as now. `Done` carries the step's ite
 |---|---|---|
 | `Done`, no failed items | step DONE, run moves on | step DONE, run moves on |
 | `Done`, some failed items | step PARTIAL, run moves on | step PARTIAL, run moves on |
-| `Retry` (server problem) | retried; after the last attempt the run is FAILED | the same: retried, then the run is FAILED |
+| `Paused` (service does not answer) | service paused, run waits without using the attempt | the same |
+| `Retry` (server or environment problem) | retried; after the last attempt the run is FAILED | the same: retried, then the run is FAILED |
 | `Fail` (this document cannot be processed by the step) | the run is FAILED | step SKIPPED, run moves on |
 
-`Retry` always means the server or the environment: model server down, 429/5xx, too many timeouts in a row, object store errors. `Fail` always means this document: a content list that cannot be read, a profile that does not apply. The split already holds in the step handlers; the worker now acts on it.
+`Paused(service, reason)` means the service did not answer at all: connection refused, 429 or 5xx after the client's retries (`LlmException.Unavailable` that is not `TimedOut`), or no MinerU server answering (`MineruException.Unavailable`). The attempt is closed with outcome `PAUSED` and no step result is written. A run paused `gata.worker.services.max-pauses-per-step` times (default 10) at the same step is retried instead, so a server that answers its probe but fails every request of one document cannot hold that document forever.
 
-Every model step treats a timeout the same way (`TimeoutStreak`): one timed-out call is its item's failure (kind TIMED_OUT, recorded like any other), and the step goes on; `gata.llm.items.max-consecutive-timeouts` items in a row (default 3) timing out with no answer between them is a server or gateway problem, and the step stops with Retry. Each step reports the items that timed out as `timedOut` in its details.
+`Retry` always means the server or the environment: too many timeouts in a row (`LlmException.TimedOut`), object store errors, a step that found its input changed during the attempt. `Fail` always means this document: a content list that cannot be read, a profile that does not apply.
+
+Every model step treats a timeout the same way (`TimeoutStreak`): one timed-out call is its item's failure (kind TIMED_OUT, recorded like any other), and the step goes on; `gata.llm.items.max-consecutive-timeouts` items in a row (default 3) timing out with no answer between them is a server or gateway problem, and the step stops with Retry (the streak throws `TimedOut`, so it does not pause the server: a server that answers slowly is up). Each step reports the items that timed out as `timedOut` in its details.
 
 A SKIPPED step leaves the run's `step_status` DONE, so the claim query moves the run to the next step unchanged. The skip is recorded in the step results (section 3) and the attempt is closed with the outcome `SKIPPED` in `gata_ingestion_step_log`.
 
@@ -132,7 +135,7 @@ A step collects its item's `FailedCall`s (kind, error, `LlmCall`) as it works; a
 
 ### What is not stored
 
-Calls that never reached a model (a missing image file) have no request; they stay as the item's FAILED row only. Server problems that stop the step (section 2) are attempts, not item failures, and stay in the step log; the chunk they were on is named in the attempt's error.
+Calls that never reached a model (a missing image file) have no request; they stay as the item's FAILED row only. Server problems that stop or pause the step (section 2) are attempts, not item failures, and stay in the step log; the chunk they were on is named in the attempt's error.
 
 ## 5. Failure API
 

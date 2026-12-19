@@ -183,6 +183,41 @@ done
 
 `gata-in pipeline watch` shows the same as tables (section 15).
 
+### Lanes and paused services
+
+MinerU parses uploads one after another, and the model steps (300 to 600) work on one document at a time: a run enters the `llm` lane at its first model step and leaves it after step 600, so the next parsed document waits for the slot. Step 700 is outside the lane. When MinerU, a model server or the embedding server does not answer, that service is paused: its steps wait, every other step goes on, and the runs waiting use no attempts. A probe every 30 s, backing off to every 5 min, resumes it.
+
+| Setting in `deploy/.env` | Default | Meaning |
+|---|---|---|
+| `LLM_LANE_CAPACITY` | 1 | Documents in the model steps at once |
+| `CHAT_CONCURRENCY`, `VISION_CONCURRENCY` | 1 | Requests at once to the chat and vision server; one URL for both means one limit, and the two values must then be equal |
+| `GATA_SERVICE_PROBE_INTERVAL`, `GATA_SERVICE_PROBE_MAX_INTERVAL` | 30s, 5m | First probe after a pause, and the longest wait between probes |
+
+With more model capacity behind one URL (several vLLM servers behind nginx), raise `CHAT_CONCURRENCY` and `VISION_CONCURRENCY` to the total parallel slots and `LLM_LANE_CAPACITY` to the documents that should share them.
+
+```bash
+# A run: the lane it is in or waits for, its place in the queue (1 = next), the paused service it waits for
+curl -s -H "$H" $GATA/api/v1/runs/$RUN_ID | jq '{currentStep, stepStatus, lane, queuePosition, waitingFor}'
+
+# The project's runs in and waiting for each lane, and the paused services
+curl -s -H "$H" $GATA/api/v1/projects/$PROJECT_ID/ingestion | jq '{lanes, pausedServices}'
+
+# Platform keys: every lane with its runs and the first waiting ones
+curl -s -H "$H" $GATA/api/v1/lanes \
+  | jq '.[] | {lane, capacity, inLane: [.inLane[] | "\(.step) \(.document)"], waiting, next: [.next[] | "\(.position) \(.document)"]}'
+
+# Platform keys: every service, its URLs, and when paused, since when, why, and the next probe
+curl -s -H "$H" $GATA/api/v1/services | jq '.[] | {service, paused, pausedAt, nextProbeAt, probeFailures, lastError}'
+
+# The server is back: resume now instead of waiting for the probe (503 with the reason if it still does not answer)
+curl -s -X POST -H "$H" $GATA/api/v1/services/chat/resume | jq '{resumed}'
+
+# How long each service was out over the last week
+curl -s -H "$H" $GATA/api/v1/services/outages | jq -r '.services[] | [.service, .pauses, .pausedSeconds, .longestSeconds, .ongoing] | @tsv'
+```
+
+An upload of ten PDFs looks like this: `/pipeline/active` shows one run at 200; `/lanes` shows one run in `llm` and the parsed ones under `next`; `/runs/{runId}` of a parsed run shows `lane: "llm"` and its `queuePosition`. With the model server stopped, the log shows `CHAT paused` and `VISION paused` (one URL), `/services` shows both paused, the run in the lane waits at its step with `waitingFor: "CHAT"`, and MinerU keeps parsing. Started again, the run goes on within one probe interval, or at once after `POST /services/chat/resume`. In `/pipeline/runs` a waiting run is `RETRY_WAIT` until then, and its attempts show `PAUSED`.
+
 A run is finished when its state is `COMPLETED` or `COMPLETED_WITH_GAPS` (step 1000). Searches find a document once its run is completed: that run becomes the document's active run. `COMPLETED_WITH_GAPS` means an optional step left items failed (PARTIAL) or could not run (SKIPPED); section 14 says how to read and fill the gaps.
 
 ## 8. Search
@@ -380,7 +415,7 @@ Step 200 maps every MinerU failure to one of four kinds (`MineruException`), and
 
 | Kind | Cause | What the worker does |
 |---|---|---|
-| `Unavailable` | Connection error, timeout, HTTP 5xx or 429, no healthy instance | Tries again after a delay; after `gata.worker.max-attempts` the run is FAILED with `Gave up after N attempts over <time>: ...` |
+| `Unavailable` | Connection error, timeout, HTTP 5xx or 429, no healthy instance | Pauses MinerU (section 7, *Lanes and paused services*): no run parses until `/v1/health` answers again, and the waiting runs use no attempts |
 | `TaskLost` | MinerU no longer knows the task (restart, expiry) or it passed `gata.mineru.task-timeout` | Submits the document again |
 | `TaskFailed` | MinerU reports that the parse failed | FAILED at once: trying the same document again gives the same answer until the cause is fixed |
 | `Protocol` | Unexpected response, usually a version or configuration mismatch | FAILED at once |
@@ -390,10 +425,10 @@ After fixing the cause, continue the run from step 200 with `POST /api/v1/runs/{
 ### `No healthy MinerU instance among [http://...]`
 
 ```
-Gave up after 3 attempts over 4 min 12 s: No healthy MinerU instance among [http://mineru-api-gata:8002]
+MINERU paused: no step that needs it (steps [200]) runs until it answers again; probing in 30.0 s. No healthy MinerU instance among [http://mineru-api-gata:8002]
 ```
 
-Before each submission GATA calls `GET /v1/health` on every URL in `GATA_MINERU_INSTANCES`, allowing `gata.mineru.health-timeout` (3 s), and counts an instance only if it answers 200. None did, so the step failed as `Unavailable` until its attempts ran out.
+Before each submission GATA calls `GET /v1/health` on every URL in `GATA_MINERU_INSTANCES`, allowing `gata.mineru.health-timeout` (3 s), and counts an instance only if it answers 200. None did, so the step ended as `Unavailable` and MinerU was paused: parsing waits, and `GET /api/v1/services` shows the error and the next probe. The probe asks the same health endpoint, so once the fix below is in, parsing goes on by itself.
 
 The GATA log names the reason for each instance as `MinerU service at <url> is not reachable: <exception>`; no such line means MinerU answered, but not with 200.
 
@@ -447,7 +482,7 @@ To confirm that vLLM is the problem rather than the document, set `MINERU_TIER=b
 
 ### `Gave up after N attempts over <time>: ...`
 
-The step hit a server problem on every attempt (`StepResult.Retry`): the model server or MinerU down, HTTP 5xx or 429, `gata.llm.items.max-consecutive-timeouts` items in a row timing out, an object store error. `N` is `gata.worker.max-attempts`; the time runs from the first attempt's start to now, backoff waits included, so it says how long the run was kept trying. The rest of the message is the last attempt's reason and names the item it stopped on (`chunk 42 "3.2 Hydraulic reservoir" [<chunk id>]: ...`). Optional steps fail the run this way too: a server problem is not the document's. Fix the server, then retrigger.
+The step hit a server or environment problem on every attempt (`StepResult.Retry`): `gata.llm.items.max-consecutive-timeouts` items in a row timing out, an object store error, or a service paused `gata.worker.services.max-pauses-per-step` times (10) at this step because it answers its probe but fails this document's requests. A server that does not answer at all does not end here: it is paused (section 7). `N` is `gata.worker.max-attempts`; the time runs from the first attempt's start to now, backoff waits included, so it says how long the run was kept trying. The rest of the message is the last attempt's reason and names the item it stopped on (`chunk 42 "3.2 Hydraulic reservoir" [<chunk id>]: ...`). Optional steps fail the run this way too: a server problem is not the document's. Fix the server, then retrigger.
 
 A run whose worker kept dying mid-step fails with `Step N did not finish after M attempts over <time>` instead; its attempts show as `LEASE_LOST`.
 
@@ -461,6 +496,7 @@ Each document type marks some of its steps optional (`gata_map_ingestion_steps.o
 |---|---|---|
 | Done, every item OK | DONE, run goes on | DONE, run goes on |
 | Done, some items failed | PARTIAL, run goes on | PARTIAL, run goes on |
+| A service that does not answer (Paused) | the service paused, the run waits without using the attempt | the same |
 | A server problem (Retry) | tried again, then the run FAILED | the same |
 | A problem of this document (Fail) | the run FAILED | SKIPPED, run goes on |
 

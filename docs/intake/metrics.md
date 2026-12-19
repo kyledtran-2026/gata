@@ -55,7 +55,7 @@ Every row on the Improvement and Tenants pages links down: a failure group to it
 |---|---|---|
 | Run wall clock | Creation to completion (p50, p95, max over completed runs) | `overview.completedRunTimes` |
 | Processing time | Time in step attempts, retries included: what workers spent | `overview.completedRunTimes.avgProcessingSeconds`, `slowest`, `tenants` |
-| Waiting time | Wall clock minus processing: queued for a worker slot, retry backoff, held | `overview.completedRunTimes.avgWaitingSeconds`, `slowest` |
+| Waiting time | Wall clock minus processing: queued for a worker slot or a lane, retry backoff, waiting for a paused service, held | `overview.completedRunTimes.avgWaitingSeconds`, `slowest` |
 | Seconds per page | Processing ÷ pages, over completed runs with pages | `overview`, `steps[]`, `slowest` |
 | Step attempt time | All attempts of a step, failed ones included, and its share of all steps | `steps[].attemptSeconds`, `sharePercent` |
 | Step duration | p50 / p95 / max of the attempts that finished the step | `steps[]` |
@@ -65,7 +65,7 @@ Every row on the Improvement and Tenants pages links down: a failure group to it
 
 | Metric | Definition | Source |
 |---|---|---|
-| Attempt outcomes | DONE, RETRY, GAVE_UP, FAIL, LEASE_LOST, INTERRUPTED (see below) | `overview.attempts`, `steps[]` |
+| Attempt outcomes | DONE, RETRY, GAVE_UP, FAIL, LEASE_LOST, INTERRUPTED (see below); SKIPPED and PAUSED attempts are in the `attempts` total without a column of their own | `overview.attempts`, `steps[]` |
 | Problem % | (RETRY + GAVE_UP + FAIL) ÷ finished attempts that were not infrastructure | `overview.attempts.problemPercent` |
 | Terminal failures | Attempts that stopped a run (FAIL, GAVE_UP) | `steps[]`, `failures[].terminal` |
 | Top distinct failures | Failures grouped by step and error signature, most frequent first | `failures` |
@@ -73,6 +73,7 @@ Every row on the Improvement and Tenants pages links down: a failure group to it
 | Step results | Per step, runs whose result is DONE, PARTIAL, SKIPPED or FAILED | `coverage[]` |
 | Coverage | Items OK ÷ items meant to be processed (total minus skipped), per run, then averaged over runs (`avgCoverage`) and pooled over items (`itemCoverage`); runs below 1 (`belowFull`) | `coverage[]` |
 | Failed model calls | Calls still recorded in `gata_llm_failures`, by step, kind and model; items are distinct run and item, so a cut-off item and its retry are 2 calls and 1 item | `model-failures` |
+| Service outages | Per service (MinerU, chat, vision, embedding), the pauses in the period, the seconds paused inside it, the longest pause, and whether one is going on. Platform-wide, so not narrowed by `customerId` or `projectId`, and platform keys only | `GET /api/v1/services/outages` |
 
 ## Definitions
 
@@ -103,8 +104,9 @@ Each step attempt in `gata_ingestion_step_log` records its `outcome`:
 | `FAIL` | A permanent problem; the run FAILED | problem, terminal |
 | `LEASE_LOST` | The worker stopped heartbeating, or another worker took the run | infrastructure |
 | `INTERRUPTED` | The instance shut down and gave the run back | infrastructure |
+| `PAUSED` | A service the step needs did not answer; the service was paused and the run given back without counting the attempt | infrastructure |
 
-Infrastructure outcomes are left out of the failure ranking and the problem percentage by default (`failures?infrastructure=true` includes them), so restarting GATA during development does not look like a document problem. A run failed by the poller after repeated lost leases ("Step N did not finish after M attempts") has no attempt of its own; its history shows as `LEASE_LOST` attempts.
+Infrastructure outcomes are left out of the failure ranking and the problem percentage by default (`failures?infrastructure=true` includes them), so restarting GATA or stopping a model server during development does not look like a document problem. How long each service was out is in `GET /api/v1/services/outages`. A run failed by the poller after repeated lost leases ("Step N did not finish after M attempts") has no attempt of its own; its history shows as `LEASE_LOST` attempts.
 
 ### Error signatures
 
@@ -178,6 +180,7 @@ GET /api/v1/metrics/failures?projectId=0198…&from=2026-11-01T00:00:00Z&to=2026
 | `gata_item_facts` | One row per model item: step, kind, status, model, model call, duration, tokens, error signature |
 | `gata_step_result_facts` | One row per step result: tenant, step, status, item counts, coverage, error signature, the run's creation time |
 | `gata_llm_failure_facts` | One row per failed model call: tenant, step, item type and key, call no, kind, model, duration, completion tokens |
+| `gata_service_pauses`, `gata_service_status` | Finished service pauses, and the pauses going on now; read by `/services/outages` |
 
 The API reads only these views, so psql gives the same numbers:
 
