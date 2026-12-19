@@ -20,7 +20,12 @@ public enum AttemptOutcome {
     /** The worker stopped heartbeating, or another worker took the run over. */
     LEASE_LOST,
     /** The instance shut down; the run was given back without counting the attempt. */
-    INTERRUPTED;
+    INTERRUPTED,
+    /**
+     * A service the step needs did not answer; the service is paused and the run was given back
+     * without counting the attempt.
+     */
+    PAUSED;
 
     /**
      * The log status that goes with the outcome. Derived rather than passed beside it, so the two

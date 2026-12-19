@@ -42,12 +42,14 @@ public final class TimeoutStreak {
      *
      * @param itemLabel the item as errors name it, for the error that stops the step
      * @return the item's failed call (empty when the exception carries none), to store with its failure
-     * @throws LlmException.Unavailable when this timeout makes {@code limit} in a row
+     * @throws LlmException.TimedOut when this timeout makes {@code limit} in a row: a timeout,
+     *                                not an unavailable server, so the step retries rather than
+     *                                pausing the server, which answers
      */
     public List<FailedCall> timedOut(LlmException.TimedOut timeout, String itemLabel) {
         int n = inARow.incrementAndGet();
         if (n >= limit) {
-            throw new LlmException.Unavailable(("%d items in a row timed out, which points at the server or a gateway"
+            throw new LlmException.TimedOut(("%d items in a row timed out, which points at the server or a gateway"
                     + " timeout, not the items; last %s: %s").formatted(n, itemLabel, timeout.getMessage()), timeout);
         }
         itemsTimedOut.incrementAndGet();

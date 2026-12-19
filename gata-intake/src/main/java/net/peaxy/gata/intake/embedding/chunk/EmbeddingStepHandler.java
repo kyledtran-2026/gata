@@ -12,6 +12,7 @@ import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.ItemCounts;
+import net.peaxy.gata.intake.ingestion.step.ModelService;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
@@ -155,7 +156,9 @@ public class EmbeddingStepHandler implements StepHandler {
             return StepResult.done(details, ItemCounts.allOk(counts.vectors()));
         } catch (LlmException e) {
             return switch (e) {
-                case LlmException.Unavailable u -> StepResult.retry("Embedding server unavailable: " + u.getMessage());
+                case LlmException.TimedOut t -> StepResult.retry("Embedding server timing out: " + t.getMessage());
+                case LlmException.Unavailable u ->
+                        StepResult.paused(ModelService.EMBEDDING, "Embedding server unavailable: " + u.getMessage());
                 case LlmException.Rejected r -> StepResult.fail("Embedding server rejected the request: " + r.getMessage());
             };
         } catch (EmbeddingSpaceException e) {

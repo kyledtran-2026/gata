@@ -26,11 +26,22 @@ public sealed interface StepResult {
     }
 
     /**
-     * A problem of the server or the environment (model server down, too many timeouts in a row,
-     * object store error); the step runs again after a backoff, up to gata.worker.max-attempts, and
-     * then the run is FAILED, whether the step is optional or not.
+     * A problem of the environment that does not need the step to wait for a service (too many
+     * timeouts in a row, an object store error); the step runs again after a backoff, up to
+     * gata.worker.max-attempts, and then the run is FAILED, whether the step is optional or not.
      */
     record Retry(String reason) implements StepResult {
+    }
+
+    /**
+     * A service the step needs did not answer at all (connection refused, HTTP 429 or 5xx after the
+     * client's retries, MinerU unreachable past its grace period). The worker pauses the service, so
+     * no step that needs it is claimed until a probe finds it back, and puts the run back without
+     * counting the attempt: an outage is not the document's problem and must not fail it.
+     *
+     * <p>A server that answers slowly is up: a timeout streak is a {@link Retry}.
+     */
+    record Paused(ModelService service, String reason) implements StepResult {
     }
 
     /**
@@ -59,5 +70,9 @@ public sealed interface StepResult {
 
     static StepResult fail(String reason) {
         return new Fail(reason);
+    }
+
+    static StepResult paused(ModelService service, String reason) {
+        return new Paused(service, reason);
     }
 }

@@ -6,6 +6,7 @@ import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.Prof
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.ItemCounts;
+import net.peaxy.gata.intake.ingestion.step.ModelService;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
@@ -311,7 +312,10 @@ public class QuestionStepHandler implements StepHandler {
                     // one. Closing the pool interrupts them; finished sets stay for the next attempt.
                     pool.shutdownNow();
                     return switch (ee.getCause()) {
-                        case LlmException.Unavailable u -> StepResult.retry("Chat model unavailable: " + u.getMessage());
+                        // A streak of timeouts (TimeoutStreak): the server answers, so retry it.
+                        case LlmException.TimedOut t -> StepResult.retry("Chat model timing out: " + t.getMessage());
+                        case LlmException.Unavailable u ->
+                                StepResult.paused(ModelService.CHAT, "Chat model unavailable: " + u.getMessage());
                         case CancellationException c -> throw c;
                         case RuntimeException r -> throw r;
                         case Throwable t -> StepResult.retry(t.toString());

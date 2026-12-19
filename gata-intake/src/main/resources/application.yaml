@@ -161,6 +161,22 @@ gata:
       default: ${WORKER_CONCURRENCY:1}
       "200": ${MINERU_CONCURRENCY:1}    # MinerU parsing; one GPU in development
       "700": ${EMBEDDING_CONCURRENCY:1} # embedding; the server batches requests itself
+    # Steps that share one resource, with how many runs may be in them at once. A run enters the lane
+    # at its first lane step and leaves when its next step is outside it; others wait in the table.
+    # llm: the model steps (300-600) on one model server, one document at a time, while MinerU (200)
+    # parses the next documents. 400 calls no model but sits between model steps, so it is in the lane.
+    lanes:
+      llm:
+        steps: [ 300, 310, 320, 400, 500, 600 ]
+        capacity: ${LLM_LANE_CAPACITY:1}
+    # A step that finds its service down pauses the service: no step that needs it is claimed
+    # until a probe (GET /models, MinerU /v1/health) gets an answer. Chat and vision on one URL
+    # pause together. Runs waiting for a service use no attempts, up to max-pauses-per-step.
+    services:
+      probe-interval: ${GATA_SERVICE_PROBE_INTERVAL:30s}
+      probe-max-interval: ${GATA_SERVICE_PROBE_MAX_INTERVAL:5m}
+      probe-timeout: 10s
+      max-pauses-per-step: 10
 
   purge:
     soft-delete-retention: 30d

@@ -317,6 +317,8 @@ CREATE TABLE gata_ingestion_runs (
     lease_expires_at      TIMESTAMPTZ,
     next_attempt_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     hold_after_step       INTEGER,
+    lane                  VARCHAR(40),
+    lane_entered_at       TIMESTAMPTZ,
     object_prefix         VARCHAR(1024) NOT NULL,
     mineru_task_id        VARCHAR(200),
     mineru_instance       VARCHAR(500),
@@ -352,7 +354,12 @@ CREATE TABLE gata_ingestion_runs (
         CHECK (question_settings IS NULL OR jsonb_typeof(question_settings) = 'object'),
     CONSTRAINT gata_ingestion_runs_refresh_ck
         CHECK ((refresh_mode IS NULL) = (refresh_requested_at IS NULL)
-               AND (refresh_mode IS NULL OR refresh_mode IN ('STALE', 'ALL', 'FAILED')))
+               AND (refresh_mode IS NULL OR refresh_mode IN ('STALE', 'ALL', 'FAILED'))),
+    -- A failed or completed run holds no lane slot; one that did would keep the lane full for good.
+    CONSTRAINT gata_ingestion_runs_lane_ck
+        CHECK ((lane IS NULL) = (lane_entered_at IS NULL)
+               AND (lane IS NULL OR (lane ~ '^[a-z][a-z0-9-]{0,39}$'
+                                     AND step_status <> 'FAILED' AND completed_at IS NULL)))
 );
 
 -- Rows the worker may claim: everything except finished and failed runs.
@@ -364,6 +371,30 @@ CREATE INDEX gata_ingestion_runs_work_ix
 -- Range scans of the metrics endpoints: runs by creation.
 CREATE INDEX gata_ingestion_runs_created_ix
     ON gata_ingestion_runs (created);
+
+-- A lane's occupancy, counted on every admission.
+CREATE INDEX gata_ingestion_runs_lane_ix
+    ON gata_ingestion_runs (lane)
+    WHERE lane IS NOT NULL;
+
+-- The step a claim of the row would run, or NULL when the row is not claimable now. One definition
+-- for the worker's claim and its lane admission (RunRepository), so the two cannot drift apart.
+CREATE OR REPLACE FUNCTION gata_claim_step(steps INTEGER[], current_step INTEGER, step_status TEXT,
+                                           next_attempt_at TIMESTAMPTZ, lease_expires_at TIMESTAMPTZ,
+                                           hold_after_step INTEGER) RETURNS INTEGER
+LANGUAGE sql STABLE AS $fn$
+SELECT CASE
+           WHEN step_status = 'DONE' AND current_step <> gata_last_step()
+                AND (hold_after_step IS NULL
+                     OR steps[array_position(steps, current_step) + 1] <= hold_after_step)
+               THEN steps[array_position(steps, current_step) + 1]
+           WHEN step_status = 'PENDING' AND next_attempt_at <= now() THEN current_step
+           WHEN step_status = 'RUNNING' AND lease_expires_at < now() THEN current_step
+       END
+$fn$;
+
+COMMENT ON FUNCTION gata_claim_step(INTEGER[], INTEGER, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, INTEGER) IS
+    'The step a worker would run if it claimed the run now: the next step of a DONE run that is not complete and not stopped at its hold point, the current step of a PENDING run whose retry time has come or of a RUNNING run whose lease expired; NULL otherwise. Stable, not immutable: it reads now().';
 
 CREATE TRIGGER gata_ingestion_runs_updated
     BEFORE UPDATE ON gata_ingestion_runs
@@ -395,6 +426,10 @@ COMMENT ON COLUMN gata_ingestion_runs.next_attempt_at IS
     'Earliest time a PENDING step may be claimed (retry backoff).';
 COMMENT ON COLUMN gata_ingestion_runs.hold_after_step IS
     'Copy of the project''s hold_after_step taken when the run was created. The worker runs no step after this one until the run is released (set to NULL). NULL: no hold.';
+COMMENT ON COLUMN gata_ingestion_runs.lane IS
+    'Lane (gata.worker.lanes) whose slot the run holds: set when the worker lets the run into the lane''s first step of its step list, cleared when its next step is outside the lane, when it stops at its hold point, when it fails, and when it is refreshed. A run whose next step is a lane step waits until a slot is free. NULL: in no lane.';
+COMMENT ON COLUMN gata_ingestion_runs.lane_entered_at IS
+    'When the run was let into its lane; NULL when lane is NULL.';
 COMMENT ON COLUMN gata_ingestion_runs.object_prefix IS
     'Bucket-relative key prefix for this run''s artifacts.';
 COMMENT ON COLUMN gata_ingestion_runs.mineru_task_id IS
@@ -459,7 +494,7 @@ CREATE TABLE gata_ingestion_step_log (
     -- A skipped step is finished, so its attempt is DONE; outcome tells it from a step that ran.
     CONSTRAINT gata_ingestion_step_log_outcome_ck
         CHECK ((outcome IS NULL
-                OR outcome IN ('DONE', 'SKIPPED', 'RETRY', 'GAVE_UP', 'FAIL', 'LEASE_LOST', 'INTERRUPTED'))
+                OR outcome IN ('DONE', 'SKIPPED', 'RETRY', 'GAVE_UP', 'FAIL', 'LEASE_LOST', 'INTERRUPTED', 'PAUSED'))
                AND (status = 'RUNNING') = (outcome IS NULL)
                AND (status = 'DONE') = coalesce(outcome IN ('DONE', 'SKIPPED'), false)),
     CONSTRAINT gata_ingestion_step_log_progress_ck
@@ -487,7 +522,7 @@ COMMENT ON COLUMN gata_ingestion_step_log.attempt IS
 COMMENT ON COLUMN gata_ingestion_step_log.status IS
     'RUNNING, DONE, or FAILED. An attempt whose worker lost its lease is marked FAILED with the error "lease expired". A skipped step''s attempt is DONE with outcome SKIPPED.';
 COMMENT ON COLUMN gata_ingestion_step_log.outcome IS
-    'How the attempt ended: DONE; SKIPPED (an optional step that did not run; the run went on, see gata_run_step_results); RETRY (temporary problem, the step runs again); GAVE_UP (temporary problem at the last allowed attempt, so the run FAILED); FAIL (permanent problem, the run FAILED); LEASE_LOST (the worker stopped heartbeating or another worker took the run); INTERRUPTED (shutdown; the run was given back). NULL while RUNNING. LEASE_LOST and INTERRUPTED are infrastructure, not problems of the document.';
+    'How the attempt ended: DONE; SKIPPED (an optional step that did not run; the run went on, see gata_run_step_results); RETRY (temporary problem, the step runs again); GAVE_UP (temporary problem at the last allowed attempt, so the run FAILED); FAIL (permanent problem, the run FAILED); LEASE_LOST (the worker stopped heartbeating or another worker took the run); INTERRUPTED (shutdown; the run was given back); PAUSED (a service the step needs did not answer; it was paused and the run given back without counting the attempt, see gata_service_status). NULL while RUNNING. LEASE_LOST, INTERRUPTED and PAUSED are infrastructure, not problems of the document.';
 COMMENT ON COLUMN gata_ingestion_step_log.worker_id IS
     'Worker that made the attempt.';
 COMMENT ON COLUMN gata_ingestion_step_log.started_at IS
@@ -573,3 +608,30 @@ COMMENT ON COLUMN gata_run_step_results.details IS
     'Step-specific counts and settings as a JSON object, as in the attempt''s details.';
 COMMENT ON COLUMN gata_run_step_results.updated IS
     'When the row was last written.';
+
+-- ---------------------------------------------------------------------------
+-- Paused services
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE gata_service_status (
+    service        VARCHAR(20) PRIMARY KEY,
+    paused_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_error     TEXT NOT NULL,
+    next_probe_at  TIMESTAMPTZ NOT NULL,
+    probe_failures INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT gata_service_status_service_ck CHECK (service IN ('MINERU', 'CHAT', 'VISION', 'EMBEDDING')),
+    CONSTRAINT gata_service_status_failures_ck CHECK (probe_failures >= 0)
+);
+
+COMMENT ON TABLE gata_service_status IS
+    'Services the pipeline found unreachable. A row means paused: the worker claims no step that needs the service, and the runs that found it down wait without using attempts. A probe that gets an answer deletes the row and the runs go on. Shared by every instance.';
+COMMENT ON COLUMN gata_service_status.service IS
+    'MINERU (step 200), VISION (300, 310), CHAT (320, 500, 600), or EMBEDDING (700). Services on the same server are paused together.';
+COMMENT ON COLUMN gata_service_status.paused_at IS
+    'When the first step found the service down; kept while it stays down, for how long it was out.';
+COMMENT ON COLUMN gata_service_status.last_error IS
+    'The latest error: from the step that paused the service, then from each failed probe.';
+COMMENT ON COLUMN gata_service_status.next_probe_at IS
+    'When the service is probed next. A worker moves it ahead before probing, so two instances do not probe at once; the runs it paused wait until then.';
+COMMENT ON COLUMN gata_service_status.probe_failures IS
+    'Probes that failed since the pause; the wait before the next one doubles with each, up to gata.worker.services.probe-max-interval.';

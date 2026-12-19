@@ -14,6 +14,7 @@ import net.peaxy.gata.intake.extraction.table.TableExtractionRepository.Method;
 import net.peaxy.gata.intake.extraction.table.TableExtractionRepository.Saved;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.ItemCounts;
+import net.peaxy.gata.intake.ingestion.step.ModelService;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
@@ -221,7 +222,10 @@ public class TableReextractionStepHandler implements StepHandler {
                     // interrupts them, and what already finished stays stored for the next attempt.
                     pool.shutdownNow();
                     return switch (ee.getCause()) {
-                        case LlmException.Unavailable u -> StepResult.retry("Vision model unavailable: " + u.getMessage());
+                        // A streak of timeouts (TimeoutStreak): the server answers, so retry it.
+                        case LlmException.TimedOut t -> StepResult.retry("Vision model timing out: " + t.getMessage());
+                        case LlmException.Unavailable u ->
+                                StepResult.paused(ModelService.VISION, "Vision model unavailable: " + u.getMessage());
                         case ObjectStoreException s -> StepResult.retry("Object store error: " + s.getMessage());
                         case CancellationException c -> throw c;
                         case RuntimeException r -> throw r;

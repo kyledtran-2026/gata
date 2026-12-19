@@ -1,13 +1,17 @@
 package net.peaxy.gata.intake.ingestion.worker;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Positive;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,6 +22,11 @@ import java.util.Map;
  * @param maxAttempts  attempts per step before the run is marked FAILED
  * @param retryBackoff wait before retry n is retryBackoff × n
  * @param concurrency  "default" plus step ids as keys, for example {default: 4, "200": 1}
+ * @param lanes        steps that share one resource, by lane name, with how many runs may be in
+ *                     them at once ({@link Lane}); for example {llm: {steps: [300, 310, 320, 400, 500, 600],
+ *                     capacity: 1}} lets one document at a time into the model steps while MinerU
+ *                     parses the next. Empty: every step is claimed on its own.
+ * @param services     pausing and probing a service a step found down ({@link ServiceMonitor})
  */
 @Validated
 @ConfigurationProperties("gata.worker")
@@ -31,14 +40,68 @@ public record WorkerProperties(
         @Positive @DefaultValue("3") int maxAttempts,
         @DefaultValue("30s") Duration retryBackoff,
         @DefaultValue("30s") Duration shutdownTimeout,
-        @DefaultValue Map<String, Integer> concurrency) {
+        @DefaultValue Map<String, Integer> concurrency,
+        @Valid @DefaultValue Map<String, LaneSettings> lanes,
+        @Valid @DefaultValue Services services) {
 
+    /**
+     * Service pauses.
+     *
+     * @param probeInterval     first probe after a pause; doubles after each failed probe
+     * @param probeMaxInterval  longest wait between probes
+     * @param probeTimeout      time a probe waits for an answer
+     * @param maxPausesPerStep  pauses of one run's step before a further one counts as a failed
+     *                          attempt: a server that answers probes but fails every request of
+     *                          one document must not hold that document forever
+     */
+    public record Services(@DefaultValue("30s") Duration probeInterval,
+                           @DefaultValue("5m") Duration probeMaxInterval,
+                           @DefaultValue("10s") Duration probeTimeout,
+                           @Positive @DefaultValue("10") int maxPausesPerStep) {
+
+        public Services {
+            if (probeInterval.isNegative() || probeInterval.isZero() || probeMaxInterval.compareTo(probeInterval) < 0) {
+                throw new IllegalArgumentException("gata.worker.services.probe-interval must be positive and at most "
+                        + "probe-max-interval");
+            }
+        }
+
+        public static Services defaults() {
+            return new Services(Duration.ofSeconds(30), Duration.ofMinutes(5), Duration.ofSeconds(10), 10);
+        }
+    }
+
+    /**
+     * One lane as configured; checked into a {@link Lane} by {@link Lanes}.
+     *
+     * @param steps    step ids of the lane
+     * @param capacity runs in the lane at once
+     */
+    public record LaneSettings(@NotEmpty List<Integer> steps, @Positive @DefaultValue("1") int capacity) {
+
+        public LaneSettings {
+            steps = steps == null ? List.of() : List.copyOf(steps);
+        }
+    }
+
+    /** The constructor configuration binds to; the record has a second one for settings built in code. */
+    @ConstructorBinding
     public WorkerProperties {
         concurrency = concurrency == null ? Map.of() : Map.copyOf(concurrency);
+        lanes = lanes == null ? Map.of() : Map.copyOf(lanes);
+        services = services == null ? Services.defaults() : services;
         if (heartbeatInterval.multipliedBy(2).compareTo(leaseDuration) > 0) {
             throw new IllegalArgumentException("gata.worker.heartbeat-interval must be at most half of lease-duration, "
                     + "or leases expire between heartbeats");
         }
+    }
+
+    /** Settings built in code (tests), without lanes and with the default service settings. */
+    public WorkerProperties(boolean enabled, String workerId, Duration pollInterval, int batchSize, Duration leaseDuration,
+                            Duration heartbeatInterval, int maxAttempts, Duration retryBackoff, Duration shutdownTimeout,
+                            Map<String, Integer> concurrency) {
+        this(enabled, workerId, pollInterval, batchSize, leaseDuration, heartbeatInterval, maxAttempts, retryBackoff,
+                shutdownTimeout, concurrency, Map.of(), Services.defaults());
     }
 
     public int defaultConcurrency() {

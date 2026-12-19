@@ -105,7 +105,9 @@ public class RunRefreshRepository {
      * Only a run that is not being worked on (DONE, including completed, or FAILED) is changed;
      * the condition is in the statement, so a worker claiming the run at the same moment cannot
      * be overwritten. The step results of {@code fromStep} and every later step are deleted in
-     * the same statement: those steps run again and write new ones.
+     * the same statement: those steps run again and write new ones. A run between two steps of a
+     * lane gives up its slot: it goes back through admission when it reaches a lane step again, so
+     * a run refreshed back to parsing does not keep the model steps' lane full while it parses.
      *
      * @return false when the run was not in a state to refresh, or {@code fromStep} is not in the
      *         current step list
@@ -117,7 +119,8 @@ public class RunRefreshRepository {
                             SET steps = c.current_steps, optional_steps = c.current_optional, current_step = :fromStep,
                                 step_status = 'PENDING', attempts = 0,
                                 next_attempt_at = now(), completed_at = NULL, error = NULL, locked_by = NULL,
-                                lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now()
+                                lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now(),
+                                lane = NULL, lane_entered_at = NULL
                             FROM pipeline c
                             WHERE r.id = c.id
                               AND r.step_status IN ('DONE', 'FAILED')

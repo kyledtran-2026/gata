@@ -3,12 +3,7 @@ package net.peaxy.gata.intake.enrichment.image;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
-import net.peaxy.gata.intake.ingestion.step.ItemCounts;
-import net.peaxy.gata.intake.ingestion.step.Refresh;
-import net.peaxy.gata.intake.ingestion.step.RunContext;
-import net.peaxy.gata.intake.ingestion.step.StepProgress;
-import net.peaxy.gata.intake.ingestion.step.StepResult;
-import net.peaxy.gata.intake.ingestion.step.Steps;
+import net.peaxy.gata.intake.ingestion.step.*;
 import net.peaxy.gata.intake.llm.failure.ItemFailureProperties;
 import net.peaxy.gata.intake.objectstore.ObjectInfo;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
@@ -232,13 +227,17 @@ class ImageDescriptionStepHandlerTest {
     }
 
     @Test
-    void unavailableModelRetriesTheStep() {
+    void unavailableModelPausesTheVisionService() {
         when(describer.describe(any(), anyString(), any())).thenThrow(new LlmException.Unavailable("down", null));
 
         StepResult result = handler.execute(context("application/pdf"));
 
-        assertThat(result).isInstanceOf(StepResult.Retry.class);
-        assertThat(((StepResult.Retry) result).reason()).contains("down").contains("image element");
+        // No answer at all: the server is down, not this image's problem. The step pauses VISION
+        // and the run waits for it without using an attempt.
+        assertThat(result).isInstanceOf(StepResult.Paused.class);
+        StepResult.Paused paused = (StepResult.Paused) result;
+        assertThat(paused.service()).isEqualTo(ModelService.VISION);
+        assertThat(paused.reason()).contains("down").contains("image element");
         verify(repo, never()).copy(any(), anyInt(), any());
         assertThat(progress.done.get()).as("an image that stops the step is not counted").isZero();
     }

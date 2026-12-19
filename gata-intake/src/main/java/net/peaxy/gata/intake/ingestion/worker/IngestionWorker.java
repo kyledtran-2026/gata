@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,6 +36,17 @@ import net.peaxy.gata.intake.ingestion.step.Steps;
  *
  * <p>Every attempt is closed with an {@link AttemptOutcome}, so metrics can tell a failure that
  * was retried from one that stopped the run, and both from a worker that went away.
+ *
+ * <p><b>Lanes.</b> Each poll first lets waiting runs into every {@link Lane} that has a free slot
+ * ({@link RunRepository#admit}), then claims the rest. A run waiting for a lane stays in the table
+ * as it is; the next poll after a run leaves the lane lets the next one in, so no message is
+ * needed. Steps outside the lanes go on meanwhile: MinerU parses the next document while the model
+ * steps work on this one.
+ *
+ * <p><b>Service pauses.</b> A step that finds its service down ({@link StepResult.Paused}) pauses
+ * the service ({@link ServiceMonitor}) and gives its run back without counting the attempt. Until a
+ * probe finds the service back, no poll claims or admits a step that needs it; the other steps go
+ * on. Each poll probes the paused services that are due before it claims.
  */
 @Component
 @EnableConfigurationProperties(WorkerProperties.class)
@@ -43,6 +56,8 @@ public class IngestionWorker {
 
     private final WorkerProperties props;
     private final RunRepository runs;
+    private final Lanes lanes;
+    private final ServiceMonitor monitor;
     private final JsonMapper json;
     private final Map<Integer, StepHandler> handlers;
     private final StepExecutor executor;
@@ -50,9 +65,12 @@ public class IngestionWorker {
     private volatile boolean running;
     private Thread poller;
 
-    public IngestionWorker(WorkerProperties props, RunRepository runs, JsonMapper json, List<StepHandler> handlerBeans) {
+    public IngestionWorker(WorkerProperties props, RunRepository runs, Lanes lanes, ServiceMonitor monitor,
+                           JsonMapper json, List<StepHandler> handlerBeans) {
         this.props = props;
         this.runs = runs;
+        this.lanes = lanes;
+        this.monitor = monitor;
         this.json = json;
         this.handlers = handlerBeans.stream().collect(Collectors.toMap(StepHandler::stepId, Function.identity(),
                 (a, b) -> {
@@ -64,19 +82,35 @@ public class IngestionWorker {
 
     /**
      * Starts polling once the application is ready, which is after every ApplicationRunner
-     * (including EnvironmentInitializer) has finished. Fails startup if a mapped step has no handler.
+     * (including EnvironmentInitializer) has finished. Fails startup if a mapped step has no handler,
+     * or a lane names a step no step list uses (a typo would leave the lane empty forever).
      */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
-        Set<Integer> missing = runs.mappedStepIds().stream()
+        Set<Integer> mapped = runs.mappedStepIds();
+        Set<Integer> missing = mapped.stream()
                 .filter(step -> step != Steps.UPLOAD && !handlers.containsKey(step))  // the upload itself does step 100
                 .collect(Collectors.toSet());
         if (!missing.isEmpty()) {
             throw new IllegalStateException("No StepHandler for steps " + missing + " used in gata_map_ingestion_steps");
         }
+        Set<Integer> unknownLaneSteps = lanes.unknownSteps(mapped);
+        if (!unknownLaneSteps.isEmpty()) {
+            throw new IllegalStateException("gata.worker.lanes names steps " + unknownLaneSteps
+                    + " that no step list in gata_map_ingestion_steps uses");
+        }
         if (!props.enabled()) {
             LOG.info("Ingestion worker disabled (gata.worker.enabled=false)");
             return;
+        }
+        // Only a polling instance touches lane slots: an API-only instance may run other settings.
+        int cleared = runs.clearUnknownLanes(lanes.names());
+        if (cleared > 0) {
+            LOG.info("Gave up the slots of {} runs in lanes no longer configured", cleared);
+        }
+        for (Lane lane : lanes.all()) {
+            LOG.info("Lane {}: steps {}, {} run(s) at once, {} in it now", lane.name(),
+                    lane.steps().stream().sorted().toList(), lane.capacity(), runs.occupancy(lane));
         }
         running = true;
         poller = Thread.ofVirtual().name("gata-poller").start(this::pollLoop);
@@ -95,10 +129,19 @@ public class IngestionWorker {
 
     /** One polling cycle. Public so tests can drive the worker without the background thread. */
     public int pollOnce() {
-        Set<Integer> fullSteps = handlers.keySet().stream()
+        monitor.probeDue();
+        // Steps without a free executor slot, and steps of paused services.
+        Set<Integer> blocked = handlers.keySet().stream()
                 .filter(step -> executor.available(step) == 0)
-                .collect(Collectors.toSet());
-        List<ClaimedRun> claimed = runs.claim(props.batchSize(), workerId, props.leaseDuration(), fullSteps);
+                .collect(Collectors.toCollection(HashSet::new));
+        blocked.addAll(monitor.blockedSteps());
+        List<ClaimedRun> claimed = new ArrayList<>();
+        for (Lane lane : lanes.all()) {
+            List<ClaimedRun> admitted = runs.admit(lane, props.batchSize(), workerId, props.leaseDuration(), blocked);
+            admitted.forEach(run -> LOG.info("Run {} entered lane {} at step {}", run.runId(), lane.name(), run.step()));
+            claimed.addAll(admitted);
+        }
+        claimed.addAll(runs.claim(props.batchSize(), workerId, props.leaseDuration(), blocked));
         for (ClaimedRun run : claimed) {
             if (run.attempt() > props.maxAttempts()) {
                 // A run whose worker kept dying mid-step (each expired lease counts as an attempt).
@@ -183,14 +226,23 @@ public class IngestionWorker {
 
     /**
      * Decides what the result means ({@link StepDecision}: optional steps skip instead of failing,
-     * failed items make the step PARTIAL) and records it in one transaction.
+     * failed items make the step PARTIAL, a service found down pauses it) and records it in one
+     * transaction. The service is paused before the run is given back, so no poll in between claims
+     * the run again.
      */
     private void apply(ClaimedRun claimed, UUID logId, StepResult result) {
+        int pauses = result instanceof StepResult.Paused ? runs.pauses(claimed.runId(), claimed.step()) : 0;
         StepDecision decision = StepDecision.of(result, claimed.optional(), claimed.attempt(), props.maxAttempts(),
-                () -> over(claimed));
+                pauses, props.services().maxPausesPerStep(), () -> over(claimed));
         String details = result instanceof StepResult.Done done ? json.writeValueAsString(done.details()) : "{}";
-        Duration delay = props.retryBackoff().multipliedBy(claimed.attempt());
+        Duration delay = decision.run() == StepDecision.RunAction.PAUSE && result instanceof StepResult.Paused paused
+                ? monitor.pause(paused.service(), paused.reason())
+                : props.retryBackoff().multipliedBy(claimed.attempt());
         boolean owned = runs.close(claimed, workerId, logId, decision, details, delay);
+        if (owned && decision.attempt() == AttemptOutcome.PAUSED) {
+            LOG.info("Run {} step {} waits {} for {}", claimed.runId(), claimed.step(), Durations.human(delay),
+                    ((StepResult.Paused) result).service());
+        }
         if (owned && decision.attempt() == AttemptOutcome.SKIPPED) {
             LOG.warn("Run {} step {} skipped (optional): {}", claimed.runId(), claimed.step(), decision.attemptError());
         }

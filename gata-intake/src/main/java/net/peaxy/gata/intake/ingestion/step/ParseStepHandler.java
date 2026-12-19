@@ -69,7 +69,8 @@ public class ParseStepHandler implements StepHandler {
             return store(ctx, task, state);
         } catch (MineruException e) {
             return switch (e) {
-                case MineruException.Unavailable u -> StepResult.retry(u.getMessage());
+                // Includes a server that stopped answering past gata.mineru.unreachable-grace while parsing.
+                case MineruException.Unavailable u -> StepResult.paused(ModelService.MINERU, u.getMessage());
                 case MineruException.TaskLost lost -> {
                     // Forget the task so the next attempt submits the document again.
                     runs.clearMineruTask(ctx.runId(), ctx.workerId());

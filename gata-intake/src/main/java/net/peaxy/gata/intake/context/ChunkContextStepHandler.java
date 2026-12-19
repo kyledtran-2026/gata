@@ -7,6 +7,7 @@ import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
 import net.peaxy.gata.intake.ingestion.RunRefreshRepository;
 import net.peaxy.gata.intake.ingestion.step.ItemCounts;
+import net.peaxy.gata.intake.ingestion.step.ModelService;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
@@ -199,7 +200,10 @@ public class ChunkContextStepHandler implements StepHandler {
                 } catch (ExecutionException ee) {
                     pool.shutdownNow();
                     return switch (ee.getCause()) {
-                        case LlmException.Unavailable u -> StepResult.retry("Chat model unavailable: " + u.getMessage());
+                        // A streak of timeouts (TimeoutStreak): the server answers, so retry it.
+                        case LlmException.TimedOut t -> StepResult.retry("Chat model timing out: " + t.getMessage());
+                        case LlmException.Unavailable u ->
+                                StepResult.paused(ModelService.CHAT, "Chat model unavailable: " + u.getMessage());
                         case CancellationException c -> throw c;
                         case RuntimeException r -> throw r;
                         case Throwable t -> StepResult.retry(t.toString());

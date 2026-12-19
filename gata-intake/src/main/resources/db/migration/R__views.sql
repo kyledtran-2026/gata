@@ -638,7 +638,7 @@ SELECT l.id                                             AS attempt_id,
        l.status,
        l.outcome,
        l.outcome IN ('FAIL', 'GAVE_UP')                 AS terminal,
-       l.outcome IN ('LEASE_LOST', 'INTERRUPTED')       AS infrastructure,
+       l.outcome IN ('LEASE_LOST', 'INTERRUPTED', 'PAUSED') AS infrastructure,
        l.worker_id,
        l.started_at,
        l.finished_at,
@@ -663,7 +663,7 @@ COMMENT ON VIEW gata_attempt_facts IS
 COMMENT ON COLUMN gata_attempt_facts.terminal IS
     'True when the attempt stopped the run (outcome FAIL or GAVE_UP).';
 COMMENT ON COLUMN gata_attempt_facts.infrastructure IS
-    'True when the attempt ended because of the worker, not the document (LEASE_LOST, INTERRUPTED).';
+    'True when the attempt ended because of the worker or a service, not the document (LEASE_LOST, INTERRUPTED, PAUSED).';
 COMMENT ON COLUMN gata_attempt_facts.duration IS
     'Time of the attempt; a running attempt counts up to now.';
 COMMENT ON COLUMN gata_attempt_facts.error_signature IS

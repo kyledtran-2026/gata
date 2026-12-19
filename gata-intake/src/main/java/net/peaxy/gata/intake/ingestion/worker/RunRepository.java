@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.ingestion.step.ItemCounts;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.Steps;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,62 +25,160 @@ import java.util.stream.Collectors;
  * Run state changes for the worker (Phase 1 design, section 6). Every update after the claim is
  * guarded by {@code locked_by = :workerId AND step_status = 'RUNNING'}, so a worker that has lost
  * its lease cannot overwrite the new owner's state; those methods return false in that case.
+ *
+ * <p><b>Lanes.</b> A run holds a slot of a {@link Lane} while {@code gata_ingestion_runs.lane} names
+ * it. Only {@link #admit} sets it, under an advisory lock and only while the lane has a free slot;
+ * {@link #claim} never moves a run into a lane step without it. The slot is given up when the run's
+ * next step is outside the lane, when it stops at its hold point ({@link #markDone}), when it fails
+ * ({@link #markFailed}), and when it is refreshed. A retry, a release, and an expired lease keep it:
+ * the run is still in the lane.
  */
 @Repository
 public class RunRepository {
 
-    private final JdbcClient jdbc;
+    /**
+     * The claim's candidate rows and the step each would run, for {@link #claim} and {@link #admit}.
+     * {@code gata_claim_step} decides claimability; the first two conditions repeat the predicate of
+     * gata_ingestion_runs_work_ix, so the index serves the scan. {@code %s} is the caller's filter.
+     */
+    private static final String CANDIDATES = """
+            SELECT r.id, s.step
+            FROM gata_ingestion_runs r
+            CROSS JOIN LATERAL (SELECT gata_claim_step(r.steps, r.current_step, r.step_status, r.next_attempt_at,
+                                                       r.lease_expires_at, r.hold_after_step) AS step) s
+            WHERE r.step_status <> 'FAILED'
+              AND NOT (r.step_status = 'DONE' AND r.current_step = gata_last_step())
+              AND s.step IS NOT NULL
+              AND s.step <> ALL (CAST(:blockedSteps AS integer[]))
+              AND %s
+            ORDER BY %s
+            LIMIT :limit
+            FOR UPDATE OF r SKIP LOCKED""";
 
-    public RunRepository(JdbcClient jdbc) {
+    /**
+     * Moves the candidates to their step as RUNNING under this worker's lease. A DONE run's attempt
+     * count starts again at 1; any other run's grows by one, so an expired lease counts as an attempt.
+     * {@code %s} sets the lane columns, or nothing.
+     */
+    private static final String TAKE = """
+            UPDATE gata_ingestion_runs r
+            SET current_step     = c.step,
+                attempts         = CASE WHEN r.step_status = 'DONE' THEN 1 ELSE r.attempts + 1 END,
+                step_status      = 'RUNNING',
+                locked_by        = :workerId,
+                lease_expires_at = now() + make_interval(secs => :leaseSeconds),
+                error            = NULL%s
+            FROM candidates c
+            WHERE r.id = c.id
+            RETURNING r.id, r.current_step, r.attempts, r.current_step = ANY (r.optional_steps) AS optional""";
+
+    private final JdbcClient jdbc;
+    private final Lanes lanes;
+
+    @Autowired
+    public RunRepository(JdbcClient jdbc, Lanes lanes) {
         this.jdbc = jdbc;
+        this.lanes = lanes;
+    }
+
+    /** A repository without lanes, for code that builds one by hand (tests). */
+    public RunRepository(JdbcClient jdbc) {
+        this(jdbc, Lanes.NONE);
     }
 
     /**
      * Claims up to {@code limit} runs and moves DONE runs to their next step, in one statement.
-     * SKIP LOCKED keeps instances from claiming the same run. Runs whose next step is in
-     * {@code fullSteps} are left for later, because this instance has no free slot for them.
+     * SKIP LOCKED keeps instances from claiming the same run. Runs whose step is in
+     * {@code blockedSteps} are left for later: this instance has no free slot for them.
      *
      * <p>A DONE run whose next step comes after its {@code hold_after_step} is not claimed: it waits,
-     * finished up to its hold point, until it is released (hold_after_step set to NULL).
+     * finished up to its hold point, until it is released (hold_after_step set to NULL). A run whose
+     * step is a lane step is claimed here only if it already holds a slot of that lane; otherwise it
+     * waits for {@link #admit}.
      */
-    public List<ClaimedRun> claim(int limit, String workerId, Duration lease, Collection<Integer> fullSteps) {
-        String full = fullSteps.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
+    public List<ClaimedRun> claim(int limit, String workerId, Duration lease, Collection<Integer> blockedSteps) {
+        return take(CANDIDATES.formatted(
+                        "(r.lane IS NOT NULL OR s.step <> ALL (CAST(:laneSteps AS integer[])))", "r.next_attempt_at"),
+                "", limit, workerId, lease, blockedSteps)
+                .param("laneSteps", array(lanes.allSteps()))
+                .query(RunRepository::claimed)
+                .list();
+    }
+
+    /**
+     * Lets runs into {@code lane} while it has free slots, and claims their first lane step, in one
+     * transaction. The advisory lock makes the count and the claim one decision across instances:
+     * without it, two instances could both see the last free slot and fill it twice.
+     *
+     * <p>Runs are let in by age ({@code created}), so documents go through the lane in upload order;
+     * a retriggered or refreshed run, being older, goes before newer uploads. A run's first lane step
+     * is the first one in its own step list, so a document type that skips a lane step enters at the
+     * next one.
+     *
+     * @return the runs let in, already RUNNING at their step; empty when the lane is full
+     */
+    @Transactional
+    public List<ClaimedRun> admit(Lane lane, int limit, String workerId, Duration lease,
+                                  Collection<Integer> blockedSteps) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+                .param("key", "gata.lane." + lane.name())
+                .query((rs, n) -> 1)
+                .single();
+        int occupied = occupancy(lane);
+        int free = Math.min(limit, lane.capacity() - occupied);
+        if (free <= 0) {
+            return List.of();
+        }
+        return take(CANDIDATES.formatted(
+                        "r.lane IS NULL AND s.step = ANY (CAST(:laneSteps AS integer[]))", "r.created, r.id"),
+                ",\n    lane = :lane,\n    lane_entered_at = now()", free, workerId, lease, blockedSteps)
+                .param("laneSteps", array(lane.steps()))
+                .param("lane", lane.name())
+                .query(RunRepository::claimed)
+                .list();
+    }
+
+    /** Runs holding a slot of {@code lane} now. */
+    public int occupancy(Lane lane) {
+        return jdbc.sql("SELECT count(*) FROM gata_ingestion_runs WHERE lane = :lane")
+                .param("lane", lane.name())
+                .query(Integer.class)
+                .single();
+    }
+
+    /**
+     * Gives up the slots of lanes no longer configured, so a renamed or removed lane does not keep
+     * runs out of its steps' new lane, or count against nothing. Called once at startup.
+     *
+     * @return runs whose slot was given up
+     */
+    public int clearUnknownLanes(Collection<String> configured) {
         return jdbc.sql("""
-                        WITH candidates AS (
-                            SELECT id
-                            FROM gata_ingestion_runs
-                            WHERE ((step_status = 'DONE' AND current_step <> gata_last_step()
-                                    AND (hold_after_step IS NULL
-                                         OR steps[array_position(steps, current_step) + 1] <= hold_after_step))
-                                OR (step_status = 'PENDING' AND next_attempt_at <= now())
-                                OR (step_status = 'RUNNING' AND lease_expires_at < now()))
-                              AND (CASE WHEN step_status = 'DONE'
-                                        THEN steps[array_position(steps, current_step) + 1]
-                                        ELSE current_step END) <> ALL (CAST(:fullSteps AS integer[]))
-                            ORDER BY next_attempt_at
-                            LIMIT :limit
-                            FOR UPDATE SKIP LOCKED
-                        )
-                        UPDATE gata_ingestion_runs r
-                        SET current_step     = CASE WHEN r.step_status = 'DONE'
-                                                    THEN r.steps[array_position(r.steps, r.current_step) + 1]
-                                                    ELSE r.current_step END,
-                            attempts         = CASE WHEN r.step_status = 'DONE' THEN 1 ELSE r.attempts + 1 END,
-                            step_status      = 'RUNNING',
-                            locked_by        = :workerId,
-                            lease_expires_at = now() + make_interval(secs => :leaseSeconds),
-                            error            = NULL
-                        FROM candidates c
-                        WHERE r.id = c.id
-                        RETURNING r.id, r.current_step, r.attempts, r.current_step = ANY (r.optional_steps) AS optional
+                        UPDATE gata_ingestion_runs
+                        SET lane = NULL, lane_entered_at = NULL
+                        WHERE lane IS NOT NULL AND lane <> ALL (CAST(:names AS text[]))
                         """)
-                .param("fullSteps", full)
+                .param("names", configured.stream().map(n -> "\"" + n + "\"").collect(Collectors.joining(",", "{", "}")))
+                .update();
+    }
+
+    private JdbcClient.StatementSpec take(String candidates, String laneSet, int limit, String workerId, Duration lease,
+                                          Collection<Integer> blockedSteps) {
+        return jdbc.sql("WITH candidates AS (\n" + candidates + "\n)\n" + TAKE.formatted(laneSet))
+                .param("blockedSteps", array(blockedSteps))
                 .param("limit", limit)
                 .param("workerId", workerId)
-                .param("leaseSeconds", lease.toSeconds())
-                .query((rs, n) -> new ClaimedRun(rs.getObject("id", UUID.class), rs.getInt("current_step"), rs.getInt("attempts"),
-                        rs.getBoolean("optional")))
-                .list();
+                .param("leaseSeconds", lease.toSeconds());
+    }
+
+    private static ClaimedRun claimed(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
+        return new ClaimedRun(rs.getObject("id", UUID.class), rs.getInt("current_step"), rs.getInt("attempts"),
+                rs.getBoolean("optional"));
+    }
+
+    /** A Postgres array literal of step ids, for {@code CAST(:x AS integer[])}. */
+    static String array(Collection<Integer> steps) {
+        return steps.stream().sorted().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
     }
 
     /** Gives a claimed run back without counting the attempt (no free slot for its step). */
@@ -125,6 +224,7 @@ public class RunRepository {
         if (step.isEmpty()) {
             return false;
         }
+        leaveLaneUnlessNextStepIsIn(runId);
         if (step.get() == Steps.COMPLETED) {
             jdbc.sql("""
                             UPDATE gata_documents d
@@ -145,7 +245,38 @@ public class RunRepository {
         return true;
     }
 
-    /** Puts the step back to PENDING; it is claimed again after {@code delay}. */
+    /**
+     * Gives up the run's lane slot unless its next step is in the same lane and the run is not
+     * stopping at its hold point there. A run held inside a lane lets the next run in; its release
+     * sends it back through {@link #admit}.
+     */
+    private void leaveLaneUnlessNextStepIsIn(UUID runId) {
+        String lane = jdbc.sql("SELECT lane FROM gata_ingestion_runs WHERE id = :runId")
+                .param("runId", runId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+        if (lane == null) {
+            return;
+        }
+        Set<Integer> laneSteps = lanes.find(lane).map(Lane::steps).orElse(Set.of());
+        jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET lane = NULL, lane_entered_at = NULL
+                        WHERE id = :runId
+                          AND NOT coalesce(current_step <> gata_last_step()
+                                           AND steps[array_position(steps, current_step) + 1]
+                                               = ANY (CAST(:laneSteps AS integer[]))
+                                           AND (hold_after_step IS NULL
+                                                OR steps[array_position(steps, current_step) + 1] <= hold_after_step),
+                                           false)
+                        """)
+                .param("runId", runId)
+                .param("laneSteps", array(laneSteps))
+                .update();
+    }
+
+    /** Puts the step back to PENDING; it is claimed again after {@code delay}. A lane slot is kept. */
     public boolean markRetry(UUID runId, String workerId, String error, Duration delay) {
         return jdbc.sql("""
                         UPDATE gata_ingestion_runs
@@ -160,10 +291,49 @@ public class RunRepository {
                 .update() == 1;
     }
 
+    /**
+     * Gives the run back after its step found a service down: PENDING again without counting the
+     * attempt, claimable after {@code delay} (the service's next probe, or at once when the probe
+     * finds it back). A lane slot is kept: the document still has the model steps to finish, and
+     * another document entering the lane would wait for the same service.
+     */
+    public boolean markPaused(UUID runId, String workerId, String error, Duration delay) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET step_status = 'PENDING', attempts = greatest(attempts - 1, 0), locked_by = NULL,
+                            lease_expires_at = NULL, error = :error,
+                            next_attempt_at = now() + make_interval(secs => :delaySeconds)
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("error", error)
+                .param("delaySeconds", delay.toSeconds())
+                .update() == 1;
+    }
+
+    /**
+     * Times this run's step was paused ({@code PAUSED} attempts in the step log), for the limit on
+     * pauses of one step: a server that answers probes but fails every request of one document
+     * must not pause the run forever.
+     */
+    public int pauses(UUID runId, int step) {
+        return jdbc.sql("""
+                        SELECT count(*) FROM gata_ingestion_step_log
+                        WHERE run_id = :runId AND step = :step AND outcome = 'PAUSED'
+                        """)
+                .param("runId", runId)
+                .param("step", step)
+                .query(Integer.class)
+                .single();
+    }
+
+    /** Stops the run as FAILED; it gives up its lane slot, so one bad document does not block the lane. */
     public boolean markFailed(UUID runId, String workerId, String error) {
         return jdbc.sql("""
                         UPDATE gata_ingestion_runs
-                        SET step_status = 'FAILED', locked_by = NULL, lease_expires_at = NULL, error = :error
+                        SET step_status = 'FAILED', locked_by = NULL, lease_expires_at = NULL, error = :error,
+                            lane = NULL, lane_entered_at = NULL
                         WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
                         """)
                 .param("runId", runId)
@@ -239,7 +409,7 @@ public class RunRepository {
      * without its step's result, and a result never says DONE for a run that did not move on.
      *
      * @param detailsJson the attempt's details as JSON object text, also the result's details
-     * @param retryDelay  the backoff when the decision is a retry
+     * @param retryDelay  the backoff when the decision is a retry; the wait for the service when it is a pause
      */
     @Transactional
     public boolean close(ClaimedRun claimed, String workerId, UUID logId, StepDecision decision, String detailsJson,
@@ -249,6 +419,7 @@ public class RunRepository {
             case DONE -> markDone(claimed.runId(), workerId);
             case RETRY -> markRetry(claimed.runId(), workerId, requireError(decision), retryDelay);
             case FAILED -> markFailed(claimed.runId(), workerId, requireError(decision));
+            case PAUSE -> markPaused(claimed.runId(), workerId, requireError(decision), retryDelay);
         };
         if (owned && decision.row() != null) {
             saveResult(claimed.runId(), claimed.step(), logId, decision.row(), detailsJson);

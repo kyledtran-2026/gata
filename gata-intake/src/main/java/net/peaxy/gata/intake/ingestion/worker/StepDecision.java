@@ -20,10 +20,18 @@ import java.util.function.Supplier;
  *   <tr><td>Retry, attempts left</td><td>retried, no result row</td><td>the same</td></tr>
  *   <tr><td>Retry, last attempt</td><td>FAILED, run FAILED</td><td>the same</td></tr>
  *   <tr><td>Fail</td><td>FAILED, run FAILED</td><td>SKIPPED, run moves on</td></tr>
+ *   <tr><td>Paused, pauses left</td><td>PAUSED, run waits for the service, no result row</td><td>the same</td></tr>
+ *   <tr><td>Paused, no pauses left</td><td>as Retry</td><td>the same</td></tr>
  * </table>
  *
- * <p>A retry writes no result: the step is still under way, and a row from an earlier run of the
- * step was deleted when the step was refreshed or retriggered.
+ * <p>A retry or a pause writes no result: the step is still under way, and a row from an earlier
+ * run of the step was deleted when the step was refreshed or retriggered.
+ *
+ * <p>A pause does not count as an attempt, so an outage of any length fails no run. But a service
+ * that answers its probe and still refuses this step every time (a document that makes the model
+ * server return 500) would pause the run forever and keep its lane full. After
+ * {@code gata.worker.services.max-pauses-per-step} pauses of the same step, a pause counts as a
+ * retry, and the run can give up like any other.
  *
  * @param attempt      how the step log closes the attempt
  * @param attemptError the step log's error: the handler's reason; null for DONE
@@ -40,6 +48,8 @@ public record StepDecision(AttemptOutcome attempt, @Nullable String attemptError
         DONE,
         /** Back to PENDING after a backoff. */
         RETRY,
+        /** Back to PENDING until the service's next probe, without counting the attempt. */
+        PAUSE,
         /** The run stops as FAILED. */
         FAILED
     }
@@ -70,6 +80,15 @@ public record StepDecision(AttemptOutcome attempt, @Nullable String attemptError
      */
     public static StepDecision of(StepResult result, boolean optional, int attempt, int maxAttempts,
                                   Supplier<String> over) {
+        return of(result, optional, attempt, maxAttempts, 0, Integer.MAX_VALUE, over);
+    }
+
+    /**
+     * @param pauses    earlier pauses of this run's step ({@code PAUSED} attempts in the step log)
+     * @param maxPauses {@code gata.worker.services.max-pauses-per-step}
+     */
+    public static StepDecision of(StepResult result, boolean optional, int attempt, int maxAttempts, int pauses,
+                                  int maxPauses, Supplier<String> over) {
         return switch (result) {
             case StepResult.Done done -> {
                 ItemCounts items = done.items();
@@ -89,6 +108,11 @@ public record StepDecision(AttemptOutcome attempt, @Nullable String attemptError
                     RunAction.DONE, null, new Row(Status.SKIPPED, null, fail.reason()));
             case StepResult.Fail fail -> new StepDecision(AttemptOutcome.FAIL, fail.reason(), RunAction.FAILED,
                     fail.reason(), new Row(Status.FAILED, null, fail.reason()));
+            case StepResult.Paused paused when pauses >= maxPauses -> of(new StepResult.Retry(paused.reason()
+                            + " (paused " + pauses + " times; " + paused.service()
+                            + " answers its probe but not this step)"), optional, attempt, maxAttempts, over);
+            case StepResult.Paused paused ->
+                    new StepDecision(AttemptOutcome.PAUSED, paused.reason(), RunAction.PAUSE, paused.reason(), null);
         };
     }
 }
