@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.llm.failure;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.core.llm.LlmCall;
 import net.peaxy.gata.core.llm.LlmException;
 import tools.jackson.core.JacksonException;
@@ -19,17 +21,39 @@ import java.util.Objects;
 public record FailedCall(Kind kind, String error, LlmCall call) {
 
     /** Why the call failed; the value stored in gata_llm_failures.kind. */
-    public enum Kind {
-        /** Cut off at max_tokens: a repetition loop or a reasoning pass that did not end. */
-        TRUNCATED,
-        /** The answer is not JSON of the requested shape. */
-        INVALID_JSON,
-        /** Valid JSON the step could not use, for example no question that survived cleaning. */
-        NO_USABLE_ANSWER,
-        /** A 4xx, no choices, or empty content. */
-        REJECTED,
-        /** GATA's request-timeout or a gateway's 504. */
-        TIMED_OUT
+    @Catalogued(name = "failureKind", description = "Why a model call failed.", columns = "gata_llm_failures.kind")
+    public enum Kind implements CodedValue {
+
+        TRUNCATED("Cut off",
+                "The answer was cut off at max_tokens: a repetition loop or a reasoning pass that did not end."),
+        INVALID_JSON("Invalid JSON", "The answer is not JSON of the requested shape."),
+        NO_USABLE_ANSWER("No usable answer",
+                "Valid JSON the step could not use, for example no question that survived cleaning."),
+        REJECTED("Rejected", "The server answered with a 4xx error, no choices, or empty content."),
+        TIMED_OUT("Timed out", "No answer within GATA's request timeout, or a gateway answered 504.");
+
+        private final String label;
+        private final String description;
+
+        Kind(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     public FailedCall {

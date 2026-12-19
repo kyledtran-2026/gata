@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.enrichment.image;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.ItemLabels;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
@@ -43,11 +45,46 @@ import java.util.stream.Collectors;
  * ({@link ItemRef#image}), written in the transaction that stores its row: a description or a skip
  * removes them, a failure replaces them, and an element that leaves the content list takes them
  * along. The image is recorded by its object key, so the failure API can send it again.
+ *
+ * <p>Coded values are bound by {@link CodedValue#code()}. The status literals in the SQL below
+ * ({@code 'DESCRIBED'}, {@code 'FAILED'}) are the same codes written out, because they are part of
+ * the statement text rather than parameters.
  */
 @Repository
 public class ImageRepository {
 
-    public enum Status { DESCRIBED, SKIPPED, FAILED }
+    /** What step 300 did with an image (gata_images.status). */
+    @Catalogued(name = "imageStatus", description = "What step 300 did with an image.",
+            columns = "gata_images.status")
+    public enum Status implements CodedValue {
+
+        DESCRIBED("Described", "The vision model wrote a description of the image."),
+        SKIPPED("Skipped", "The image was not sent to the model; the skip reason says why."),
+        FAILED("Failed", "Describing the image failed; the step tries it again when it runs again.");
+
+        private final String label;
+        private final String description;
+
+        Status(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     /**
      * What an earlier attempt stored for an element.
@@ -141,9 +178,9 @@ public class ImageRepository {
         switch (outcome) {
             case ImageOutcome.Described d -> {
                 ImageDescription desc = d.description();
-                p.addValue("status", Status.DESCRIBED.name());
+                p.addValue("status", Status.DESCRIBED.code());
                 p.addValue("skipReason", null, Types.VARCHAR);
-                p.addValue("kind", desc.kind().name());
+                p.addValue("kind", desc.kind().code());
                 p.addValue("decorative", desc.decorative(), Types.BOOLEAN);
                 p.addValue("title", desc.title());
                 p.addValue("description", desc.description());
@@ -158,13 +195,13 @@ public class ImageRepository {
             }
             case ImageOutcome.Skipped s -> {
                 noDescription(p);
-                p.addValue("status", Status.SKIPPED.name());
-                p.addValue("skipReason", s.reason().name());
+                p.addValue("status", Status.SKIPPED.code());
+                p.addValue("skipReason", s.reason().code());
                 p.addValue("error", null, Types.VARCHAR);
             }
             case ImageOutcome.Failed f -> {
                 noDescription(p);
-                p.addValue("status", Status.FAILED.name());
+                p.addValue("status", Status.FAILED.code());
                 p.addValue("skipReason", null, Types.VARCHAR);
                 p.addValue("model", f.model());
                 p.addValue("durationMs", f.durationMs(), Types.BIGINT);
@@ -199,7 +236,7 @@ public class ImageRepository {
         noDescription(p);
         p.addValue("width", null, Types.INTEGER);
         p.addValue("height", null, Types.INTEGER);
-        p.addValue("status", Status.FAILED.name());
+        p.addValue("status", Status.FAILED.code());
         p.addValue("skipReason", null, Types.VARCHAR);
         p.addValue("error", error == null || error.isBlank() ? "unknown error" : error);
         upsert(p);

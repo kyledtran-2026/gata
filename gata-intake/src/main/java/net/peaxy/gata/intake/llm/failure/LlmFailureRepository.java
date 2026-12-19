@@ -31,7 +31,9 @@ import java.util.stream.Collectors;
  * <p><b>Reads</b> serve the failure API. Nullable filters are cast in SQL ({@code CAST(:step AS
  * integer) IS NULL}), because Postgres cannot type a bare null parameter.
  *
- * <p>Steps are {@link Step}s in every signature and bound as their ids, the column's type.
+ * <p>Steps are {@link Step}s in every signature and bound as their ids, the column's type. Item
+ * types and kinds are bound as their codes and read back with {@code valueOf}, since each code is
+ * its constant's name.
  */
 @Repository
 public class LlmFailureRepository {
@@ -112,14 +114,14 @@ public class LlmFailureRepository {
                             """)
                     .param("runId", runId)
                     .param("step", step.id())
-                    .param("itemType", item.type().name())
+                    .param("itemType", item.type().code())
                     .param("itemKey", item.key())
                     .param("itemLabel", item.label())
                     .param("chunkId", item.chunkId())
                     .param("elementIndex", item.elementIndex())
                     .param("pageIdx", item.pageIdx())
                     .param("callNo", i + 1)
-                    .param("kind", failed.kind().name())
+                    .param("kind", failed.kind().code())
                     .param("error", failed.error())
                     .param("model", model(call))
                     .param("promptVersion", promptVersion)
@@ -205,7 +207,7 @@ public class LlmFailureRepository {
                         """)
                 .param("runId", runId)
                 .param("step", id(step))
-                .param("kind", kind == null ? null : kind.name())
+                .param("kind", code(kind))
                 .query(SUMMARY)
                 .list();
     }
@@ -233,7 +235,7 @@ public class LlmFailureRepository {
                         """)
                 .param("projectId", projectId)
                 .param("step", id(step))
-                .param("kind", kind == null ? null : kind.name())
+                .param("kind", code(kind))
                 .param("model", model)
                 .param("before", before)
                 .param("limit", limit)
@@ -282,6 +284,11 @@ public class LlmFailureRepository {
     /** The step's id, or null for "every step". */
     private static @Nullable Integer id(@Nullable Step step) {
         return step == null ? null : step.id();
+    }
+
+    /** The kind's code, or null for "every kind". */
+    private static @Nullable String code(FailedCall.@Nullable Kind kind) {
+        return kind == null ? null : kind.code();
     }
 
     /** A Postgres text[] literal; each element quoted, with quotes and backslashes escaped. */

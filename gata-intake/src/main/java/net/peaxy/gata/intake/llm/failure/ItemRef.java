@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.llm.failure;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
@@ -19,7 +21,38 @@ public record ItemRef(Type type, String key, String label, @Nullable UUID chunkI
                       @Nullable Integer pageIdx) {
 
     /** What kind of item; the value stored in gata_llm_failures.item_type. */
-    public enum Type { CHUNK, IMAGE, TABLE, TABLE_PAGE }
+    @Catalogued(name = "failureItemType", description = "What a failed model call was working on.",
+            columns = "gata_llm_failures.item_type")
+    public enum Type implements CodedValue {
+
+        CHUNK("Chunk", "A chunk: its context line (step 500) or its questions (step 600)."),
+        IMAGE("Image", "An image described by step 300."),
+        TABLE("Table", "A table described by step 320."),
+        TABLE_PAGE("Table page", "One page of a table read again from its page image by step 310.");
+
+        private final String label;
+        private final String description;
+
+        Type(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     public ItemRef {
         Objects.requireNonNull(type, "type");

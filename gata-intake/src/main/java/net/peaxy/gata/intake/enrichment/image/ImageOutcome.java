@@ -3,6 +3,8 @@ package net.peaxy.gata.intake.enrichment.image;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
 
@@ -60,8 +62,35 @@ public sealed interface ImageOutcome {
         }
     }
 
-    enum SkipReason {
-        /** Narrower or shorter than gata.enrichment.image.min-width / min-height. */
-        TOO_SMALL
+    /** Why an image was not sent to the model (gata_images.skip_reason). */
+    @Catalogued(name = "imageSkipReason", description = "Why step 300 did not send an image to the vision model.",
+            columns = "gata_images.skip_reason")
+    enum SkipReason implements CodedValue {
+
+        TOO_SMALL("Too small",
+                "Narrower or shorter than gata.enrichment.image.min-width or min-height, so too small to describe.");
+
+        private final String label;
+        private final String description;
+
+        SkipReason(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 }
