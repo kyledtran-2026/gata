@@ -464,7 +464,7 @@ public class RunRepository {
                         """)
                 .param("runId", runId)
                 .param("step", step.id())
-                .param("status", row.status().name())
+                .param("status", row.status().code())
                 .param("logId", logId, Types.OTHER)
                 .param("total", items == null ? null : items.total(), Types.INTEGER)
                 .param("ok", items == null ? null : items.ok(), Types.INTEGER)
@@ -511,6 +511,7 @@ public class RunRepository {
 
     /**
      * Closes an attempt. The log status follows from the outcome ({@link AttemptOutcome#status()}).
+     * Both are bound by their codes, the values the step log's CHECKs list.
      *
      * @param detailsJson JSON object text
      */
@@ -522,8 +523,8 @@ public class RunRepository {
                         WHERE id = :logId
                         """)
                 .param("logId", logId)
-                .param("status", outcome.status())
-                .param("outcome", outcome.name())
+                .param("status", outcome.status().code())
+                .param("outcome", outcome.code())
                 .param("error", error)
                 .param("details", detailsJson)
                 .update();

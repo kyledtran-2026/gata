@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.ingestion.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 
@@ -31,15 +33,37 @@ public record RunStepResult(Step step, Status status, @Nullable Integer itemsTot
     }
 
     /** gata_run_step_results.status. */
-    public enum Status {
-        /** Every item succeeded, or a step without items finished. */
-        DONE,
-        /** Some items are still failed; the run went on. */
-        PARTIAL,
-        /** An optional step could not process this document; the run went on. */
-        SKIPPED,
-        /** A required step failed, or a step ran out of attempts; the run FAILED. */
-        FAILED;
+    @Catalogued(name = "stepResultStatus", description = "Where one step of a run stands once it has closed.",
+            columns = "gata_run_step_results.status")
+    public enum Status implements CodedValue {
+
+        DONE("Done", "Every item succeeded, or a step without items finished."),
+        PARTIAL("Partial", "Some items are still failed; the run went on."),
+        SKIPPED("Skipped", "An optional step could not process this document; the run went on."),
+        FAILED("Failed", "A required step failed, or a step ran out of attempts; the run FAILED.");
+
+        private final String label;
+        private final String description;
+
+        Status(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
 
         /** A step that leaves a completed run with a gap a refresh can fill. */
         public boolean isGap() {

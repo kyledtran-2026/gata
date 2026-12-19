@@ -20,7 +20,7 @@ class StepDecisionPauseTest {
         assertEquals(AttemptOutcome.PAUSED, d.attempt());
         assertEquals(StepDecision.RunAction.PAUSE, d.run());
         assertNull(d.row());
-        assertEquals("FAILED", d.attempt().status());
+        assertEquals(AttemptStatus.FAILED, d.attempt().status());
     }
 
     @Test

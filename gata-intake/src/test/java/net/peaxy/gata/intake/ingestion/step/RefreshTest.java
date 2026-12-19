@@ -16,6 +16,7 @@ class RefreshTest {
 
     @Test
     void noneKeepsEverything() {
+        assertFalse(Refresh.NONE.requested());
         assertFalse(Refresh.NONE.redo("old", "old", BEFORE, "new", "new"));
         assertFalse(Refresh.NONE.redo(null, null, null, "new", "new"));
     }
@@ -40,8 +41,16 @@ class RefreshTest {
     }
 
     @Test
+    void failedKeepsEveryDescription() {
+        Refresh failed = new Refresh(Refresh.Mode.FAILED, REQUESTED);
+
+        assertTrue(failed.requested());
+        assertFalse(failed.redo("old", "p0", BEFORE, "new", "p1"));
+    }
+
+    @Test
     void requestTimeGoesWithAMode() {
         assertThrows(IllegalArgumentException.class, () -> new Refresh(Refresh.Mode.STALE, null));
-        assertThrows(IllegalArgumentException.class, () -> new Refresh(Refresh.Mode.NONE, REQUESTED));
+        assertThrows(IllegalArgumentException.class, () -> new Refresh(null, REQUESTED));
     }
 }

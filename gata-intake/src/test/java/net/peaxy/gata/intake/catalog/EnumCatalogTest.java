@@ -85,7 +85,9 @@ class EnumCatalogTest {
         assertThat(steps.values()).hasSize(Step.values().length);
         assertThat(steps.values().get(6).attributes()).containsEntry("id", 400).containsEntry("phase", "CHUNKING");
         assertThat(catalog.find("phase")).isPresent();
-        assertThat(catalog.find("modelService").orElseThrow().columns()).containsExactly("gata_service_status.service");
+        // A paused service is a row of gata_service_status; each pause that ended, a row of gata_service_pauses.
+        assertThat(catalog.find("modelService").orElseThrow().columns())
+                .containsExactly("gata_service_status.service", "gata_service_pauses.service");
         assertThat(catalog.find("paintColor")).isEmpty();
     }
 }

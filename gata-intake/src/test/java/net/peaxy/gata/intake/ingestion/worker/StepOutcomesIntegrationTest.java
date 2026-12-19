@@ -16,7 +16,6 @@ import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Detail;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository.Summary;
 import net.peaxy.gata.intake.llm.failure.LlmFailureService;
-import net.peaxy.gata.intake.metrics.Metrics;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

@@ -1,7 +1,10 @@
 package net.peaxy.gata.intake.ingestion.status;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
+import net.peaxy.gata.intake.ingestion.model.StepStatus;
 import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.security.access.Scope;
 import org.jspecify.annotations.Nullable;
@@ -34,26 +37,43 @@ public final class PipelineStatus {
     /**
      * Run states as gata_run_status derives them. An enum rather than a string so a bad
      * {@code ?state=} is rejected with 400 before any SQL runs, and code that reacts to states uses
-     * exhaustive switches.
+     * exhaustive switches. Not stored: the view derives it.
      */
-    public enum State {
-        /** A worker is on the step. */
-        RUNNING,
-        /** Waiting for a free worker slot for its next step, or put back by a refresh. */
-        QUEUED,
-        /** A temporary failure; tried again after {@code retryInSeconds}. */
-        RETRY_WAIT,
-        /** Stopped at {@code holdAfterStep} until released. */
-        HELD,
-        /** Stopped until retriggered or refreshed; see {@code error}. */
-        FAILED,
-        /** Every step's result is DONE. */
-        COMPLETED,
-        /**
-         * Completed and searchable, with a PARTIAL or SKIPPED step result ({@code gapSteps}); a
-         * refresh in FAILED mode from such a step fills the gap.
-         */
-        COMPLETED_WITH_GAPS;
+    @Catalogued(name = "runState", description = "Where a run stands, as the pipeline status shows it.")
+    public enum State implements CodedValue {
+
+        RUNNING("Running", "A worker is on the step."),
+        QUEUED("Queued", "Waiting for a free worker slot for its next step, or put back by a refresh."),
+        RETRY_WAIT("Waiting to retry", "A temporary failure; tried again after retryInSeconds."),
+        HELD("Held", "Stopped at holdAfterStep until released."),
+        FAILED("Failed", "Stopped until retriggered or refreshed; see error."),
+        COMPLETED("Completed", "Every step's result is DONE."),
+        COMPLETED_WITH_GAPS("Completed with gaps",
+                "Completed and searchable, with a PARTIAL or SKIPPED step result (gapSteps); a refresh in "
+                        + "FAILED mode from such a step fills the gap.");
+
+        private final String label;
+        private final String description;
+
+        State(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
 
         /** COMPLETED or COMPLETED_WITH_GAPS: the run is at step 1000 (completed) and no worker will claim it again. */
         public boolean isCompleted() {
@@ -61,14 +81,37 @@ public final class PipelineStatus {
         }
     }
 
-    /** Where a step of the run's step list stands, relative to the run's current step. */
-    public enum StepPhase {
-        /** Before the current step, or the current step and DONE. */
-        DONE,
-        /** The current step, not yet DONE; the run's state says how it stands. */
-        CURRENT,
-        /** After the current step. Timings shown for it are from an earlier pass, before a refresh. */
-        NOT_STARTED
+    /** Where a step of the run's step list stands, relative to the run's current step. Not stored. */
+    @Catalogued(name = "stepPhase", description = "Where a step of a run's step list stands, relative to its current step.")
+    public enum StepPhase implements CodedValue {
+
+        DONE("Done", "Before the current step, or the current step and DONE."),
+        CURRENT("Current", "The current step, not yet DONE; the run's state says how it stands."),
+        NOT_STARTED("Not started",
+                "After the current step. Timings shown for it are from an earlier pass, before a refresh.");
+
+        private final String label;
+        private final String description;
+
+        StepPhase(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /**
@@ -141,7 +184,7 @@ public final class PipelineStatus {
             if (position > currentPosition) {
                 return StepPhase.NOT_STARTED;
             }
-            return "DONE".equals(currentStepStatus) ? StepPhase.DONE : StepPhase.CURRENT;
+            return StepStatus.DONE.code().equals(currentStepStatus) ? StepPhase.DONE : StepPhase.CURRENT;
         }
     }
 

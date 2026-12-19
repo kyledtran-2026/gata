@@ -104,7 +104,7 @@ public class RunRefreshService {
     }
 
     public RunStatus refresh(UUID runId, Step fromStep, Refresh.Mode mode) {
-        checkRequest(fromStep, mode);
+        checkRequest(fromStep);
         return switch (attempt(runId, fromStep, mode)) {
             case Requested r -> ingestion.runStatus(runId);
             case Refused r -> throw new ResponseStatusException(r.status(), r.reason());
@@ -115,10 +115,10 @@ public class RunRefreshService {
      * Requests the refresh for the active run of every document of the project, in file name order.
      * Documents without a completed run, runs that cannot be refreshed now, and with
      * {@code onlyGaps} runs without a gap at {@code fromStep}, are skipped with their reason. 404
-     * for an unknown or deleted project; 400 for a mode or step no run could take.
+     * for an unknown or deleted project; 400 for a step no run could take.
      */
     public ProjectRefresh refreshProject(UUID projectId, Step fromStep, Refresh.Mode mode, boolean onlyGaps) {
-        checkRequest(fromStep, mode);
+        checkRequest(fromStep);
         if (projects.findActiveProject(projectId).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found");
         }
@@ -153,11 +153,12 @@ public class RunRefreshService {
                 : "step " + fromStep + " is " + d.result() + "; no gap to fill";
     }
 
-    /** Checks that apply to the request as a whole, before any run is looked at. */
-    private static void checkRequest(Step fromStep, Refresh.Mode mode) {
-        if (mode == Refresh.Mode.NONE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode must be STALE, ALL, or FAILED");
-        }
+    /**
+     * Checks that apply to the request as a whole, before any run is looked at. The mode needs none:
+     * every {@link Refresh.Mode} is one a run can take, and anything else is refused (400) when the
+     * request parameter is bound.
+     */
+    private static void checkRequest(Step fromStep) {
         if (fromStep.isBefore(FIRST_AFTER_PARSING)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fromStep must come after parsing (step "
                     + FIRST_AFTER_PARSING + " or later); upload with incrementRun=true to start a new run from the"

@@ -115,7 +115,7 @@ class StepDecisionTest {
         StepDecision d = decide(StepResult.fail("no vision model configured"), true, 1);
 
         assertThat(d.attempt()).isEqualTo(AttemptOutcome.SKIPPED);
-        assertThat(d.attempt().status()).as("a skipped attempt is DONE in the step log").isEqualTo("DONE");
+        assertThat(d.attempt().status()).as("a skipped attempt is DONE in the step log").isEqualTo(AttemptStatus.DONE);
         assertThat(d.attemptError()).isEqualTo("no vision model configured");
         assertThat(d.run()).isEqualTo(RunAction.DONE);
         assertThat(d.runError()).isNull();

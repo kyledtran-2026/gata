@@ -83,6 +83,7 @@ public class RunRefreshRepository {
                 .query((rs, n) -> {
                     String mode = rs.getString("refresh_mode");
                     Timestamp at = rs.getTimestamp("refresh_requested_at");
+                    // The CHECK sets both or neither, and holds only Mode codes, which are the constant names.
                     return mode == null || at == null ? Refresh.NONE
                             : new Refresh(Refresh.Mode.valueOf(mode), at.toInstant());
                 })
@@ -137,7 +138,7 @@ public class RunRefreshRepository {
                         """)
                 .param("runId", runId)
                 .param("fromStep", fromStep.id())
-                .param("mode", mode.name())
+                .param("mode", mode.code())
                 .query(Long.class)
                 .single() == 1;
     }

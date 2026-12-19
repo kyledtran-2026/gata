@@ -147,9 +147,6 @@ class RunRefreshServiceTest {
 
     @Test
     void projectRequestErrorsComeBeforeAnyRun() {
-        assertThatThrownBy(() -> service.refreshProject(PROJECT, Step.QUESTIONS, Refresh.Mode.NONE, false))
-                .isInstanceOfSatisfying(ResponseStatusException.class,
-                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         // Both parsers come before the first step a refresh may start from.
         for (Step parsing : List.of(Step.PARSE_MINERU, Step.PARSE_AUTHORED)) {
             assertThatThrownBy(() -> service.refreshProject(PROJECT, parsing, Refresh.Mode.STALE, false))

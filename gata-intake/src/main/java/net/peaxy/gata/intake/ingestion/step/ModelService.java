@@ -11,10 +11,11 @@ import java.util.List;
  * code, so each {@link Step} names its own ({@link Step#service()}) rather than configuration
  * mapping steps to services.
  *
- * <p>Stored by name in {@code gata_service_status.service} while the service is paused.
+ * <p>Stored by name in {@code gata_service_status.service} while the service is paused, and in
+ * {@code gata_service_pauses.service} for each pause that ended.
  */
 @Catalogued(name = "modelService", description = "An outside service pipeline steps depend on, which can be paused.",
-        columns = "gata_service_status.service")
+        columns = {"gata_service_status.service", "gata_service_pauses.service"})
 public enum ModelService implements CodedValue {
 
     MINERU("MinerU", "The MinerU document parser."),
