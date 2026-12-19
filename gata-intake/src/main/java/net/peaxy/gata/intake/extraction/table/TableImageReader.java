@@ -5,8 +5,8 @@ import net.peaxy.gata.intake.enrichment.image.ImageDescriber;
 import net.peaxy.gata.intake.llm.JsonSchema;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.intake.llm.LlmService;
+import net.peaxy.gata.intake.llm.ModelServerLimiter;
 import net.peaxy.gata.intake.llm.PromptVersion;
-import net.peaxy.gata.intake.llm.VisionCallLimiter;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -54,8 +54,9 @@ import java.util.regex.Pattern;
  * temperature of at least {@value #RETRY_MIN_TEMPERATURE}, because both usually belong to one
  * sampling path. The second result is final.
  *
- * <p><b>Concurrency.</b> Calls go through {@link VisionCallLimiter}, the one limit shared with image
- * descriptions, holding the permit for the retry.
+ * <p><b>Concurrency.</b> A page holds one permit of the vision server for its call and its retry
+ * ({@link LlmService#withPermit}); the permits belong to the server ({@link ModelServerLimiter}) and
+ * are shared fairly with image descriptions and every other call to it.
  */
 @Service
 @EnableConfigurationProperties(TableReextractionProperties.class)
@@ -197,12 +198,10 @@ public class TableImageReader {
     }
 
     private final LlmService llm;
-    private final VisionCallLimiter limiter;
     private final TableReextractionProperties props;
 
-    public TableImageReader(LlmService llm, VisionCallLimiter limiter, TableReextractionProperties props) {
+    public TableImageReader(LlmService llm, TableReextractionProperties props) {
         this.llm = llm;
-        this.limiter = limiter;
         this.props = props;
     }
 
@@ -218,7 +217,7 @@ public class TableImageReader {
     public Outcome read(byte[] image, String mimeType, Context context) {
         String prompt = userPrompt(context);
         JsonSchema schema = schema(context.columns().size());
-        return limiter.call(() -> {
+        return llm.withPermit(LlmService.Role.VISION, () -> {
             // Timed after the permit, so durationMs is the model's time, not time spent queued.
             long start = System.nanoTime();
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());

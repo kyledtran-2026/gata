@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.intake.extraction.table.TableImageReader.Outcome;
+import net.peaxy.gata.intake.llm.LlmService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -8,12 +10,22 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** The checks on the grid the vision model returns for one table page. */
 class TableImageReaderTest {
 
+    private LlmService llm;
+
     private static Outcome tidy(int expectedColumns, List<List<String>> rows) {
         return TableImageReader.tidy(rows, expectedColumns, "model", 10);
+    }
+
+    @BeforeEach
+    void setUp() {
+        llm = mock(LlmService.class);
+        when(llm.visionModel()).thenReturn("test-vision-model");
     }
 
     @Test
@@ -97,7 +109,7 @@ class TableImageReaderTest {
 
     @Test
     void continuationPromptNamesTheColumns() {
-        TableImageReader reader = new TableImageReader(null, null, new TableReextractionProperties(8192));
+        TableImageReader reader = new TableImageReader(null, null);
         String prompt = reader.userPrompt(new TableImageReader.Context("SG818-SZ-MMM-040", "7-3 Parts List",
                 "Table 7-8 Parts - Continued", "7-215", List.of("PART NUMBER", "DESCRIPTION", "QTY")));
 

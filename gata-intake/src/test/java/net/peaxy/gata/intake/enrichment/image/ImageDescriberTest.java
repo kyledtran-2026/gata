@@ -13,21 +13,14 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.IntStream;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 /** Unit tests with a mocked LlmService: no model server needed. */
 class ImageDescriberTest {
@@ -44,7 +37,11 @@ class ImageDescriberTest {
         llm = mock(LlmService.class);
         when(llm.visionModel()).thenReturn("test-vision-model");
 
-        describer = new ImageDescriber(llm, new ImageDescriptionProperties(48, 48, 100, 2, 3072));
+        // LlmService.withPermit holds a server permit around the work; a mock has no permits, so it just
+        // runs it. Stubbed here, after the mock exists: JUnit does not order several @BeforeEach methods.
+        when(llm.withPermit(any(), any())).thenAnswer(inv -> inv.<Supplier<?>>getArgument(1).get());
+
+        describer = new ImageDescriber(llm, new ImageDescriptionProperties(48, 48, 100, 2048));
     }
 
     @Test
@@ -110,31 +107,6 @@ class ImageDescriberTest {
         String prompt = describer.userPrompt(new ImageContext(null, " ", null, null, null));
 
         assertThat(prompt).contains("- Document: (none)").contains("- Section: (none)").contains("- Page: (none)");
-    }
-
-    @Test
-    void neverMoreModelCallsThanTheLimit() throws Exception {
-        AtomicInteger inFlight = new AtomicInteger();
-        AtomicInteger peak = new AtomicInteger();
-        when(llm.describeImageJson(anyString(), anyString(), any(), anyString(), any(JsonSchema.class),
-                eq(ImageDescription.class), any(LlmCallOptions.class)))
-                .thenAnswer(inv -> {
-                    peak.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
-                    Thread.sleep(50);
-                    inFlight.decrementAndGet();
-                    return WIRING;
-                });
-        byte[] image = png(640, 480);
-
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<ImageOutcome>> results = IntStream.range(0, 8)
-                    .mapToObj(i -> pool.submit(() -> describer.describe(image, "image/png", ImageContext.none())))
-                    .toList();
-            for (Future<ImageOutcome> r : results) {
-                assertThat(r.get()).isInstanceOf(ImageOutcome.Described.class);
-            }
-        }
-        assertThat(peak.get()).isBetween(1, 2);
     }
 
     @Test

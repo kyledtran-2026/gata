@@ -229,6 +229,10 @@ gata:
         dry_allowed_length: 2
       max-retries: 2
       request-timeout: 10m
+      # Requests sent to this server at once, by every caller together: what it serves in parallel
+      # (vLLM's batch, llama.cpp --parallel). Chat and vision on the same URL are one server and
+      # must have the same value; startup fails otherwise.
+      max-concurrent-calls: ${CHAT_CONCURRENCY:1}
     vision:
       url: ${LLM_VISION_URL:http://localhost:8789/v1}
       model: ${LLM_VISION_MODEL:gemma4-12b}
@@ -244,6 +248,7 @@ gata:
       max-retries: 2
       request-timeout: 10m
       max-image-size: 20MB
+      max-concurrent-calls: ${VISION_CONCURRENCY:1}
     embedding:
       url: ${LLM_EMBEDDING_URL:http://localhost:8001/v1}
       api-key: ${LLM_API_KEY:}
@@ -270,7 +275,6 @@ gata:
       min-width: 48
       min-height: 48
       max-context-chars: 2000
-      max-concurrent-calls: ${VISION_CONCURRENCY:1}
       max-tokens: ${LLM_ENRICHMENT_MAX_TOKENS:6144}
 
   extraction:
@@ -301,7 +305,6 @@ gata:
   questions:
     default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}
     max-tokens: ${LLM_QUESTIONS_MAX_TOKENS:4096}
-    max-concurrent-calls: ${CHAT_CONCURRENCY:1}
 
   split-words:
     # Forms per chat call; the answer is a few tokens per form.
@@ -320,7 +323,6 @@ gata:
     kinds: [ TEXT ]
     min-tokens: 40
     max-tokens: ${LLM_CONTEXT_MAX_TOKENS:2048}
-    max-concurrent-calls: ${CHAT_CONCURRENCY:1}
     opening-chars: 600
 
   release:

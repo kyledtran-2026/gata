@@ -97,7 +97,9 @@ class StepOutcomesIntegrationTest {
         registry.add("gata.llm.startup-check.mode", () -> "OFF");
         // Only step 600 calls the chat model here, so every call the stub sees is a question request.
         registry.add("gata.context.enabled", () -> "false");
-        registry.add("gata.questions.max-concurrent-calls", () -> "1");
+        registry.add("gata.worker.enabled", () -> "true");
+        // One question request at a time, as the stub's cut-off and timeout cases assume.
+        registry.add("gata.llm.chat.max-concurrent-calls", () -> "1");
         registry.add("gata.dev.api-enabled", () -> "true");
     }
 

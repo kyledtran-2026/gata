@@ -4,6 +4,7 @@ import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.LlmService.Completion;
+import net.peaxy.gata.intake.llm.ModelServerLimiter;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -14,18 +15,18 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Writes a chunk's context line with the chat model. Reads and stores nothing.
  *
- * <p>Calls pass one fair semaphore of {@code gata.context.max-concurrent-calls} permits, shared by
- * every run. A cut-off answer is retried once with another seed and a temperature of at least
- * {@value #RETRY_MIN_TEMPERATURE}; a second cut-off, invalid JSON, or a line that fails
- * {@link ContextPrompt#clean} is a {@link Failure}, and the chunk keeps its plain header. A Failure
- * carries the calls that failed, in order, for gata_llm_failures; a line that fails cleaning is
- * recorded as NO_USABLE_ANSWER with the model's whole answer.
+ * <p>A chunk holds one permit of the chat server for its call and its retry
+ * ({@link LlmService#withPermit}); the permits belong to the server ({@link ModelServerLimiter}) and
+ * are shared with every other chat and vision call of the instance. A cut-off answer is retried once
+ * with another seed and a temperature of at least {@value #RETRY_MIN_TEMPERATURE}; a second cut-off,
+ * invalid JSON, or a line that fails {@link ContextPrompt#clean} is a {@link Failure}, and the chunk
+ * keeps its plain header. A Failure carries the calls that failed, in order, for gata_llm_failures; a
+ * line that fails cleaning is recorded as NO_USABLE_ANSWER with the model's whole answer.
  */
 @Service
 @EnableConfigurationProperties(ContextProperties.class)
@@ -64,12 +65,10 @@ public class ContextGenerator {
 
     private final LlmService llm;
     private final ContextProperties props;
-    private final Semaphore calls;
 
     public ContextGenerator(LlmService llm, ContextProperties props) {
         this.llm = llm;
         this.props = props;
-        this.calls = new Semaphore(props.maxConcurrentCalls(), true);
     }
 
     public String model() {
@@ -82,14 +81,9 @@ public class ContextGenerator {
      */
     public Outcome generate(Input input) {
         String user = ContextPrompt.user(input.header(), input.opening(), input.text());
-        try {
-            calls.acquire();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CancellationException("Interrupted while waiting for a chat call");
-        }
-        long start = System.nanoTime();
-        try {
+        return llm.withPermit(LlmService.Role.CHAT, () -> {
+            // Timed after the permit, so durationMs is the model's time, not time spent queued.
+            long start = System.nanoTime();
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());
             List<FailedCall> failed = new ArrayList<>(2);
             Completion<ContextPrompt.Answer> answer;
@@ -122,9 +116,7 @@ public class ContextGenerator {
                 return new Failure(error, elapsed(start), failed);
             }
             return new Result(line, elapsed(start), answer.outputTokens());
-        } finally {
-            calls.release();
-        }
+        });
     }
 
     private static long elapsed(long start) {

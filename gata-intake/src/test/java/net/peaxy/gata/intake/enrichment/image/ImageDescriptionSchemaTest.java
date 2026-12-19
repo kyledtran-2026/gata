@@ -46,7 +46,7 @@ class ImageDescriptionSchemaTest {
 
     @Test
     void promptDefinesEveryKind() {
-        ImageDescriptionProperties props = new ImageDescriptionProperties(48, 48, 2000, 1, 6144);
+        ImageDescriptionProperties props = new ImageDescriptionProperties(48, 48, 2000,  6144);
         String prompt = new ImageDescriber(null, props).userPrompt(ImageContext.none());
 
         Arrays.stream(ImageKind.values()).forEach(k ->

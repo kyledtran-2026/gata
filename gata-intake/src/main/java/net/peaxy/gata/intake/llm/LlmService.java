@@ -13,6 +13,7 @@ import net.peaxy.gata.core.util.Hashes;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
@@ -26,6 +27,8 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.function.Supplier;
 
 /**
  * Chat and vision calls to OpenAI-compatible servers (/chat/completions). No framework: requests
@@ -42,6 +45,12 @@ import java.util.Map;
  * first choice as returned. A failure carries it ({@link LlmException#call()}), and so does a
  * {@link Completion}, because some failures are only found after a good call (an answer with no
  * usable question). Inline images are replaced by placeholders in the recorded body.
+ *
+ * <p><b>Concurrency.</b> Every request waits for a permit of its server in {@link ModelServerLimiter},
+ * so the server never gets more than {@code max-concurrent-calls} requests from this instance, whoever
+ * sends them. A caller that works through items holds one permit for an item with
+ * {@link #withPermit}: its retry is not queued behind other items, and the item's time starts when it
+ * got the permit. The recorded call's duration is the exchange alone, never time spent waiting.
  */
 @Service
 @EnableConfigurationProperties({LlmProperties.class, LlmChatProperties.class, LlmVisionProperties.class})
@@ -125,14 +134,22 @@ public class LlmService implements AutoCloseable {
     private final LlmProperties.ModelSettings visionSettings;
     private final OpenAiCompatibleClient chatClient;
     private final OpenAiCompatibleClient visionClient;
+    private final ModelServerLimiter limiter;
     private final JsonMapper json;
 
-    public LlmService(LlmProperties props, JsonMapper json) {
+    @Autowired
+    public LlmService(LlmProperties props, JsonMapper json, ModelServerLimiter limiter) {
         this.chatSettings = props.chat();
         this.visionSettings = props.vision();
         this.json = json;
+        this.limiter = limiter;
         this.chatClient = new OpenAiCompatibleClient(chatSettings.clientSettings(), json);
         this.visionClient = new OpenAiCompatibleClient(visionSettings.clientSettings(), json);
+    }
+
+    /** A service with its own limiter from the settings, for code that builds one by hand (tests). */
+    public LlmService(LlmProperties props, JsonMapper json) {
+        this(props, json, new ModelServerLimiter(props));
     }
 
     /** Text in, text out, with the chat model. */
@@ -203,6 +220,21 @@ public class LlmService implements AutoCloseable {
         return completion(raw, parseJson(raw, type));
     }
 
+    /**
+     * Runs {@code work} holding one permit of the server configured for {@code role}. The calls
+     * {@code work} makes to that server take no further permit, so a first call and its retry go
+     * one after the other, and {@code work} can time itself from the start without counting the wait.
+     *
+     * <p>For callers that work through items: an image, a table page, a chunk. A single call needs
+     * none of this; every call already waits for its permit.
+     *
+     * @throws CancellationException when the thread is interrupted while waiting for the permit
+     * @throws IllegalStateException when {@code work} calls a different server (see {@link ModelServerLimiter})
+     */
+    public <T> T withPermit(Role role, Supplier<T> work) {
+        return limiter.call(serverUrl(role), work);
+    }
+
     /** Chat model name, recorded with each table description so a model change can be detected. */
     public String chatModel() {
         return chatSettings.model();
@@ -242,6 +274,8 @@ public class LlmService implements AutoCloseable {
 
     /**
      * Lists the models of the server configured for {@code role}, in one request without retries.
+     * Takes no permit: it is a probe of whether the server answers, and must answer while the
+     * permits are held by long generations.
      *
      * @throws LlmException when the server cannot be reached or answers with an error
      */
@@ -302,16 +336,25 @@ public class LlmService implements AutoCloseable {
         return messages;
     }
 
+    /**
+     * Builds the request outside the permit (base64 and the recorded copy take a moment for a large
+     * image), then sends it holding one.
+     */
     private Raw call(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, Prompt prompt,
                      @Nullable Map<String, Object> responseFormat, LlmCallOptions options) {
-        long start = System.nanoTime();
         int maxTokens = options.maxTokens() != null ? options.maxTokens() : s.maxTokens();
         Map<String, Object> body = requestBody(s, prompt.sent(), responseFormat, options);
         // The record is made from the same settings and options, so it differs from what is sent
         // only in the image placeholders. Built before sending: the body map is not touched again.
         JsonNode recorded = json.valueToTree(prompt.images().isEmpty() ? body
                 : requestBody(s, prompt.recorded(), responseFormat, options));
+        return limiter.call(client.baseUrl(), () -> send(client, s, prompt, body, recorded, maxTokens));
+    }
 
+    /** One exchange, timed from when it holds the permit, so the recorded duration is the server's time. */
+    private Raw send(OpenAiCompatibleClient client, LlmProperties.ModelSettings s, Prompt prompt,
+                     Map<String, Object> body, JsonNode recorded, int maxTokens) {
+        long start = System.nanoTime();
         ChatResponse response;
         try {
             response = client.post(PATH, body, ChatResponse.class);

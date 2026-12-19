@@ -3,6 +3,7 @@ package net.peaxy.gata.intake.enrichment.image;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.intake.llm.LlmService;
+import net.peaxy.gata.intake.llm.ModelServerLimiter;
 import net.peaxy.gata.intake.llm.PromptVersion;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import org.jspecify.annotations.Nullable;
@@ -17,7 +18,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
@@ -45,12 +45,12 @@ import java.util.regex.Pattern;
  * caption; step 320 weighs the caption separately. The model chooses the kind after it has written
  * the description and visible text ({@link ImageDescription#FIELD_ORDER}).
  *
- * <p><b>Concurrency.</b> Model calls pass through one fair semaphore of
- * gata.enrichment.image.max-concurrent-calls permits. The limit lives here, not in step 300, because
- * this is a singleton: every run, and the test endpoint, share it, so the vision server never sees
- * more requests than it serves in parallel, and waiting images go in arrival order. Step 300 can
- * start all images of a run at once on virtual threads; the waiting is cheap. Skipped images never
- * take a permit.
+ * <p><b>Concurrency.</b> An image holds one permit of the vision server for its call and its retry
+ * ({@link LlmService#withPermit}). The permits belong to the server ({@link ModelServerLimiter},
+ * gata.llm.vision.max-concurrent-calls), shared fairly with every other call to it, so the server
+ * never sees more requests than it serves in parallel and waiting images go in arrival order. Step
+ * 300 can start all images of a run at once on virtual threads; the waiting is cheap. Skipped images
+ * never take a permit.
  *
  * <p><b>Repetition loops.</b> Vision models, Gemma 4 among them, sometimes repeat themselves until
  * the output limit under constrained decoding. Three things bound that: the schema's length limits
@@ -173,13 +173,10 @@ public class ImageDescriber {
 
     private final LlmService llm;
     private final ImageDescriptionProperties props;
-    /** Fair, so images are described in the order they started waiting, across runs. */
-    private final Semaphore calls;
 
     public ImageDescriber(LlmService llm, ImageDescriptionProperties props) {
         this.llm = llm;
         this.props = props;
-        this.calls = new Semaphore(props.maxConcurrentCalls(), true);
     }
 
     /**
@@ -200,13 +197,7 @@ public class ImageDescriber {
             return new ImageOutcome.Skipped(ImageOutcome.SkipReason.TOO_SMALL, size.get());
         }
         // Unknown size (for example WebP) is not a reason to skip: the model can still read it.
-        try {
-            calls.acquire();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CancellationException("Interrupted while waiting for a vision call");
-        }
-        try {
+        return llm.withPermit(LlmService.Role.VISION, () -> {
             // Timed after the permit, so durationMs is the model's time, not time spent queued.
             long start = System.nanoTime();
             String prompt = userPrompt(context);
@@ -244,9 +235,7 @@ public class ImageDescriber {
             long durationMs = (System.nanoTime() - start) / 1_000_000;
             LOG.debug("Described image as {} (decorative={}) in {} ms", description.kind(), description.decorative(), durationMs);
             return new ImageOutcome.Described(description, size.orElse(null), llm.visionModel(), durationMs);
-        } finally {
-            calls.release();
-        }
+        });
     }
 
     /** Vision model descriptions are written with now, to compare with the model stored on a row. */

@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.LlmService.Completion;
+import net.peaxy.gata.intake.llm.ModelServerLimiter;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
 import net.peaxy.gata.intake.questions.profile.QuestionProfile;
 import net.peaxy.gata.intake.questions.settings.QuestionSettings;
@@ -19,7 +20,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
@@ -29,9 +29,10 @@ import java.util.regex.Pattern;
  * <p>Works on the chunk's text and the profile only; it reads neither the database nor the
  * object store, so the preview and step 600 send exactly the same request for the same chunk.
  *
- * <p><b>Concurrency.</b> Calls pass through one fair semaphore of
- * {@code gata.questions.max-concurrent-calls} permits, shared by every run and preview because this
- * is a singleton, so the chat server never sees more question requests than it serves in parallel.
+ * <p><b>Concurrency.</b> A chunk holds one permit of the chat server for its call and its retry
+ * ({@link LlmService#withPermit}). The permits belong to the server ({@link ModelServerLimiter},
+ * {@code gata.llm.chat.max-concurrent-calls}), so questions share them fairly with every other chat
+ * and vision call of the instance, and the server never sees more requests than it serves in parallel.
  *
  * <p><b>Repetition loops.</b> As with table descriptions: the schema bounds the list and each
  * question, {@code gata.questions.max-tokens} bounds the call, and a cut-off call is retried once
@@ -112,13 +113,10 @@ public class QuestionGenerator {
 
     private final LlmService llm;
     private final QuestionProperties props;
-    /** Fair, so chunks are served in the order they started waiting, across runs and previews. */
-    private final Semaphore calls;
 
     public QuestionGenerator(LlmService llm, QuestionProperties props) {
         this.llm = llm;
         this.props = props;
-        this.calls = new Semaphore(props.maxConcurrentCalls(), true);
     }
 
     /**
@@ -138,13 +136,8 @@ public class QuestionGenerator {
         String user = QuestionPrompt.user(input.header(), input.kind(), input.text(), perChunk);
         String version = QuestionPrompt.version(profile);
         var schema = QuestionPrompt.schema(perChunk);
-        try {
-            calls.acquire();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CancellationException("Interrupted while waiting for a chat call");
-        }
-        try {
+        return llm.withPermit(LlmService.Role.CHAT, () -> {
+            // Timed after the permit, so durationMs is the model's time, not time spent queued.
             long start = System.nanoTime();
             LlmCallOptions options = LlmCallOptions.maxTokens(props.maxTokens());
             List<FailedCall> failed = new ArrayList<>(2);
@@ -181,9 +174,7 @@ public class QuestionGenerator {
             }
             return new Result(cleaned.questions(), cleaned.dropped(), llm.chatModel(), version, durationMs,
                     answer.promptTokens(), answer.outputTokens(), answer.reasoningChars());
-        } finally {
-            calls.release();
-        }
+        });
     }
 
     /** The chat model questions are written with now, to compare with the model stored on a set. */

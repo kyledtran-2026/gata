@@ -3,19 +3,21 @@ package net.peaxy.gata.intake.extraction.table;
 import net.peaxy.gata.core.llm.LlmCall;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
-import net.peaxy.gata.intake.llm.VisionCallLimiter;
 import net.peaxy.gata.intake.llm.failure.FailedCall;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -31,12 +33,20 @@ class TableImageReaderCallsTest {
             new TableImageReader.Context("Manual", "7 Parts", "Table 7-8", "7-215", List.of());
 
     private final LlmService llm = mock(LlmService.class);
-    private final TableImageReader reader =
-            new TableImageReader(llm, new VisionCallLimiter(1), new TableReextractionProperties(8192));
+    private final TableImageReader reader = new TableImageReader(llm, new TableReextractionProperties(8192));
+
+    /**
+     * withPermit on a mock returns null without running the work, so it runs the supplier here as the
+     * real one does once it holds the permit. doAnswer, because the method is generic in its result.
+     */
+    @BeforeEach
+    void permitRunsTheWork() {
+        doAnswer(inv -> inv.<Supplier<?>>getArgument(1).get()).when(llm).withPermit(any(), any());
+        when(llm.visionModel()).thenReturn("vision");
+    }
 
     @Test
     void rejectedAnswerAndUnusableGridAreBothKept() {
-        when(llm.visionModel()).thenReturn("vision");
         LlmCall first = call("first");
         LlmCall second = call("second");
         // doReturn: the method is generic in its answer type, which any() leaves to Object.
@@ -55,7 +65,6 @@ class TableImageReaderCallsTest {
 
     @Test
     void aReadPageKeepsNoCalls() {
-        when(llm.visionModel()).thenReturn("vision");
         doReturn(new LlmService.Completion<>(new TableImageReader.Answer(List.of(
                 List.of("Item", "Part number"), List.of("1", "7552214"))), 900, 40, 0, call("ok")))
                 .when(llm).describeImageJsonCompletion(anyString(), anyString(), any(), anyString(), any(), any(), any());

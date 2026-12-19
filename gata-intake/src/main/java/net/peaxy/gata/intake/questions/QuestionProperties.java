@@ -7,7 +7,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * Hypothetical question settings ({@code gata.questions.*}).
+ * Hypothetical question settings ({@code gata.questions.*}). How many chat calls run at once is the
+ * chat server's setting, {@code gata.llm.chat.max-concurrent-calls}, shared by every caller.
  *
  * @param defaultProfile         built-in question profile used by a project that selects none. Checked at
  *                               startup against the built-ins, so a typo stops the application instead of
@@ -16,8 +17,6 @@ import org.springframework.validation.annotation.Validated;
  *                               is at most 20 questions of 300 characters, about 1,500 tokens; the rest is
  *                               room for reasoning. A call that reaches it is a loop or an overlong reasoning
  *                               pass, retried once with another seed.
- * @param maxConcurrentCalls     chat calls this instance makes at once for questions, across all runs and
- *                               previews. Set it to what the chat server handles in parallel.
  * @param maxConsecutiveTimeouts chunks in a row whose call may time out before step 600 stops and retries.
  *                               A single timeout is the chunk's: it gets a FAILED set and the step goes
  *                               on. This many in a row are the server's or a gateway's, and going on would
@@ -28,6 +27,5 @@ import org.springframework.validation.annotation.Validated;
 public record QuestionProperties(
         @NotBlank @DefaultValue("technician") String defaultProfile,
         @Positive @DefaultValue("4096") int maxTokens,
-        @Positive @DefaultValue("1") int maxConcurrentCalls,
         @Positive @DefaultValue("3") int maxConsecutiveTimeouts) {
 }

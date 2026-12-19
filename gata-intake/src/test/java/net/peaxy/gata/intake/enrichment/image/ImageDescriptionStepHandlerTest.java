@@ -77,7 +77,7 @@ class ImageDescriptionStepHandlerTest {
             new ImageDescription(ImageKind.DIAGRAM, false, "t", "d", "", List.of()), new ImageSize(500, 400), "m", 5);
 
     /** The defaults from gata.enrichment.image. */
-    private static final ImageDescriptionProperties PROPS = new ImageDescriptionProperties(48, 48, 2000, 1, 6144);
+    private static final ImageDescriptionProperties PROPS = new ImageDescriptionProperties(48, 48, 2000, 6144);
 
     private ObjectStoreService store;
     private ImageDescriber describer;

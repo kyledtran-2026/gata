@@ -7,11 +7,13 @@ import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;
 import net.peaxy.gata.intake.llm.LlmService.Completion;
 import net.peaxy.gata.intake.questions.profile.QuestionProfile;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,7 +32,16 @@ class QuestionGeneratorTest {
             ChunkKind.TEXT, "BYPASS DN OT, NOFLY, DN TRV LIM. When the platform has reached an overtravel condition ...");
 
     private final LlmService llm = mock(LlmService.class);
-    private final QuestionGenerator generator = new QuestionGenerator(llm, new QuestionProperties("technician", 4096, 1, 3));
+    private final QuestionGenerator generator = new QuestionGenerator(llm, new QuestionProperties("technician", 4096, 3));
+
+    /**
+     * LlmService.withPermit holds a server permit around the work; a mock has no permits, so it just runs
+     * it. The fields above are set before this runs, so the mock exists.
+     */
+    @BeforeEach
+    void permitRunsTheWork() {
+        when(llm.withPermit(any(), any())).thenAnswer(inv -> inv.<Supplier<?>>getArgument(1).get());
+    }
 
     // ---------------------------------------------------------------- cleaning
 

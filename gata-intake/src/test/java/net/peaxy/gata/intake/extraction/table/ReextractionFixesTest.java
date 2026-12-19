@@ -38,7 +38,7 @@ class ReextractionFixesTest {
 
     @Test
     void continuationPromptSaysWhereExtraValuesGo() {
-        TableImageReader reader = new TableImageReader(null, null, null);
+        TableImageReader reader = new TableImageReader(null, null);
         String prompt = reader.userPrompt(new TableImageReader.Context("sg818-sz-mmm-010", null, "Table 2-20", "2-84",
                 List.of("Indicator", "Display Variations", "Description")));
 

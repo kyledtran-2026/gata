@@ -21,7 +21,7 @@ class ContextPlanTest {
     private static final Instant WRITTEN = Instant.parse("2026-12-10T00:00:00Z");
 
     private static ContextProperties props(boolean enabled) {
-        return new ContextProperties(enabled, List.of(ChunkKind.TEXT), 40, 2048, 1, 30);
+        return new ContextProperties(enabled, List.of(ChunkKind.TEXT), 40, 2048, 30);
     }
 
     private static ContextPlan.Chunk chunk(int ordinal, int section, ChunkKind kind, int tokens, ContextPlan.Stored stored) {
