@@ -1,7 +1,5 @@
 package net.peaxy.gata.intake.learning.induction;
 
-import net.peaxy.gata.intake.learning.induction.ProfileDraft.DraftRule;
-
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -9,15 +7,16 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Writes an induced profile as YAML a person can read and edit
- * (claude/extraction-learning-plan.md, section 5, step 7).
+ * Writes a generated profile as YAML a person can read and edit
+ * (claude/extraction-learning-plan.md, section 5): an induced draft, or any profile tree with
+ * comments, such as the chat model's.
  *
- * <p>The text is the draft's {@link ProfileDraft#tree()} and nothing else: reading it back gives the
- * same tree, so what a person accepts is what was scored. Written by hand rather than by a YAML
- * library, because the point is the layout a person reviews: a comment above each rule with its
- * evidence (how many candidates it covers, how many count up, examples), patterns in single quotes
- * so backslashes stay as written, short lists on one line, and the key order of the built-in
- * profiles.
+ * <p>The text is the tree and nothing else: reading it back gives the same tree, so what a person
+ * accepts is what was scored. Written by hand rather than by a YAML library, because the point is
+ * the layout a person reviews: a comment above each rule with what it rests on (an induced rule's
+ * evidence, the model's reason), patterns in single quotes so backslashes stay as written, short
+ * lists on one line, and the key order of the built-in profiles. A string with a line break is
+ * double-quoted with escapes, because a single-quoted one would read back with a space in its place.
  */
 public final class ProfileYamlWriter {
 
@@ -35,28 +34,46 @@ public final class ProfileYamlWriter {
      *               was induced from
      */
     public static String write(ProfileDraft draft, List<String> header) {
+        List<List<String>> ruleComments = draft.rules().stream().map(r -> evidence(r.option())).toList();
+        RuleInducer.BodyTitles b = draft.bodyTitles();
+        List<String> bodyTitleComments = b == null ? List.of() : List.of("Titles that are only a number and text, "
+                + "and do not count up: " + b.matches() + " seen, " + percent(b.sequenceShare()) + " counting up; "
+                + examples(b.examples()));
+        return writeTree(draft.tree(), header, ruleComments, bodyTitleComments);
+    }
+
+    /**
+     * Any profile tree: name, description, structure and chunking, in that order, with keys within
+     * them in the tree's order.
+     *
+     * @param ruleComments      comment lines above each heading rule, in rule order; a rule without
+     *                          an entry gets none
+     * @param bodyTitleComments comment lines above {@code bodyTitles}
+     */
+    @SuppressWarnings("unchecked")
+    public static String writeTree(Map<String, Object> tree, List<String> header, List<List<String>> ruleComments,
+                                   List<String> bodyTitleComments) {
         StringBuilder out = new StringBuilder();
         header.forEach(line -> out.append(comment(line)).append('\n'));
         if (!header.isEmpty()) {
             out.append('\n');
         }
-        Map<String, Object> tree = draft.tree();
         scalarEntry(out, 0, "name", tree.get("name"));
         scalarEntry(out, 0, "description", tree.get("description"));
         out.append('\n').append("structure:\n");
 
-        @SuppressWarnings("unchecked")
         Map<String, Object> structure = (Map<String, Object>) tree.get("structure");
-        if (draft.rules().isEmpty()) {
+        List<Object> rules = (List<Object>) structure.getOrDefault("headings", List.of());
+        if (rules.isEmpty()) {
             out.append(INDENT).append("headings: []\n");
         } else {
             out.append(INDENT).append("headings:\n");
-            for (DraftRule rule : draft.rules()) {
+            for (int i = 0; i < rules.size(); i++) {
                 out.append('\n');
-                for (String line : evidence(rule.option())) {
+                for (String line : i < ruleComments.size() ? ruleComments.get(i) : List.<String>of()) {
                     out.append(INDENT.repeat(2)).append(comment(line)).append('\n');
                 }
-                listItemMap(out, 2, rule.tree());
+                listItemMap(out, 2, (Map<?, ?>) rules.get(i));
             }
         }
         for (Map.Entry<String, Object> e : structure.entrySet()) {
@@ -64,16 +81,20 @@ public final class ProfileYamlWriter {
                 continue;
             }
             out.append('\n');
-            if (e.getKey().equals("bodyTitles") && draft.bodyTitles() != null) {
-                RuleInducer.BodyTitles b = draft.bodyTitles();
-                out.append(INDENT).append(comment("Titles that are only a number and text, and do not count up: "
-                        + b.matches() + " seen, " + percent(b.sequenceShare()) + " counting up; "
-                        + examples(b.examples()))).append('\n');
+            if (e.getKey().equals("bodyTitles")) {
+                bodyTitleComments.forEach(line -> out.append(INDENT).append(comment(line)).append('\n'));
             }
             entry(out, 1, e.getKey(), e.getValue());
         }
         out.append('\n');
         entry(out, 0, "chunking", tree.get("chunking"));
+        // A profile tree from a file may hold more sections (tables, questions); write them as they are.
+        for (Map.Entry<String, Object> e : tree.entrySet()) {
+            if (!List.of("name", "description", "structure", "chunking").contains(e.getKey())) {
+                out.append('\n');
+                entry(out, 0, e.getKey(), e.getValue());
+            }
+        }
         return out.toString();
     }
 
@@ -154,7 +175,11 @@ public final class ProfileYamlWriter {
         return b.append(" }").toString();
     }
 
-    /** Strings single-quoted (a quote doubled), so backslashes and colons need no escaping; numbers and booleans plain. */
+    /**
+     * Strings single-quoted (a quote doubled), so backslashes and colons need no escaping; a string
+     * with a line break or another control character double-quoted with escapes; numbers and
+     * booleans plain.
+     */
     static String scalar(Object value) {
         return switch (value) {
             case null -> "null";
@@ -162,10 +187,32 @@ public final class ProfileYamlWriter {
             case Integer i -> i.toString();
             case Long l -> l.toString();
             case Double d -> d.toString();
+            case String s when s.chars().anyMatch(c -> c < 0x20) -> doubleQuoted(s);
             case String s -> "'" + s.replace("'", "''") + "'";
             default -> throw new IllegalArgumentException("Cannot write " + value.getClass().getSimpleName()
                     + " as a YAML scalar");
         };
+    }
+
+    private static String doubleQuoted(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '\\' -> b.append("\\\\");
+                case '"' -> b.append("\\\"");
+                case '\n' -> b.append("\\n");
+                case '\r' -> b.append("\\r");
+                case '\t' -> b.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        b.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        b.append(c);
+                    }
+                }
+            }
+        }
+        return b.append('"').toString();
     }
 
     private static String key(String key) {

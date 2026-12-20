@@ -9,7 +9,9 @@ import net.peaxy.gata.intake.learning.induction.RuleInducer.Induction;
 import org.junit.jupiter.api.Test;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -112,5 +114,36 @@ class ProfileYamlWriterTest {
         assertEquals("'yes'", ProfileYamlWriter.scalar("yes"));
         assertEquals("true", ProfileYamlWriter.scalar(true));
         assertEquals("400", ProfileYamlWriter.scalar(400));
+    }
+
+    @Test
+    void anyTreeIsWrittenWithItsCommentsAndReadsBack() {
+        Map<String, Object> rule = new LinkedHashMap<>();
+        rule.put("name", "titled");
+        rule.put("kind", "TITLED");
+        rule.put("pattern", "^(?<title>Torque .+)$");
+        Map<String, Object> structure = new LinkedHashMap<>();
+        structure.put("headings", List.of(rule));
+        structure.put("bodyTitles", List.of("^\\d{1,2}\\s+\\S"));
+        structure.put("unnumberedTitles", "BODY");
+        Map<String, Object> tree = new LinkedHashMap<>();
+        tree.put("name", "llm-0193c0de-g1");
+        tree.put("description", "Peterbilt Trucks torque tables");
+        tree.put("structure", structure);
+        tree.put("chunking", InductionFixtures.chunking());
+
+        String yaml = ProfileYamlWriter.writeTree(tree, List.of("Written by the chat model"),
+                List.of(List.of("Torque tables such as \"Torque Values\".")), List.of("Procedure steps.", "Second line."));
+
+        assertEquals(tree, read(yaml), yaml);
+        assertTrue(yaml.startsWith("# Written by the chat model\n\nname: 'llm-0193c0de-g1'\n"), yaml);
+        assertTrue(yaml.contains("\n    # Torque tables such as \"Torque Values\".\n    - name: 'titled'\n"), yaml);
+        assertTrue(yaml.contains("\n  # Procedure steps.\n  # Second line.\n  bodyTitles:"), yaml);
+    }
+
+    @Test
+    void aStringWithALineBreakIsDoubleQuotedAndReadsBack() {
+        assertEquals("\"two\\nlines \\\"quoted\\\" \\\\d\"", ProfileYamlWriter.scalar("two\nlines \"quoted\" \\d"));
+        assertEquals("two\nlines \\d", YAML.readValue("v: " + ProfileYamlWriter.scalar("two\nlines \\d"), Map.class).get("v"));
     }
 }
