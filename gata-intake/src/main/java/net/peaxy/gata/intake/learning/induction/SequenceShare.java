@@ -12,8 +12,10 @@ import java.util.UUID;
  *
  * <p>Real numbering counts up; text that only looks numbered does not. "4.2" continues "4.1",
  * "B" continues "A", "6-5." continues "6-4."; a sibling is a number with the same values but the
- * last, so "4.1.1" between "4.1" and "4.2" does not interrupt them. Steps of a vendor manual bound
- * into an appendix ("6 Click OK", "1 Select", "6 Click OK") repeat and jump, and score low.
+ * last, so "4.1.1" between "4.1" and "4.2" does not interrupt them. A number starting again at its
+ * first value (1, or "a") also continues: clauses "(a)", "(b)" restart under each article, and the
+ * candidates do not know the article that is their parent. Steps of a vendor manual bound into an
+ * appendix ("6 Click OK", "1 Select", "6 Click OK") repeat and jump, and still score low.
  *
  * <p>Counted per document, in document order: a second document starting again at "1" is not a
  * break. This is the same measure as ProfileScore's sequenceShare, but on candidates before any
@@ -54,7 +56,8 @@ public final class SequenceShare {
             Integer previous = last.put(prefix, key[key.length - 1]);
             if (previous != null) {
                 pairs++;
-                if (key[key.length - 1] == previous + 1) {
+                int value = key[key.length - 1];
+                if (value == previous + 1 || value == 1) { // counts up, or starts again under a new parent
                     continued++;
                 }
             }

@@ -42,8 +42,18 @@ class SequenceShareTest {
         SequenceShare.Result r = SequenceShare.of(new Decimal(1, 1), c);
 
         assertEquals(4, r.pairs());
-        assertEquals(0, r.continued(), "1 after 6, 6 after 1, 2 after 6, 6 after 2: none counts up");
-        assertEquals(0.0, r.share(), 1e-9);
+        assertEquals(1, r.continued(), "only 1 after 6, a restart; 6 after 1, 2 after 6 and 6 after 2 jump");
+        assertEquals(0.25, r.share(), 1e-9);
+    }
+
+    @Test
+    void aNumberStartingAgainAtOneContinues() {
+        List<HeadingCandidate> c = candidates(DOC, "(a) Start.", "(b) End.", "(a) Payment.", "(b) Late fees.", "(c) Deposit.");
+
+        SequenceShare.Result r = SequenceShare.of(new NumberingTemplate.Parenthesized(true), c);
+
+        assertEquals(4, r.pairs());
+        assertEquals(4, r.continued(), "(a) after (b) starts the next article's clauses");
     }
 
     @Test
