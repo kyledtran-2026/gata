@@ -1,6 +1,6 @@
 # MinerU content list: findings and extraction design
 
-How GATA reads MinerU's `content_list_v2.json` and turns it into a section tree for chunking (step 30), table extraction (step 40), and image context (step 25), and how each project chooses the rules for its documents. The findings come from 12 parsed documents: 11 AWE technical-manual volumes (SG818-SZ-MMM-010 to -080, 28 to 1,266 pages each) and one commercial manual (NETGEAR WNR854T setup manual).
+How GATA reads MinerU's `content_list_v2.json` and turns it into a section tree for chunking (step `chunk`, 400), table extraction (steps `reread_table_pages`, 310, and `extract_tables`, 320), and image context (step `describe_images`, 300), and how each project chooses the rules for its documents. The findings come from 12 parsed documents: 11 AWE technical-manual volumes (SG818-SZ-MMM-010 to -080, 28 to 1,266 pages each) and one commercial manual (NETGEAR WNR854T setup manual).
 
 ## 1. What MinerU produces
 
@@ -39,10 +39,10 @@ What varies between documents is not the format but how each document marks its 
 4. **Page furniture carries metadata.** The printed page label ("6-11", "K-3", "FP-3 / (FP-4 Blank)") is the citation readers use. Bound-in vendor manuals print a second page number above the AWE one; the lowest number on the page is the AWE label. The "Page 2-302" column of the list of warnings is also filed as `page_number` and is not a label. In foldout volumes the footer holds the figure title ("Figure FO-45 Platform, LS4 (Sheet 3 of 11)") of an uncaptioned drawing.
 5. **Empty table HTML has two meanings.** MinerU merges a table that runs over several pages into the first part's HTML and leaves the continuation blocks with `html: ""` (Table 7-1 in -040 has 189 rows in a box 213 units high). It also leaves `html` empty when it fails to read a page. In -040, Table 7-8 has 40 rows on its first page and five continuation pages with no rows anywhere. The parts-list volume -040 has 153 incomplete tables (217 pages without rows); -010 has 55.
 6. **Captions sometimes arrive as titles** ("Table 7-215 OVHD Large Door ..." as a `title` before an uncaptioned table). Continued tables carry "- Continued" or repeat the label.
-7. **Charts are images.** `chart.content` is empty in all 293 charts; their meaning has to come from the vision model (step 25).
+7. **Charts are images.** `chart.content` is empty in all 293 charts; their meaning has to come from the vision model (step `describe_images`, 300).
 8. **Appendix volumes bind in vendor manuals.** -070 and -080 contain Rockwell, ProSoft, and other manuals with title-case headings, their own "Chapter 1" and "Appendix A", their own contents pages (whose lines MinerU reads as titles), and sometimes their own military-style numbering ("5-1" inside appendix D). Several AWE appendix headings never reach the text (appendices J to N in -080); the page-label prefix is the only sign of them.
 9. **Split paragraphs are rare.** A paragraph broken by a page or column break shows as two paragraphs, the second starting in lower case (17 cases at page breaks in the whole set).
-10. **Hyphens from line breaks remain** ("STA-TOR", "POSI-TION"). Removing them by vocabulary also breaks real compounds ("DE-ENERGIZED", "pull-down"), so text is left as MinerU produced it.
+10. **Hyphens from line breaks remain** ("STA-TOR", "POSI-TION"). Removing them everywhere would also break real compounds ("DE-ENERGIZED", "pull-down"), so a form is rejoined only on the evidence of the document and the project (`claude/chunk-quality.md`).
 11. **OCR quality varies.** Some passages are garbled ("Som  these command keys are ot listedn themenu").
 
 ## 2. Design
@@ -53,13 +53,13 @@ Three packages, separated by what they know:
 |---|---|---|
 | `net.peaxy.gata.intake.mineru.content` | MinerU's file format | `ContentListReader`, `ContentList`, sealed `Block` (one record per block type), `RichText`/`Span`, `ElementRef`, `BBox`, `HtmlTable` |
 | `net.peaxy.gata.intake.extraction.structure` | Document structure | `DocumentConventions`, `TextRules`, `PageLabels`, `StructureBuilder`, `StructuredDocument`, `Section`, sealed `Unit`, `Caption`, `Diagnostic`, `MarkdownRenderer` |
-| `net.peaxy.gata.intake.extraction.profile` | Rules per document family | `ExtractionProfile`, `ProfileParser`, `PatternConventions`, built-in profiles, storage, scoring, recommendation, and the resolver step 30 uses |
+| `net.peaxy.gata.intake.extraction.profile` | Rules per document family | `ExtractionProfile`, `ProfileParser`, `PatternConventions`, built-in profiles, storage, scoring, recommendation, and the resolver the structure steps use |
 
 A change in MinerU's format touches only the first package; a new document family needs only a new profile file.
 
 ### Reading
 
-`ContentListReader.read(InputStream, JsonMapper)` parses the file into plain maps and lists with `readValue(in, Object.class)` and walks them into `Block` records. Nothing is dropped or reinterpreted at this layer. Every block gets an `ElementRef` with its page index, bbox, and `elementIndex`: its position among all blocks of all pages, furniture included. `gata_images.element_index` and chunk provenance use this index, so step 25 and step 30 must both read through `ContentListReader` to agree on it.
+`ContentListReader.read(InputStream, JsonMapper)` parses the file into plain maps and lists with `readValue(in, Object.class)` and walks them into `Block` records. Nothing is dropped or reinterpreted at this layer. Every block gets an `ElementRef` with its page index, bbox, and `elementIndex`: its position among all blocks of all pages, furniture included. `gata_images.element_index` and chunk provenance use this index, so steps `describe_images` (300) and `chunk` (400) both read through `ContentListReader` to agree on it.
 
 `HtmlTable` parses MinerU's table HTML subset (`tr`, `td` with `rowspan`/`colspan`, `img`, `eq`, five entities) into a rectangular grid. A rowspan value is repeated into each row it covers so every row reads on its own; colspan cells stay empty.
 
@@ -80,7 +80,7 @@ Rules that describe how MinerU renders any document are in `TextRules` and apply
 - Where page labels change to a later prefix that recurs on the following pages, a chapter or appendix is opened if none with that key is open. A real heading found later renames it.
 - A paragraph ending without sentence punctuation is joined with a following paragraph that starts in lower case.
 - A table without HTML after a table on one of the previous two pages is a continuation. It is marked MERGED_INTO_FIRST when the extracted parts hold more rows than their boxes can show at 12 units per row, else NOT_EXTRACTED with a diagnostic. A table with HTML continues the previous one when its caption says so, repeats the label, or has no caption, starts near the top of the next page, and has the same columns.
-- A caption read as a title labels the uncaptioned table or figure after it. An uncaptioned figure on a page whose footer is a figure title takes that title. Small uncaptioned images are marked as decorative candidates for step 25.
+- A caption read as a title labels the uncaptioned table or figure after it. An uncaptioned figure on a page whose footer is a figure title takes that title. Small uncaptioned images are marked as decorative candidates for step `describe_images` (300).
 
 ### Output
 
@@ -92,7 +92,7 @@ Units are `Prose`, `Admonition`, `ListUnit`, `Table` (grid, caption, and per-pag
 
 ### Format
 
-A profile is a YAML file with the rules for one document family. Built-in profiles ship in [gata-intake/src/main/resources/extraction-profiles/](../../gata-intake/src/main/resources/extraction-profiles/): `mil-std` (the AWE manuals) and `generic` (title-block headings, optional decimal numbering). A legal or scientific profile is another file of the same shape.
+A profile is a YAML file with the rules for one document family. Built-in profiles ship in `gata-intake/src/main/resources/extraction-profiles/`: `mil-std` (the AWE manuals) and `generic` (title-block headings, optional decimal numbering). A legal or scientific profile is another file of the same shape.
 
 ```yaml
 name: legal                      # lowercase letters, digits, ".", "_", "-"
@@ -133,17 +133,19 @@ Named groups carry the parts of a heading: `number` (required except for TITLED)
 
 ### Which profile a run uses
 
-A project lists its candidate profiles in `gata_project_extraction_profiles`, and a document can name its own profile in `gata_documents.extraction_profile_id`. `ExtractionProfileResolver` decides when step 30 starts, and the first rule that applies wins:
+A project lists its candidate profiles in `gata_project_extraction_profiles`, and a document can name its own profile in `gata_documents.extraction_profile_id`. Steps `reread_table_pages` (310), `extract_tables` (320) and `chunk` (400) each build the structure, and the first of them in the run's step list (310 for a PDF, 400 for a file without table steps) asks `ExtractionProfileResolver` for the profile and records it, so the tables and the chunks of a run come from one structure. The first rule that applies wins:
 
 | Source | Rule | Why |
 |---|---|---|
-| `RUN` | The version already recorded on the run (`gata_ingestion_runs.extraction_profile_id`) | A resumed or repeated step 30 keeps its rules after the choices below change |
+| `RUN` | The version already recorded on the run (`gata_ingestion_runs.extraction_profile_id`) | The later structure steps, and a resumed or repeated step, keep the rules after the choices below change |
 | `DOCUMENT` | The document's own profile | A person overrules the score for one file; any profile visible to the customer, in the candidates or not |
 | `PROJECT` | The project's only candidate | One candidate pins the project, so all its documents share one structure |
 | `CANDIDATES` | The best-scoring of the project's candidates | People choose which profiles are reasonable; the score only chooses between them |
 | `AUTO` | The best-scoring profile visible to the customer | A project without candidates |
 
-Scored choices go to `generic` on a tie, because it assumes the least about a document. Step 30 records the result on the run with `RunRepository.setExtractionProfile`. A document's profile therefore applies to its runs that have not recorded one; to change a run that has, ingest the document again.
+Scored choices go to `generic` on a tie, because it assumes the least about a document. The step records the result on the run with `RunRepository.setExtractionProfile`. A document's profile therefore applies to its runs that have not recorded one. A refresh from the first structure step or earlier clears the recorded profile, so the profile is chosen again; a refresh from a later step keeps it. `GET /projects/{projectId}/extraction-profiles/rerun-suggestions` lists the completed documents whose next run would get another profile, with the step to refresh from (`claude/extraction-learning.md`, section 11).
+
+Step `chunk` also records how well the profile fit the run (`extraction_score`, `extraction_agreement`), which the project's fit report reads (`claude/extraction-learning.md`, section 13).
 
 A project has at most 10 candidates. Each candidate costs a structure build per document, and a project mixing more document families is better split.
 
@@ -175,12 +177,14 @@ Score = 0.5 × numberedShare × sequenceShare + 0.25 × (1 − largestShare) + 0
 
 The score ranks how well a profile finds the lowest-level headings. It does not see whether the top levels are right: on the appendix volumes generic finds the vendor manuals' decimal headings but loses the AWE appendix grouping, and still scores higher. Foldout volumes are mostly drawings, and every profile scores low on them. A recommendation is therefore confirmed with `GET /documents/{id}/extraction-preview?profileId=...`, which returns the section outline, score, and diagnostics a profile produces for one document. Without `profileId`, the preview uses the profile the document's next run would get and names the rule that chose it in `source`.
 
-## 4. Holding runs to choose a profile
+## 4. Choosing profiles for a project
 
-A project can stop its runs after a step, so sample documents are parsed before anyone decides how to extract them:
+A **learning session** is the way to choose a project's profiles: it holds new uploads after parsing, groups them into document families, proposes for each family the best existing profile and profiles generated from the samples, and applies the ones a person accepts. `claude/extraction-learning.md` is the how-to.
 
-1. `PUT /projects/{id}/ingestion-settings` with `{"holdAfterStep": 20}`. A run copies the hold point when it is created (`gata_ingestion_runs.hold_after_step`), so the setting applies to documents uploaded from then on.
-2. Upload 10 to 20 sample documents. The worker runs each to its hold point and does not claim the next step: a DONE run whose next step comes after `hold_after_step` waits. A document type without step 20 waits after the last step before it (an image after step 10).
+The same choice can be made by hand with a hold point, when no session is open:
+
+1. `PUT /projects/{id}/ingestion-settings` with `{"holdAfterStep": "parse_authored"}` (210, the last parsing step). A run copies the hold point when it is created (`gata_ingestion_runs.hold_after_step`), so the setting applies to documents uploaded from then on.
+2. Upload 10 to 20 sample documents. The worker runs each to its hold point and does not claim the next step: a DONE run whose next step comes after `hold_after_step` waits. A PDF therefore waits after `parse_mineru` (200), an authored file after `parse_authored` (210), and an image, which has no parsing step, after `upload` (100).
 3. `GET /projects/{id}/ingestion` shows how many documents are held, in progress, failed, and completed.
 4. `GET /projects/{id}/extraction-profiles/recommendations`, then previews. If no profile fits, write one: download a close match from `GET /extraction-profiles/{id}/source`, edit it, check it with `POST /extraction-profiles/validate`, and save it with `POST /customers/{customerId}/extraction-profiles`.
 5. `PUT /projects/{id}/ingestion-settings` with `{"holdAfterStep": null, "candidateProfileIds": ["..."]}`: one id to pin a profile, several to let extraction choose among them. The PUT replaces both settings. For a document that needs a different profile, `PUT /documents/{id}/extraction-profile` with `{"profileId": "..."}`; `DELETE` on the same path hands the choice back to the project.
@@ -209,12 +213,10 @@ Reading and building take under half a second per volume.
 
 Results with the mil-std profile on every volume.
 
-## 6. Limits and next steps
+## 6. Limits
 
-- **Chunking (step 30).** Build chunks from `StructuredDocument.sections()` with the run's resolved profile: one section's units per chunk, split at unit boundaries when longer than the profile's `maxTokens`, merged with siblings when short. Never end a chunk on an admonition, because it governs the unit after it. Prefix each chunk with its breadcrumb and page labels.
-- **Appendix volumes** that bind in vendor manuals fit neither built-in profile. A profile combining mil-std with a decimal rule for title blocks (at least one dot, `depthOffset: 1`) keeps the appendix grouping and scores 0.49 and 0.54 on -070 and -080.
-- **Tables (step 40).** Every NOT_EXTRACTED part has the page's table image path. Re-extract those pages with the vision model and append the rows. -040 alone has 217 such pages.
-- **Shared element index.** Step 25 must take `element_index`, caption, and section path from `ContentListReader` and `StructureBuilder`, so images and chunks refer to the same elements.
+- **Chunking** from `StructuredDocument.sections()` is described in `claude/chunking.md`; the re-reading of table pages without rows in `claude/table-reextraction.md`.
+- **Appendix volumes** that bind in vendor manuals fit neither built-in profile. A profile combining mil-std with a decimal rule for title blocks (at least one dot, `depthOffset: 1`) keeps the appendix grouping and scores 0.49 and 0.54 on -070 and -080; a learning session on the appendix volumes proposes such a profile.
 - **Bound-in vendor manuals** are flat lists of unnumbered headings under their AWE appendix. Their page headers name the manual ("MVI56-DFCM ... User Manual") and could add a level.
 - **Run-in titles without a period** take the following sentence into the heading ("6-7.13.8 Upper Pin Block Assembly ... follow the procedures below").
-- **Hyphenation and OCR noise** are left in the text. Full-text search (step 70) can index de-hyphenated variants.
+- **OCR noise** is left in the text. Words split by a hyphen at a line end are rejoined by step `chunk` from the document's vocabulary and the project's decisions (`claude/chunk-quality.md`).

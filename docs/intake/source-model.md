@@ -58,10 +58,10 @@ Connectors deliver every item as a file of a type GATA already processes, with i
 |---|---|---|---|
 | Inbox bucket | Any supported file | The object itself | By extension |
 | Google Drive | Uploaded file | The file itself | By extension |
-| Google Drive | Google Doc / Slides / Sheet | Exported `.docx` / `.pptx` / `.xlsx` | MinerU, or step 21 for `.xlsx` |
+| Google Drive | Google Doc / Slides / Sheet | Exported `.docx` / `.pptx` / `.xlsx` | MinerU, or step `parse_authored` (210) for `.xlsx` |
 | Confluence | Page | Rendered `.html` | MinerU |
 | Confluence | Attachment | The file itself | By extension |
-| Jira | Issue | `.md` rendered by the connector: summary, fields, description, comments in order | Step 21 |
+| Jira | Issue | `.md` rendered by the connector: summary, fields, description, comments in order | Step `parse_authored` (210) |
 | Jira | Attachment | The file itself | By extension |
 
 The content type is still checked against `gata_doctypes`; an item whose type is not accepted is counted as failed in the sync, with the reason.
@@ -135,25 +135,25 @@ One row per sync: `source_id`, `started_at`, `finished_at`, `status` (`RUNNING`,
 
 ```java
 package net.peaxy.gata.intake.source;
- 
+
 /** One kind of pulled source. Implementations are Spring beans, found by type(). */
 public interface SourceConnector {
- 
+
     SourceType type();
- 
+
     /** Checks config when a source is created or changed, and before each sync; throws SourceException.Misconfigured. */
     void validate(SourceConfig config);
- 
+
     /**
      * Every item currently in the source, parents before their children. The stream is consumed
      * once; an exception while it is read fails the sync before anything is retired.
      */
     Stream<SourceRef> list(SourceConfig config);
- 
+
     /** Opens one item's content. Called only for items whose version token changed. */
     SourceContent fetch(SourceConfig config, SourceRef ref);
 }
- 
+
 /** What a source says an item is, before anything is downloaded. */
 public record SourceRef(String externalId, String title, String ext, String versionToken,
                         @Nullable URI link, @Nullable String path, @Nullable String parentExternalId,
@@ -165,7 +165,7 @@ The content types are in `net.peaxy.gata.intake.ingestion.model`, because the in
 ```java
 /** size -1 when unknown: the content is then spooled to a temporary file, whose length the upload needs. */
 public record SourceContent(long size, ContentSupplier content, Map<String, Object> metadata) {}
- 
+
 /** Opens the content; may be called more than once (content-type detection, then the upload). */
 @FunctionalInterface
 public interface ContentSupplier {
@@ -182,7 +182,7 @@ The content type is always detected from the bytes with Tika, as for uploads, us
 ```java
 /** Upload and sync both end here; MultipartFile handling stays in IngestionService.upload. */
 public UploadResult ingest(ProjectRef project, IngestRequest request)
- 
+
 public record IngestRequest(UUID sourceId, String externalId, String title, String ext,
                             @Nullable String versionToken, @Nullable String link, @Nullable String path,
                             @Nullable String parentExternalId, @Nullable Instant modified,
@@ -205,7 +205,7 @@ Upload calls `ingest` with the project's `UPLOAD` source, the lowercased filenam
 4. Compute the documents missing from the listing, apply section 6, retire them and their children, and restore listed documents retired as `MISSING` or `PARENT`.
 5. Write the sync row, release the lease, set `next_sync_at`.
 
-New versions create runs at step 10, so the worker processes synced files exactly like uploads.
+New versions create runs at step `upload` (100), so the worker processes synced files exactly like uploads.
 
 ## 8. API
 
@@ -222,7 +222,7 @@ New versions create runs at step 10, so the worker processes synced files exactl
 | `POST /documents/{id}/restore` | Make active again, with the attachments retired because of it |
 | `DELETE /documents/{id}` | Purge: delete the document, its attachments, and their versions, runs and objects; 409 while a worker holds one of their runs |
 
-The upload endpoint is unchanged; an upload answers 200 for `UNCHANGED` and `SKIPPED`, which it does not produce today.
+An upload answers 200 for `UNCHANGED` and `SKIPPED`, which only a sync with version tokens produces.
 
 ## 9. Release export
 
@@ -230,14 +230,12 @@ Each document in a release carries: document id, source type and name, `external
 
 ## 10. Schema
 
-One migration, `V1_29__sources.sql`, idempotent with a COMMENT on every table and column:
+In `V1_05__sources_documents_runs.sql`, with a COMMENT on every table and column:
 
 - `gata_sources` and `gata_source_syncs` as above.
-- `gata_documents`: `source_id` (NOT NULL), `external_id` (NOT NULL), `source_url`, `source_path`, `parent_document_id` (self reference, `ON DELETE CASCADE`), `version_token`, `status`, `retired_at`, `retired_reason`. Unique `(source_id, external_id)` replaces the unique index on `(project_id, lower(original_filename))`.
+- `gata_documents`: `source_id` (NOT NULL), `external_id` (NOT NULL), `source_url`, `source_path`, `parent_document_id` (self reference, `ON DELETE CASCADE`), `version_token`, `status`, `retired_at`, `retired_reason`. Unique `(source_id, external_id)`.
 - `gata_document_versions`: `version_token`, `source_modified_at`, `source_metadata`.
 - The active-chunk trigger fires on `active_run_id` and `status`, and `gata_chunks_fill` takes `status` into account (section 5).
-
-The migration moves existing documents into an upload source per project (external id = lowercased filename), so it runs on a database with data. A reset and re-ingest is not required.
 
 ## 11. Configuration
 
@@ -263,4 +261,3 @@ Unit tests: `SyncPlanTest`, `SourceConfigTest`, `GlobsTest`, `ObjectStoreConnect
 - A retired document's chunks and vectors are inactive, it is absent from search results, and restoring it makes them active again.
 - A manually retired document stays retired through later syncs.
 - Two GATA instances running the scheduler never sync the same source at the same time.
- 

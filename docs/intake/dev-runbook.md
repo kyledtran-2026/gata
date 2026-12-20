@@ -22,7 +22,13 @@ In IntelliJ, run `GataIntakeApplication` from module `gata-intake` with working 
 
 ## 1. Reset
 
-The reset empties the MinIO bucket, drops every object in the database, and runs the Flyway migrations again (V1_01 to V1_10, then the repeatable `R__views.sql`), so GATA starts as on a fresh install. The versioned migrations are a baseline for an empty database: they create every object without `IF NOT EXISTS`, so they are never applied over an existing schema. It runs only when all three hold:
+The reset empties the MinIO bucket, drops every object in the database, and runs every Flyway migration again, so GATA starts as on a fresh install. A reset is for a clean slate, never for an upgrade:
+
+- `V1_01` to `V1_10` are the baseline for an empty database. They create every object without `IF NOT EXISTS`, are never changed, and never run over an existing schema.
+- `V1_11` onward change an existing schema. Each is written to run twice (`IF NOT EXISTS`, constraints dropped before they are added again), so a database with data upgrades by starting the new build.
+- `R__views.sql` is repeatable: Flyway runs it again whenever it changes.
+
+The reset runs only when all three hold:
 
 | Setting | Where |
 |---|---|
@@ -40,7 +46,9 @@ The reset empties the MinIO bucket, drops every object in the database, and runs
 4. Start GATA once. The log shows, in this order:
    ```
    gata.dev.reset: deleted N objects from bucket gata; dropping every object in schema(s) public
-   Successfully applied N migrations to schema "public", now at version v1.10
+   Successfully applied N migrations to schema "public", now at version v1.14
+   Step catalog matches the Step enum: 11 steps, 100 (upload) to 1000 (completed)
+   Coded values match their CHECK constraints: N enums, M columns
    Registered embedding space 1 (...) as ACTIVE: ... canaries
    Canary check REGISTER of embedding space 1 (...): passed
    Ingestion worker <host>-xxxxxxxx started; handlers for steps [...]
@@ -104,12 +112,15 @@ curl -s -H "$H" $GATA/api/v1/extraction-profiles | jq '.[] | {id, name, version,
 curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":null,"candidateProfileIds":["<profile-id>"]}' \
   $GATA/api/v1/projects/$PROJECT_ID/ingestion-settings | jq
 
-# Or stop every run after MinerU (step 200) to look at the parse before spending model calls
-curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":200,"candidateProfileIds":[]}' \
+# Or stop every run after parsing, to look at the parse before spending model calls.
+# parse_authored (210) is the last parsing step: a PDF stops after parse_mineru, a Markdown or CSV file after parse_authored.
+curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":"parse_authored","candidateProfileIds":[]}' \
   $GATA/api/v1/projects/$PROJECT_ID/ingestion-settings | jq
 ```
 
 With a hold, release the runs when ready (section 9).
+
+To choose the extraction profiles from sample documents, start a learning session instead: it holds the uploads after parsing, proposes profiles per document family, and applies the ones accepted (`claude/extraction-learning.md`). While a session is open the project's mode is `LEARNING`, the session owns the hold, and a settings PUT that changes `holdAfterStep` answers 409.
 
 ## 6. Upload
 
@@ -218,6 +229,22 @@ curl -s -H "$H" $GATA/api/v1/services/outages | jq -r '.services[] | [.service, 
 
 An upload of ten PDFs looks like this: `/pipeline/active` shows one run at 200; `/lanes` shows one run in `llm` and the parsed ones under `next`; `/runs/{runId}` of a parsed run shows `lane: "llm"` and its `queuePosition`. With the model server stopped, the log shows `CHAT paused` and `VISION paused` (one URL), `/services` shows both paused, the run in the lane waits at its step with `waitingFor: "CHAT"`, and MinerU keeps parsing. Started again, the run goes on within one probe interval, or at once after `POST /services/chat/resume`. In `/pipeline/runs` a waiting run is `RETRY_WAIT` until then, and its attempts show `PAUSED`.
 
+### Learning sessions and profile fit
+
+```bash
+# Mode, and the open session if any
+curl -s -H "$H" $GATA/api/v1/projects/$PROJECT_ID/ingestion | jq '{mode, learningSessionId}'
+
+# The project's sessions, newest first; one session's samples by state
+curl -s -H "$H" $GATA/api/v1/projects/$PROJECT_ID/learning-sessions | jq -r '.[] | [.id, .status, .method, .created] | @tsv'
+curl -s -H "$H" $GATA/api/v1/learning-sessions/$SESSION_ID | jq '{status: .session.status, error: .session.error, counts}'
+
+# How well the project's profiles fit its documents, and whether a session is suggested
+curl -s -H "$H" $GATA/api/v1/projects/$PROJECT_ID/extraction-fit | jq '{learningSuggested, reason, profiles: [.profiles[] | {name, version, documents, meanScore, weak}]}'
+```
+
+`v_gata_learning_sessions` gives the same counts per session in SQL. An analysis runs as a background job (`LEARNING_JOB_ENABLED`): a session in `ANALYZING` is claimed by one instance with a lease, and a session whose analysis failed is back in `COLLECTING` with `error` set. The rest is in `claude/extraction-learning.md`.
+
 A run is finished when its state is `COMPLETED` or `COMPLETED_WITH_GAPS` (step 1000). Searches find a document once its run is completed: that run becomes the document's active run. `COMPLETED_WITH_GAPS` means an optional step left items failed (PARTIAL) or could not run (SKIPPED); section 14 says how to read and fill the gaps.
 
 ## 8. Search
@@ -286,6 +313,17 @@ jq '.questions[] | {id, firstRelevant}' /tmp/eval-report.json               # ra
 ```
 
 `gata-in search evaluate --set /tmp/eval.yaml` does the same and saves the report as `<date>-<name>.json` with a Markdown summary of the grid.
+
+### Extraction profile benchmark
+
+`BenchmarkRunner` (test scope) prints how each profile structures a set of parsed documents: score, both outline agreements, sections, the build time, and, for documents with a hand-written reference outline, heading precision and recall of the top two levels. It is what tells whether the score and the agreement rank profiles the way a person would, so run it after changing a built-in profile, the score, or the learning generators.
+
+```powershell
+mvn -pl gata-intake test-compile exec:java -Dexec.classpathScope=test `
+  -Dexec.mainClass=net.peaxy.gata.intake.learning.extraction.BenchmarkRunner -Dexec.args=claude/learning-benchmark
+```
+
+The folder holds, per document, `<name>.json` (MinerU 4's `structured_content.json`, renamed after the document) or `<name>_content_list_v2.json`, an optional `<name>.outline.yaml` reference outline (a list of `{number, title, depth}` for depths 1 and 2), and optional extra profiles in `profiles/*.yaml`, run after the built-in ones. A run's `structured_content.json` is under its `mineru/` prefix in the bucket. In IntelliJ, run `BenchmarkRunner` with the folder as its program argument and the repository root as working directory.
 
 ## 11. Clean up without a full reset (development API)
 
@@ -479,6 +517,29 @@ docker exec mineru-api-gata nvidia-smi       # the container sees the GPU
 | Compute capability, FlashInfer or kernel errors | GPU too old for the image's vLLM build | A newer GPU, or the `basic` tier |
 
 To confirm that vLLM is the problem rather than the document, set `MINERU_TIER=basic` in `deploy/.env` (small models only, no VLM), run `docker compose -f deploy/compose.yaml --profile mineru up -d`, and retrigger. A run that parses at `basic` has a GPU problem at `standard`. `basic` reads complex layouts less well, so return to `standard` once the GPU is fixed.
+
+### Startup stops: step catalog or coded values
+
+```
+The step catalog (gata_ingestion_steps) does not match the Step enum:
+  - step 310 is 'table_pages' in the catalog and 'reread_table_pages' in the enum
+```
+
+```
+CHECK constraints and catalogued enums disagree:
+  - gata_learning_samples.excluded_reason: enum sampleExclusion has TOO_LARGE, which the CHECK does not allow
+```
+
+GATA compares the database with its enums after Flyway and before the worker starts (`claude/enums.md`, section 4), and stops when they differ, because every step id or coded value read from such a database would mean something else to this build. Each line names the step or the column and the values on each side.
+
+| Cause | Fix |
+|---|---|
+| The database was migrated by another build (an older checkout, a branch) | Start the build that matches it, or reset a development database (section 1) |
+| An enum constant was added or removed without a migration changing the column's `CHECK` | Add the migration (`claude/enums.md`, section 2) |
+| A migration changed a `CHECK` without the enum | Change the enum in the same commit |
+| `... but no catalogued enum names this column` | A new coded column without its enum: add the enum with `@Catalogued(columns = "table.column")` |
+
+`The enum catalog has N problems` before either message is a mistake in the enums themselves (two constants with one code, an empty label, a name used twice); the lines name the class and constant.
 
 ### `Gave up after N attempts over <time>: ...`
 

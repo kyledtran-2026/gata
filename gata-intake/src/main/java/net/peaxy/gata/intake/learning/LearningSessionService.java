@@ -27,7 +27,10 @@ import java.util.UUID;
  * (claude/extraction-learning-plan.md, stages 4 and 5).
  *
  * <p>A session owns the project's hold point while it is open. Starting one sets the hold to
- * {@link Step#PARSE_MINERU}, so documents uploaded from then on stop after parsing; those uploads
+ * {@link Step#PARSE_AUTHORED}, the last parsing step, so documents uploaded from then on stop after
+ * parsing, whichever parsing step their type has (a run waits when its next step comes after the
+ * hold: a PDF after {@code parse_mineru}, a Markdown or CSV file after {@code parse_authored}, an
+ * image after upload, since it has no parsing step); those uploads
  * become samples ({@code IngestionService} adds them), and parsed documents already in the project
  * can be added. Analyzing moves the session to ANALYZING, where {@link LearningJobRunner} picks it
  * up, groups the samples and makes proposals; the session is then PROPOSED, and may be analyzed
@@ -42,6 +45,13 @@ import java.util.UUID;
  */
 @Service
 public class LearningSessionService {
+
+    /**
+     * The hold a session sets: the last parsing step. Holding at {@code parse_mineru} would stop an
+     * authored file before its own parsing step ({@code parse_authored}, 210, comes after 200), and
+     * it would never become a parsed sample.
+     */
+    static final Step HOLD = Step.PARSE_AUTHORED;
 
     private static final Logger LOG = LoggerFactory.getLogger(LearningSessionService.class);
 
@@ -183,9 +193,9 @@ public class LearningSessionService {
                         + " already has an open learning session"
                         + sessions.findOpen(projectId).map(s -> " (" + s.id() + ", " + s.status() + ")").orElse("")
                         + "; apply or cancel it first"));
-        settings.saveHold(projectId, Step.PARSE_MINERU);
+        settings.saveHold(projectId, HOLD);
         LOG.info("Project {}: learning session {} started ({}), hold after {}", projectId, sessionId, method,
-                Step.PARSE_MINERU);
+                HOLD);
         return view(sessionId);
     }
 

@@ -11,8 +11,8 @@ This document lists the rules that keep shared tenancy a small change rather tha
 | Term | Meaning | Examples |
 |---|---|---|
 | **Tenant root** | The tenant tables themselves | `gata_customers`, `gata_projects` |
-| **Tenant table** | Holds one customer's or one project's data and carries `customer_id` or `project_id` | `gata_documents`, `gata_sources`, `gata_releases`, `gata_export_jobs`, sync keys, `gata_api_keys`, `gata_api_key_events` |
-| **Child table** | Holds tenant data and reaches its tenant through a parent foreign key | `gata_document_versions` → `gata_documents`, `gata_ingestion_runs` → versions, chunks, images, embeddings → runs |
+| **Tenant table** | Holds one customer's or one project's data and carries `customer_id` or `project_id` | `gata_documents`, `gata_sources`, `gata_releases`, `gata_export_jobs`, sync keys, `gata_api_keys`, `gata_api_key_events`, `gata_learning_sessions` |
+| **Child table** | Holds tenant data and reaches its tenant through a parent foreign key | `gata_document_versions` → `gata_documents`, `gata_ingestion_runs` → versions, chunks, images, embeddings → runs, `gata_learning_samples` and `gata_learning_proposals` → sessions |
 | **Platform table** | Shared by every tenant of a deployment; has no tenant | `gata_doctypes`, `gata_ingestion_steps`, `gata_map_ingestion_steps`, embedding spaces, app config, `gata_service_status`, `gata_service_pauses` |
 | **Customer-or-shared table** | `customer_id` is nullable. NULL means built-in and visible to every customer; a value means that customer's own | Extraction profiles, question profiles |
 
@@ -93,6 +93,7 @@ In a shared deployment, one customer's large ingest must not starve another's. W
 | Runs entering a lane | `RunRepository.admit` (advisory lock per lane, ordered by `created, id`) | `gata.worker.lanes.<name>.capacity` |
 | Steps of a paused service | — | `ServiceMonitor.blockedSteps`, from `gata_service_status` |
 | Source syncs | `SourceRepository.claimDue` | `gata.sources` scheduler settings |
+| Learning analyses | `LearningSessionRepository.claim` (`FOR UPDATE SKIP LOCKED`, one `ANALYZING` session per claim, with a lease) | One analysis at a time per instance (`LearningJobRunner`); its chat calls go through `ModelServerLimiter` |
 | Chat and vision calls | — | `ModelServerLimiter`, one per server URL (`gata.llm.chat` and `gata.llm.vision` `max-concurrent-calls`) |
 
 - **New background work** claims rows through a single repository method with `SKIP LOCKED` and a lease, like the two above. It never polls from several places.
@@ -163,7 +164,9 @@ class SchemaScopeTest {
     private static final Map<String, String> CHILDREN = Map.of(
             "gata_document_versions", "document_id",
             "gata_ingestion_runs", "version_id",
-            "gata_ingestion_step_log", "run_id"
+            "gata_ingestion_step_log", "run_id",
+            "gata_learning_samples", "session_id",
+            "gata_learning_proposals", "session_id"
             /* run-scoped Phase 2 tables -> run_id, ... */);
 
     @Autowired
@@ -240,7 +243,7 @@ For each change that adds a table, endpoint, service method or job:
 
 Customer and project keys already confine every caller to its customer (`claude/key-management-plan.md`). When a deployment first holds two customers, the remaining work is:
 
-1. Per-customer fairness in `RunRepository.claim`, `RunRepository.admit` and `SourceRepository.claimDue` (R6): today a lane admits by upload time, so one customer's large upload fills the lane queue ahead of another's. About 1 day.
+1. Per-customer fairness in `RunRepository.claim`, `RunRepository.admit`, `SourceRepository.claimDue` and `LearningSessionRepository.claim` (R6): today a lane admits by upload time, so one customer's large upload fills the lane queue ahead of another's. About 1 day.
 2. `gata.tenancy.single-customer` set to `false` for that deployment.
 
 Each rule above that has been followed removes a cleanup task from that list.

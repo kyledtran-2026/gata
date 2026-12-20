@@ -91,7 +91,7 @@ class LearningSessionServiceTest {
         SessionView view = service.start(PROJECT, new StartRequest(ProposalMethod.BOTH));
 
         assertThat(view.session().id()).isEqualTo(SESSION);
-        verify(settings).saveHold(PROJECT, Step.PARSE_MINERU);
+        verify(settings).saveHold(PROJECT, Step.PARSE_AUTHORED);
     }
 
     @Test

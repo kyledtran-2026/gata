@@ -1,6 +1,6 @@
 # Chunk images
 
-Which images come with a chunk when it is retrieved, and how GATA-IN serves them. The view `gata_chunk_images` (migration `V1_30__chunk-images.sql`) is the one definition: search results read it, and the release export reads it, so a search in GATA-IN shows the pictures GATA-CHAT will show.
+Which images come with a chunk when it is retrieved, and how GATA-IN serves them. The view `gata_chunk_images` (in `R__views.sql`) is the one definition: search results read it, and the release export reads it, so a search in GATA-IN shows the pictures GATA-CHAT will show.
 
 ## Links
 
@@ -8,14 +8,14 @@ A chunk reaches an image through the MinerU element index within its run: `gata_
 
 | `via` | Rank | How | Example |
 |---|---|---|---|
-| `DESCRIBES` | 1 | A `FIGURE` chunk's own element. Its text is the figure's caption and step 25 description | "Figure 3-5 Pump Pressure Test Connections / Pressure test. A gauge on the pump outlet manifold." |
+| `DESCRIBES` | 1 | A `FIGURE` chunk's own element. Its text is the figure's caption and its description from step `describe_images` (300) | "Figure 3-5 Pump Pressure Test Connections / Pressure test. A gauge on the pump outlet manifold." |
 | `CONTAINS` | 2 | An image element in the chunk's `element_indexes`: the figure's caption is in the text, or the chunk holds rows of a table read from an image | "Connect the gauge as shown. Figure 3-5 …" |
 | `DRAWING` | 2 | A `DRAWING` chunk: its table's `gata_tables.figure_element_index` | Title block or parts list of a foldout |
 | `REFERENCES` | 3 | A `FIGURE` row of `gata_chunk_references` with a `target_element_index`: the text names a figure of the same document | "… as shown in Figure 6-2, Sheet 3." |
 
 An image reached more than one way appears once per chunk, at its strongest link. A chunk's images are ordered by rank, then by element index (document order).
 
-Left out: images step 25 skipped (`SKIPPED`, for example `TOO_SMALL`) and images it judged decorative. `FAILED` images are kept: the picture is still worth showing without a description.
+Left out: images step `describe_images` skipped (`SKIPPED`, for example `TOO_SMALL`) and images it judged decorative. `FAILED` images are kept: the picture is still worth showing without a description.
 
 **Packing.** A TEXT chunk carries the element indexes of every unit packed into it. When a long group is split into several chunks, each part carries the group's elements, so each part brings the group's figures.
 
@@ -50,9 +50,9 @@ The endpoint takes the API key like every `/api/**` endpoint, so a browser clien
 
 ## Release export
 
-The export reads `gata_chunk_images` for the chunks it releases and writes:
+The release build (`ReleaseBuilder`) reads `gata_chunk_images` for the chunks it releases and writes, as `claude/release-format.md` section 6 specifies:
 
-- `chunkImages`: one entry per chunk and image, with `chunkId`, `imageId` and `via`.
-- `images`: each referenced image once, with its file under `images/` named by content hash (icon copies repeat across pages), `sha256`, caption, page label, width and height.
+- `data/chunk-images.ndjson`: one line per chunk and image, with `chunkId`, `imageId`, `via`, and `position` (strongest link first, then document order, as search shows them).
+- `data/images.ndjson`: each image once, with its description, caption, title, kind, page, size, and its file under `files/images/` named by the SHA-256 of its bytes, so a picture repeated on many pages is stored once. Images larger than `gata.release.max-edge` are scaled down.
 
 GATA-CHAT looks up a hit's images by chunk id and needs no element indexes, runs, or reference rows. Images link to chunks, not documents: a hit brings its own figures, not every figure of its page or document.

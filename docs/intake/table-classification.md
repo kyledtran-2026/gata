@@ -1,6 +1,6 @@
 # Table classification
 
-How GATA sorts, normalizes, describes, and stores the table-like elements of a parsed document. Package `net.peaxy.gata.intake.extraction.table`. It runs as step 27, after image descriptions (25) and before chunking (30), on the same structure chunking uses.
+How GATA sorts, normalizes, describes, and stores the table-like elements of a parsed document. Package `net.peaxy.gata.intake.extraction.table`. It runs in step `extract_tables` (320), after image descriptions (`describe_images`, 300) and before chunking (`chunk`, 400), on the same structure chunking uses. Step `reread_table_pages` (310) runs the same classification first, to choose the pages to read again (`claude/table-reextraction.md`).
 
 ## Categories
 
@@ -28,38 +28,38 @@ Page labels come from the printed page numbers. A chapter-page label that breaks
 
 ## Rules
 
-`TableClassifier.classify(contentList, structuredDocument, imageHints, imagesDescribed)` takes the structure built with the run's profile (continuation pages joined, captions placed as above), the content list (figures and footers per page), and step 25's results (kind, decorative flag, and number of callouts per image). For each MinerU table the first rule that applies decides:
+`TableClassifier.classify(contentList, structuredDocument, imageHints, imagesDescribed)` takes the structure built with the run's profile (continuation pages joined, captions placed as above), the content list (figures and footers per page), and the results of step `describe_images` (kind, decorative flag, and number of callouts per image). For each MinerU table the first rule that applies decides:
 
 1. Three or more title-block terms (DWG NO, SHEET, SCALE, CAGE/CODE IDENT/FSCM, REV, DRAWN, CHECKED, APPROVED, TOLERANCES) in a table of at most 15 rows: `DRAWING`. One or two terms occur in ordinary tables (a revision table has REV and APPROVED).
 2. A "Figure ..." caption: `DRAWING`.
 3. A "Table ..." caption: a real table. The label is the document saying so, and it is what the text cites, so it outweighs every layout signal below.
 4. Uncaptioned on a foldout page (label `FP-n` or `FO-n`): `DRAWING`.
 5. Uncaptioned on a page whose footer names a figure: `DRAWING`.
-6. Uncaptioned on a page where a non-decorative image or chart covers at least 15% of the page: `DRAWING`. Images step 25 called decorative, and images read as tables, do not count.
+6. Uncaptioned on a page where a non-decorative image or chart covers at least 15% of the page: `DRAWING`. Images step `describe_images` called decorative, and images read as tables, do not count.
 7. Uncaptioned with one row or one column: `LAYOUT`.
 8. Uncaptioned with at least 4 numbered field labels in capitals ("1. PUBLICATION NUMBER"): `LAYOUT`, as a form.
 9. Otherwise real: `REAL_INCOMPLETE` when a page has no rows, else `REAL_COMPLETE`.
 
-Every candidate carries its `signals` (all facts the rules look at, including ones a higher rule overruled) and `reasons`, so wrong calls can be traced to a rule and the rules tuned. Without a finished step 25 the result notes that image tables are not counted.
+Every candidate carries its `signals` (all facts the rules look at, including ones a higher rule overruled) and `reasons`, so wrong calls can be traced to a rule and the rules tuned. Without a finished step `describe_images` the result notes that image tables are not counted.
 
 ## Images
 
-The vision model picks `TABLE` for many images that are not tables: drawings with a legend, flowcharts of text boxes, block diagrams, screens showing a grid. So an image step 25 described as a non-decorative `TABLE` is read as a table only when:
+The vision model picks `TABLE` for many images that are not tables: drawings with a legend, flowcharts of text boxes, block diagrams, screens showing a grid. So an image step `describe_images` described as a non-decorative `TABLE` is read as a table only when:
 
 - its caption, as the structure placed it, is a "Table ..." label, or
 - it has no label and the model found no callouts.
 
 A "Figure ..." label keeps it a figure, as in rules 2 and 3: the label is the document's own word. Callouts mark a drawing, because a table has none. A figure kept this way is a drawing for rule 6 and for figure links.
 
-An image whose Table label repeats that of a real table ending at most 2 pages before it is a page of that table MinerU rendered as an image ("Table 2-38 … - Continued" on 2-145 after Table 2-38 on 2-144). It joins the nearest such table as an `IMAGE_ONLY` part, whatever kind step 25 gave it, and the table becomes `REAL_INCOMPLETE`. Any other image read as a table is `IMAGE_TABLE`.
+An image whose Table label repeats that of a real table ending at most 2 pages before it is a page of that table MinerU rendered as an image ("Table 2-38 … - Continued" on 2-145 after Table 2-38 on 2-144). It joins the nearest such table as an `IMAGE_ONLY` part, whatever kind step `describe_images` gave it, and the table becomes `REAL_INCOMPLETE`. Any other image read as a table is `IMAGE_TABLE`.
 
 ## Figure links
 
 A `DRAWING` table's `figure` is the largest drawing on its page (rules 1, 2, 4, 5, and 6 look there). When the page has none and the table has a Figure label, it is the image with the same label and sheet nearest to the table, at most 3 pages away: a legend or callout key is often printed on the page after its drawing. The sheet must match, because "Figure 2-57 (Sheet 1 of 10)" and "(Sheet 3 of 10)" are different drawings, and the distance keeps a number reused across appendices ("Figure 1") from linking far away. Decorative images and images read as tables are never linked. The reason list says when a figure was found by label.
 
-## Step 27: storage and description
+## Step `extract_tables` (320): storage and description
 
-`TableExtractionStepHandler` builds the structure with the run's profile (and records the profile on the run, so step 30 builds the same one), classifies, normalizes each table with `TableNormalizer`, and writes:
+`TableExtractionStepHandler` builds the structure with the run's profile (recording the profile on the run when step `reread_table_pages` has not, so step `chunk` builds the same structure), classifies, normalizes each table with `TableNormalizer`, and writes:
 
 - `gata_tables`: one row per table (all categories), keyed by run and the first part's element index. It holds the label ("Table 7-83"), caption, section path, pages, columns, header rows, normalizer issues, `reliable`, and the description.
 - `gata_table_rows`: the normalized data rows, cells as a JSON array in column order, with the page of each row.
@@ -74,13 +74,13 @@ Tables and rows are rewritten on every attempt. A description is kept when the t
 
 ## Row chunks
 
-`TableRowSerializer` turns a stored table into chunks for step 30: one chunk with the description (name, section, pages, purpose and summary, column meanings, row count) and row chunks of at most `chunk-max-chars`. Each row chunk starts with the table's name, row range ("rows 9-16 of 213"), section, and pages, and each row is written as `COLUMN: value` pairs with empty cells left out, so a chunk found on its own still says what every value is. Rows are never split; a row longer than the limit is a chunk of its own.
+`TableRowSerializer` turns a stored table into chunks for step `chunk`: one chunk with the description (name, section, pages, purpose and summary, column meanings, row count) and row chunks of at most `chunk-max-chars`. Each row chunk starts with the table's name, row range ("rows 9-16 of 213"), section, and pages, and each row is written as `COLUMN: value` pairs with empty cells left out, so a chunk found on its own still says what every value is. Rows are never split; a row longer than the limit is a chunk of its own.
 
 ## Drawing and layout chunks
 
-`DrawingTableSerializer` turns a stored `DRAWING` table into chunks for step 30. A legend or callout key answers questions only next to its drawing, so the first chunk holds the table's name, section, and pages, the linked figure's title, description, and callouts from step 25, the column names, and the row count. No model describes a drawing table; the figure's description is the one it has. The content follows as rows, written by `TableRowSerializer`, for a legend, callout key, or fault history. A screen read as a grid, where fewer than 40% of at least 30 filled cells differ (the actuator states of Figure 2-57), is written instead as each column's distinct values, one line per column, so twenty near-identical row chunks do not crowd search results. A table with a collapsed header gets the first chunk only, saying its rows are unreadable.
+`DrawingTableSerializer` turns a stored `DRAWING` table into chunks for step `chunk`. A legend or callout key answers questions only next to its drawing, so the first chunk holds the table's name, section, and pages, the linked figure's title, description, and callouts from step `describe_images`, the column names, and the row count. No model describes a drawing table; the figure's description is the one it has. The content follows as rows, written by `TableRowSerializer`, for a legend, callout key, or fault history. A screen read as a grid, where fewer than 40% of at least 30 filled cells differ (the actuator states of Figure 2-57), is written instead as each column's distinct values, one line per column, so twenty near-identical row chunks do not crowd search results. A table with a collapsed header gets the first chunk only, saying its rows are unreadable.
 
-`LayoutText` turns a stored `LAYOUT` table into plain text for step 30 to place in its section like a paragraph: one line per printed row, header rows first, each line holding the row's filled cells once, separated by " | ", because MinerU repeats merged cells. A line equal to the one before is dropped. A form keeps its field names ("1. PUBLICATION NUMBER | 2. VOL/PART"), which is what a person searching for the form types.
+`LayoutText` turns a stored `LAYOUT` table into plain text for step `chunk` to place in its section like a paragraph: one line per printed row, header rows first, each line holding the row's filled cells once, separated by " | ", because MinerU repeats merged cells. A line equal to the one before is dropped. A form keeps its field names ("1. PUBLICATION NUMBER | 2. VOL/PART"), which is what a person searching for the form types.
 
 ## Probes
 
@@ -102,5 +102,4 @@ Totals list every category, text layer, and orientation with 0 when absent, so d
 - An uncaptioned real table sharing a page with a large figure is classified `DRAWING` (rule 6). Review the sample results for this before relying on it.
 - Uncaptioned tables that remain `REAL_COMPLETE` in SG818-SZ-MMM-010 (a 15-row table above Figure 2-87 on page 2-333, a NAVSEA form on the last page) need a look once descriptions run; the description model can flag a table that is not data.
 - On four sheets of Figure 1-26 (2, 3, 4, 6) MinerU output only the legend, as a table, and no image of the drawing. Those `DRAWING` tables have no figure to link to; the drawing can only be recovered by rendering the page region from the source PDF.
-- Tables with a collapsed header are flagged (`reliable = false`, `CollapsedHeader`) but re-extraction does not yet pick them up; it reads only parts without rows. When it does, it takes unreliable `REAL_*` and `DRAWING` tables only: the form bound into the back of SG818-SZ-MMM-010 is `LAYOUT` with a long instruction line in its header, which the check also reports.
-- `REAL_COMPLETE` tables with a `ColumnMismatch` (nine in SG818-SZ-MMM-010) are unreliable but still described from the rows that do match; whether re-extraction should replace them first is open. An image of such a table with a Figure label stays a figure, and its content is only in the image description; element 5015 on 2-331 of SG818-SZ-MMM-010 ("Usage Per Location Table") is probably one, to be confirmed on the page.
+- Unreliable tables (`CollapsedHeader`, `ColumnMismatch`) are read again by step `reread_table_pages` (310, `claude/table-reextraction.md`); `LAYOUT` tables never are. An image of a table with a Figure label stays a figure, and its content is only in the image description; element 5015 on 2-331 of SG818-SZ-MMM-010 ("Usage Per Location Table") is probably one, to be confirmed on the page.

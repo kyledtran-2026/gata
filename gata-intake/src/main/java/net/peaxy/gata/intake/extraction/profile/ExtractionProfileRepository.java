@@ -27,12 +27,19 @@ import java.util.UUID;
 @Repository
 public class ExtractionProfileRepository {
 
+    /**
+     * The parsing steps as an array literal ({@code {200,210}}) for {@code CAST(... AS integer[])},
+     * the form the worker's repositories bind step arrays in: a document is parsed once either has
+     * finished, whichever its type has.
+     */
+    private static final String PARSE_STEPS = "{" + Step.PARSE_MINERU.id() + "," + Step.PARSE_AUTHORED.id() + "}";
+
     /** A stored profile version, without its parsed rules. */
     public record ProfileRow(UUID id, @Nullable UUID customerId, String name, int version, String description,
                              String source, String sha256, boolean builtin, Instant created) {
     }
 
-    /** A document with MinerU output, for recommendations and previews. */
+    /** A parsed document (MinerU output or an authored file's content list), for recommendations and previews. */
     public record ParsedDocument(UUID documentId, String filename, UUID runId, String runPrefix) {
     }
 
@@ -204,8 +211,9 @@ public class ExtractionProfileRepository {
     }
 
     /**
-     * Documents of the project whose latest run with MinerU output finished step 200, newest first.
-     * These are the samples a recommendation scores profiles on.
+     * Documents of the project whose latest parsed run finished a parsing step ({@code parse_mineru}
+     * or {@code parse_authored}), newest first. These are the samples a recommendation scores
+     * profiles on; {@code ContentLists} reads either kind of content list.
      */
     public List<ParsedDocument> parsedDocuments(UUID projectId, int limit) {
         return jdbc.sql("""
@@ -218,7 +226,7 @@ public class ExtractionProfileRepository {
                             JOIN gata_ingestion_runs r ON r.version_id = v.id
                             WHERE d.project_id = :projectId
                               AND EXISTS (SELECT 1 FROM gata_ingestion_step_log l
-                                          WHERE l.run_id = r.id AND l.step = :parseStep AND l.status = 'DONE')
+                                          WHERE l.run_id = r.id AND l.step = ANY (CAST(:parseSteps AS integer[])) AND l.status = 'DONE')
                             ORDER BY d.id, v.version_no DESC, r.run_no DESC
                         ) latest
                         ORDER BY created DESC
@@ -226,12 +234,12 @@ public class ExtractionProfileRepository {
                         """)
                 .param("projectId", projectId)
                 .param("limit", limit)
-                .param("parseStep", Step.PARSE_MINERU.id())
+                .param("parseSteps", PARSE_STEPS)
                 .query(PARSED)
                 .list();
     }
 
-    /** The document's latest run whose MinerU output is stored, with the document's project. */
+    /** The document's latest run with a finished parsing step, with the document's project. */
     public Optional<ParsedDocument> parsedDocument(UUID documentId) {
         return jdbc.sql("""
                         SELECT d.id AS document_id, d.original_filename, r.id AS run_id, r.object_prefix
@@ -240,12 +248,12 @@ public class ExtractionProfileRepository {
                         JOIN gata_ingestion_runs r ON r.version_id = v.id
                         WHERE d.id = :documentId
                           AND EXISTS (SELECT 1 FROM gata_ingestion_step_log l
-                                      WHERE l.run_id = r.id AND l.step = :parseStep AND l.status = 'DONE')
+                                      WHERE l.run_id = r.id AND l.step = ANY (CAST(:parseSteps AS integer[])) AND l.status = 'DONE')
                         ORDER BY v.version_no DESC, r.run_no DESC
                         LIMIT 1
                         """)
                 .param("documentId", documentId)
-                .param("parseStep", Step.PARSE_MINERU.id())
+                .param("parseSteps", PARSE_STEPS)
                 .query(PARSED)
                 .optional();
     }
