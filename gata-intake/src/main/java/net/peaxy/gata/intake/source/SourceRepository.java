@@ -27,6 +27,11 @@ import java.util.stream.Collectors;
  * SQL for sources, syncs, and the retirement of a source's documents. Leases follow the worker's
  * pattern (RunRepository): a claim with FOR UPDATE SKIP LOCKED, and every later update guarded by
  * {@code locked_by = :workerId}, so an instance that lost its lease cannot overwrite the new owner's state.
+ *
+ * <p>Coded values (source type, sync trigger and status, retire reason) are written with
+ * {@code code()} and read back with {@code valueOf}, which agree because these enums' codes are their
+ * constant names. Literals in the SQL ({@code 'UPLOAD'}, {@code 'RUNNING'}, {@code 'FAILED'},
+ * {@code 'ACTIVE'}, {@code 'RETIRED'}, {@code 'MANUAL'}, {@code 'PARENT'}) are those codes written out.
  */
 @Repository
 public class SourceRepository {
@@ -93,7 +98,7 @@ public class SourceRepository {
                                 CASE WHEN CAST(:intervalSeconds AS double precision) IS NULL THEN NULL ELSE now() END)
                         RETURNING\s""" + SOURCE_COLUMNS)
                 .param("projectId", projectId)
-                .param("type", type.name())
+                .param("type", type.code())
                 .param("name", name)
                 .param("config", json.writeValueAsString(config))
                 .param("secretRef", secretRef)
@@ -265,7 +270,7 @@ public class SourceRepository {
                         RETURNING id
                         """)
                 .param("sourceId", sourceId)
-                .param("trigger", trigger.name())
+                .param("trigger", trigger.code())
                 .param("allowRetire", allowRetire)
                 .param("workerId", workerId)
                 .query(UUID.class)
@@ -283,7 +288,7 @@ public class SourceRepository {
                         WHERE id = :id AND status = 'RUNNING'
                         """)
                 .param("id", syncId)
-                .param("status", status.name())
+                .param("status", status.code())
                 .param("listed", c.listed())
                 .param("newDocuments", c.newDocuments())
                 .param("newVersions", c.newVersions())
@@ -368,7 +373,7 @@ public class SourceRepository {
                         WHERE id = ANY (CAST(:ids AS uuid[])) AND status = 'ACTIVE'
                         """)
                 .param("ids", uuidArray(documentIds))
-                .param("reason", reason.name())
+                .param("reason", reason.code())
                 .update();
         return retired + retireDescendants(documentIds);
     }

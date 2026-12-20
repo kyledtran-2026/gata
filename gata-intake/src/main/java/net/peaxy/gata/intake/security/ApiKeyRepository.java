@@ -19,6 +19,9 @@ import java.util.UUID;
  * gata_api_keys and gata_api_key_events, as authentication needs them: one lookup by hash per
  * request, and the writes authentication makes. The key text is never stored or returned; only its
  * hash and prefix. Key administration has its own queries in {@code keys.ApiKeyAdminRepository}.
+ *
+ * <p>Coded values are written with {@code code()} and read back with {@code valueOf}, which agree
+ * because these enums' codes are their constant names.
  */
 @Repository
 public class ApiKeyRepository implements ApiKeyStore {
@@ -69,7 +72,7 @@ public class ApiKeyRepository implements ApiKeyStore {
                 .param("keyId", event.keyId())
                 .param("keyRef", event.keyRef())
                 .param("customerId", event.customerId())
-                .param("event", event.event().name())
+                .param("event", event.event().code())
                 .param("actor", event.actor())
                 .param("remoteAddr", event.remoteAddr())
                 .param("details", json.writeValueAsString(event.details()))

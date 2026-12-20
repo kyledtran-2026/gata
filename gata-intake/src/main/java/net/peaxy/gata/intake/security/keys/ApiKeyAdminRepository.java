@@ -39,6 +39,10 @@ import java.util.UUID;
  * <p>allowed_cidrs is bound as a cidr[] literal and read as text[]: the ranges are canonical CIDR
  * text (digits, hex, dots, colons, a slash), so the literal needs no quoting, and text[] comes back
  * from the driver as strings rather than PGobject values.
+ *
+ * <p>Coded values (scope, access level, revoke reason, event) are written with {@code code()} and
+ * read back with {@code valueOf}, which agree because these enums' codes are their constant names.
+ * The literal {@code 'PLATFORM_USED'} in SQL is {@link KeyEvent#PLATFORM_USED}'s code written out.
  */
 @Repository
 public class ApiKeyAdminRepository implements ApiKeyAdminStore {
@@ -92,8 +96,8 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
             return jdbc.sql(sql)
                     .param("customerId", key.customerId())
                     .param("projectId", key.projectId())
-                    .param("scope", key.scope().name())
-                    .param("level", key.level().name())
+                    .param("scope", key.scope().code())
+                    .param("level", key.level().code())
                     .param("title", key.details().title())
                     .param("description", key.details().description())
                     .param("ownerContact", key.details().ownerContact())
@@ -217,7 +221,7 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
         return jdbc.sql(sql)
                 .param("id", keyId)
                 .param("customerId", customerId)
-                .param("reason", reason.name())
+                .param("reason", reason.code())
                 .param("note", note)
                 .params(eventParams(KeyEvent.REVOKED, event))
                 .query(ApiKeyAdminRepository::row)
@@ -260,7 +264,7 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
 
     private Map<String, Object> eventParams(KeyEvent kind, AdminEvent event) {
         Map<String, Object> params = new HashMap<>();
-        params.put("event", kind.name());
+        params.put("event", kind.code());
         params.put("actor", event.actor());
         params.put("remoteAddr", event.remoteAddr());
         params.put("details", json.writeValueAsString(event.details()));
