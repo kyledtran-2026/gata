@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.profile;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.DocumentProfileContext;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.RunProfileContext;
@@ -39,14 +41,46 @@ import java.util.UUID;
 @Component
 public class ExtractionProfileResolver {
 
-    public enum Source {
-        RUN,
-        DOCUMENT,
-        PROJECT,
-        CANDIDATES,
-        AUTO,
+    /** Which rule chose the profile; returned by the preview and the recommendation endpoints. */
+    @Catalogued(name = "profileSource", description = "Which rule chose the extraction profile of a run or document.")
+    public enum Source implements CodedValue {
+
+        RUN("Recorded on the run",
+                "The version the run already recorded, kept so its later steps use the same rules."),
+        DOCUMENT("Document's own",
+                "The profile set for this document."),
+        PROJECT("Project's only candidate",
+                "The project's single candidate profile, which pins every document."),
+        CANDIDATES("Best of the candidates",
+                "The best-scoring of the project's candidate profiles."),
+        AUTO("Best visible",
+                "The best-scoring profile visible to the customer, for a project without candidates."),
         /** Built-in {@value BuiltinProfiles#FALLBACK}, for an uploaded image with no document or pinned profile. */
-        DEFAULT
+        DEFAULT("Default",
+                "Built-in generic, for an uploaded image without a document or pinned profile.");
+
+        private final String label;
+        private final String description;
+
+        Source(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     public record Resolved(ProfileRow profile, PatternConventions conventions, Source source) {

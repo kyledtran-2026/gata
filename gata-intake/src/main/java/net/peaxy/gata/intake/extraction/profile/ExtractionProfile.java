@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.profile;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.structure.AdmonitionKind;
 import net.peaxy.gata.intake.extraction.structure.SectionKind;
 import net.peaxy.gata.intake.questions.settings.QuestionOverrides;
@@ -19,6 +21,9 @@ import java.util.regex.Pattern;
  * <p>A profile holds only what differs between document families. How MinerU renders any document
  * (headers, admonition labels, continuation titles, split paragraphs and tables) is handled by the
  * structure builder for every profile.
+ *
+ * <p>The YAML vocabularies ({@link Source}, {@link UnnumberedTitles}, {@link Exclusion}) are
+ * catalogued, so a profile editor offers the same words the parser accepts.
  *
  * @param name        identifier, unique per scope: lowercase letters, digits, ".", "_", "-"
  * @param description what kind of documents the profile is for, shown when choosing one
@@ -84,16 +89,72 @@ public record ExtractionProfile(String name, String description, Structure struc
         }
     }
 
-    public enum Source {
-        TITLE,
-        PARAGRAPH
+    /** The MinerU blocks a heading rule applies to ({@code in:}). */
+    @Catalogued(name = "blockKind", description = "The MinerU blocks an extraction profile's heading rule applies to.")
+    public enum Source implements CodedValue {
+
+        TITLE("Title",
+                "Blocks MinerU marked as titles."),
+        PARAGRAPH("Paragraph",
+                "Ordinary text blocks, for headings MinerU did not mark as titles.");
+
+        private final String label;
+        private final String description;
+
+        Source(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
-    public enum UnnumberedTitles {
+    /** What a title block that no heading rule matches becomes ({@code unnumberedTitles:}). */
+    @Catalogued(name = "unnumberedTitles", description = "What an extraction profile makes of title blocks no heading rule matches.")
+    public enum UnnumberedTitles implements CodedValue {
+
         /** Kept as headings one level below the nearest numbered section. */
-        HEADING,
+        HEADING("Heading",
+                "Kept as headings one level below the nearest numbered section."),
         /** Kept as body text; for documents whose title blocks are mostly emphasis. */
-        BODY
+        BODY("Body text",
+                "Kept as body text; for documents whose title blocks are mostly emphasis.");
+
+        private final String label;
+        private final String description;
+
+        UnnumberedTitles(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /**
@@ -149,12 +210,41 @@ public record ExtractionProfile(String name, String description, Structure struc
         }
     }
 
-    public enum Exclusion {
+    /** Content the chunker leaves out ({@code chunking.exclude:}). */
+    @Catalogued(name = "chunkExclusion", description = "Content an extraction profile leaves out of chunks.")
+    public enum Exclusion implements CodedValue {
+
         /** Tables of contents and lists of figures. */
-        NAVIGATION,
+        NAVIGATION("Navigation",
+                "Tables of contents and lists of figures."),
         /** Bibliographies (MinerU reference lists). */
-        REFERENCES,
+        REFERENCES("References",
+                "Bibliographies (MinerU reference lists)."),
         /** Small uncaptioned images such as icons. */
-        DECORATIVE_IMAGES
+        DECORATIVE_IMAGES("Decorative images",
+                "Small uncaptioned images such as icons.");
+
+        private final String label;
+        private final String description;
+
+        Exclusion(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 }

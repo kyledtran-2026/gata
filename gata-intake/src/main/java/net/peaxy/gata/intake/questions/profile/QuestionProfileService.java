@@ -1,5 +1,8 @@
 package net.peaxy.gata.intake.questions.profile;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
+import net.peaxy.gata.intake.common.ProfileScope;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.instruction.ProjectQueryInstructionRepository;
 import net.peaxy.gata.intake.questions.QuestionProperties;
@@ -48,21 +51,46 @@ public class QuestionProfileService {
     /** A profile is a paragraph and a few questions; larger texts are not profiles. */
     static final int MAX_SOURCE_CHARS = 20_000;
 
-    public enum Scope { BUILTIN, CUSTOMER }
-
     /** Where a project's profile comes from. */
-    public enum Source {
+    @Catalogued(name = "questionProfileSource", description = "Where a project's question profile comes from.")
+    public enum Source implements CodedValue {
+
         /** The project selected it. */
-        PROJECT,
+        PROJECT("Selected",
+                "The project selected this profile."),
         /** The project selected none: the built-in named by {@code gata.questions.default-profile}. */
-        DEFAULT
+        DEFAULT("Default",
+                "The project selected none, so the configured default built-in profile applies.");
+
+        private final String label;
+        private final String description;
+
+        Source(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
-    public record ProfileSummary(UUID id, String name, int version, String description, Scope scope,
+    public record ProfileSummary(UUID id, String name, int version, String description, ProfileScope scope,
                                  @Nullable UUID customerId, Instant created) {
         static ProfileSummary of(ProfileRow row) {
             return new ProfileSummary(row.id(), row.name(), row.version(), row.description(),
-                    row.builtin() ? Scope.BUILTIN : Scope.CUSTOMER, row.customerId(), row.created());
+                    ProfileScope.of(row.builtin()), row.customerId(), row.created());
         }
     }
 

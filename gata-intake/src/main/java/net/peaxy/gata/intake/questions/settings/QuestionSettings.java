@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.questions.settings;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.core.release.ChunkKind;
 import org.jspecify.annotations.Nullable;
 
@@ -48,13 +50,41 @@ public record QuestionSettings(int perChunk, Map<ChunkKind, Integer> perKind, Se
             EnumSet.of(ChunkKind.TEXT, ChunkKind.FIGURE, ChunkKind.TABLE_DESCRIPTION), 40);
 
     /** Which layer a resolved value came from. */
-    public enum Layer {
+    @Catalogued(name = "questionSettingsLayer", description = "Which layer a resolved question setting came from.")
+    public enum Layer implements CodedValue {
+
         /** The extraction profile the run recorded. */
-        FAMILY,
+        FAMILY("Document family",
+                "The extraction profile the run recorded."),
         /** The project's question settings. */
-        PROJECT,
+        PROJECT("Project",
+                "The project's question settings."),
         /** {@link QuestionSettings#DEFAULT}. */
-        DEFAULT
+        DEFAULT("Default",
+                "GATA's built-in default.");
+
+        private final String label;
+        private final String description;
+
+        Layer(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /**

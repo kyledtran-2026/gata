@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.ingestion.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.ProfileSummary;
 import net.peaxy.gata.intake.ingestion.IngestionRepository;
@@ -58,13 +60,42 @@ public class IngestionSettingsService {
     static final int MAX_CANDIDATES = 10;
 
     /** How extraction chooses a profile for the project's documents that have no profile of their own. */
-    public enum ProfileSelection {
+    @Catalogued(name = "profileSelection",
+            description = "How extraction chooses a profile for a project's documents without one of their own.")
+    public enum ProfileSelection implements CodedValue {
+
         /** No candidates: the best-scoring profile visible to the customer. */
-        ANY_VISIBLE,
+        ANY_VISIBLE("Best visible",
+                "No candidates: the best-scoring profile visible to the customer."),
         /** One candidate: that profile, for every document. */
-        PINNED,
+        PINNED("Pinned",
+                "One candidate: that profile, for every document."),
         /** Several candidates: the best-scoring of them. */
-        BEST_OF_CANDIDATES;
+        BEST_OF_CANDIDATES("Best of candidates",
+                "Several candidates: the best-scoring of them.");
+
+        private final String label;
+        private final String description;
+
+        ProfileSelection(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
 
         static ProfileSelection of(List<?> candidates) {
             return switch (candidates.size()) {

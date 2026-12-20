@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.extraction.profile;
 
+import net.peaxy.gata.intake.common.ProfileScope;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -41,17 +42,12 @@ public class ExtractionProfileService {
     /** Larger texts are not rules files. */
     static final int MAX_SOURCE_CHARS = 100_000;
 
-    public record ProfileSummary(UUID id, String name, int version, String description, Scope scope,
+    public record ProfileSummary(UUID id, String name, int version, String description, ProfileScope scope,
                                  @Nullable UUID customerId, Instant created) {
         static ProfileSummary of(ProfileRow row) {
             return new ProfileSummary(row.id(), row.name(), row.version(), row.description(),
-                    row.builtin() ? Scope.BUILTIN : Scope.CUSTOMER, row.customerId(), row.created());
+                    ProfileScope.of(row.builtin()), row.customerId(), row.created());
         }
-    }
-
-    public enum Scope {
-        BUILTIN,
-        CUSTOMER
     }
 
     public record ProfileDetail(ProfileSummary profile, String source) {
