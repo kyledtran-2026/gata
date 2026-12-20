@@ -4,6 +4,7 @@ import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.Profile
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.ProfileSummary;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.SaveResult;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.ValidationResult;
+import net.peaxy.gata.intake.extraction.profile.ProfileRecommendationService.DraftPreview;
 import net.peaxy.gata.intake.extraction.profile.ProfileRecommendationService.Preview;
 import net.peaxy.gata.intake.extraction.profile.ProfileRecommendationService.Recommendation;
 import net.peaxy.gata.intake.security.Level;
@@ -30,7 +31,9 @@ import java.util.UUID;
  * edits is the file GATA stores, comments included; JSON is accepted too, being valid YAML.
  *
  * <p>Saving a customer profile is a customer operation, so project keys cannot. A {@code profileId}
- * given to the preview goes through {@code requireVisible} against the document's customer.
+ * given to the preview goes through {@code requireVisible} against the document's customer; a
+ * profile posted to the preview is only parsed and applied, never stored, so it needs no more than
+ * read access to the document.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -102,5 +105,16 @@ public class ExtractionProfileController {
     @GetMapping("/documents/{documentId}/extraction-preview")
     public Preview preview(@PathVariable UUID documentId, @RequestParam(required = false) UUID profileId) {
         return recommendations.preview(documentId, profileId);
+    }
+
+    /**
+     * What an unsaved profile, posted as YAML, makes of a document: for trying an edit before saving
+     * it or accepting it in a learning session. 400 with every problem when the YAML is not valid.
+     */
+    @Access(type = ResourceType.DOCUMENT, param = "documentId", level = Level.READ)
+    @PostMapping(value = "/documents/{documentId}/extraction-preview",
+            consumes = {YAML, "text/yaml", MediaType.TEXT_PLAIN_VALUE, MediaType.APPLICATION_JSON_VALUE})
+    public DraftPreview previewDraft(@PathVariable UUID documentId, @RequestBody String yaml) {
+        return recommendations.previewDraft(documentId, yaml);
     }
 }

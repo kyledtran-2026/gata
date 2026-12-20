@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -92,6 +93,18 @@ public class ProfileRecommendationService {
                           OutlineAgreement agreement, List<String> outline, List<String> diagnostics) {
     }
 
+    /**
+     * What a profile that is not stored makes of one document: a profile being edited, or one a
+     * learning session proposes. The same measures as {@link Preview}, with the profile's name in
+     * place of a stored version.
+     */
+    public record DraftPreview(UUID documentId, String filename, String profileName, ProfileScore score,
+                               OutlineAgreement agreement, List<String> outline, List<String> diagnostics) {
+    }
+
+    /** Thread-safe once built; no Spring bean exists for YAML. */
+    private static final YAMLMapper YAML = new YAMLMapper();
+
     private final ExtractionProfileRepository repository;
     private final ExtractionProfileService profiles;
     private final ContentLists contentLists;
@@ -152,14 +165,10 @@ public class ProfileRecommendationService {
     }
 
     public Preview preview(UUID documentId, @Nullable UUID profileId) {
-        UUID projectId = repository.documentProject(documentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
-        UUID customerId = repository.projectCustomer(projectId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
-        ParsedDocument doc = repository.parsedDocument(documentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Document " + documentId + " has not been parsed yet"));
-        ContentList list = contentLists.load(doc.runPrefix())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "MinerU output of document " + documentId + " is no longer stored"));
+        Loaded loaded = load(documentId);
+        UUID customerId = loaded.customerId();
+        ParsedDocument doc = loaded.doc();
+        ContentList list = loaded.list();
 
         ProfileRow row;
         ExtractionProfileResolver.Source source;
@@ -177,7 +186,43 @@ public class ProfileRecommendationService {
                 eval.document().diagnostics().stream().map(d -> describe(eval.document(), d)).toList());
     }
 
+    /**
+     * The preview of a profile given as YAML and not stored. The YAML is checked as a save would
+     * check it, so an invalid profile is refused with every problem.
+     */
+    public DraftPreview previewDraft(UUID documentId, String yaml) {
+        if (yaml == null || yaml.isBlank()) {
+            throw new ExtractionProfileException.Invalid(List.of("the profile is empty"));
+        }
+        if (yaml.length() > ExtractionProfileService.MAX_SOURCE_CHARS) {
+            throw new ExtractionProfileException.Invalid(List.of("the profile is longer than "
+                    + ExtractionProfileService.MAX_SOURCE_CHARS + " characters"));
+        }
+        ExtractionProfile profile = ProfileParser.parseYaml(yaml, YAML);
+        Loaded loaded = load(documentId);
+        ProfileEvaluation eval = ProfileEvaluation.of(loaded.list(), new PatternConventions(profile));
+        return new DraftPreview(documentId, loaded.doc().filename(), profile.name(), eval.score(), eval.agreement(),
+                outline(eval.document()),
+                eval.document().diagnostics().stream().map(d -> describe(eval.document(), d)).toList());
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /** A parsed document with its customer and content list. */
+    private record Loaded(UUID customerId, ParsedDocument doc, ContentList list) {
+    }
+
+    private Loaded load(UUID documentId) {
+        UUID projectId = repository.documentProject(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
+        UUID customerId = repository.projectCustomer(projectId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document " + documentId + " not found"));
+        ParsedDocument doc = repository.parsedDocument(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Document " + documentId + " has not been parsed yet"));
+        ContentList list = contentLists.load(doc.runPrefix())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "MinerU output of document " + documentId + " is no longer stored"));
+        return new Loaded(customerId, doc, list);
+    }
 
     private static RankedProfile ranked(ProfileSummary profile, boolean projectCandidate, List<ProfileScore> scores,
                                         List<DocumentScore> docs) {

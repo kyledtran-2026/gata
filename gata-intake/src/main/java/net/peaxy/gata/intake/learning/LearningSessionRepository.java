@@ -554,6 +554,40 @@ public class LearningSessionRepository {
                 .query(UUID.class).single();
     }
 
+    /** One proposal of the session; empty when there is none, or it belongs to another session. */
+    public Optional<ProposalRow> proposal(UUID sessionId, UUID proposalId) {
+        return jdbc.sql("""
+                        SELECT %s
+                        FROM gata_learning_proposals
+                        WHERE session_id = :sessionId AND id = :proposalId
+                        """.formatted(PROPOSAL_COLUMNS))
+                .param("sessionId", sessionId).param("proposalId", proposalId).query(PROPOSAL).optional();
+    }
+
+    /**
+     * Marks a proposal ACCEPTED with the profile it was saved as. Only a proposal still open to a
+     * decision (PROPOSED, ACCEPTED or REJECTED) changes; false for a SUPERSEDED one, so a decision
+     * never lands on a proposal a later analysis replaced, whatever was read before.
+     */
+    public boolean accept(UUID proposalId, UUID profileId) {
+        return jdbc.sql("""
+                        UPDATE gata_learning_proposals
+                        SET status = 'ACCEPTED', accepted_profile_id = :profileId
+                        WHERE id = :proposalId AND status IN ('PROPOSED', 'ACCEPTED', 'REJECTED')
+                        """)
+                .param("proposalId", proposalId).param("profileId", profileId).update() == 1;
+    }
+
+    /** Marks a proposal REJECTED and forgets the profile it was accepted as; false for a SUPERSEDED one. */
+    public boolean reject(UUID proposalId) {
+        return jdbc.sql("""
+                        UPDATE gata_learning_proposals
+                        SET status = 'REJECTED', accepted_profile_id = NULL
+                        WHERE id = :proposalId AND status IN ('PROPOSED', 'ACCEPTED', 'REJECTED')
+                        """)
+                .param("proposalId", proposalId).update() == 1;
+    }
+
     /** The proposals of one analysis of the session, by group and generator. */
     public List<ProposalRow> proposals(UUID sessionId, int analysisNo) {
         return jdbc.sql("""

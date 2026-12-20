@@ -397,7 +397,8 @@ public class LearningSessionService {
         return new SessionView(session, SampleCounts.of(samples), samples);
     }
 
-    private ProposalView view(ProposalRow p) {
+    /** A stored proposal as the API returns it, its evidence read from JSON. Shared with {@link LearningProposalService}. */
+    ProposalView view(ProposalRow p) {
         return new ProposalView(p.id(), p.analysisNo(), p.groupNo(), p.generator(), p.status(), p.baselineProfileId(),
                 p.trainScore(), p.holdoutScore(), p.baselineTrainScore(), p.baselineHoldoutScore(), p.agreement(),
                 p.baselineAgreement(), p.flags(), json.readValue(p.evidence(), LearningReport.Evidence.class),

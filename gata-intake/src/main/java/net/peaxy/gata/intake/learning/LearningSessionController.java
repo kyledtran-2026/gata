@@ -1,15 +1,20 @@
 package net.peaxy.gata.intake.learning;
 
+import net.peaxy.gata.intake.extraction.profile.ProfileRecommendationService.DraftPreview;
+import net.peaxy.gata.intake.learning.LearningProposalService.AcceptRequest;
+import net.peaxy.gata.intake.learning.LearningProposalService.AcceptResult;
 import net.peaxy.gata.intake.learning.LearningSessionService.AnalyzeRequest;
 import net.peaxy.gata.intake.learning.LearningSessionService.ApplyRequest;
 import net.peaxy.gata.intake.learning.LearningSessionService.CloseResult;
 import net.peaxy.gata.intake.learning.LearningSessionService.MoveRequest;
+import net.peaxy.gata.intake.learning.LearningSessionService.ProposalView;
 import net.peaxy.gata.intake.learning.LearningSessionService.ReportView;
 import net.peaxy.gata.intake.learning.LearningSessionService.SamplesRequest;
 import net.peaxy.gata.intake.learning.LearningSessionService.SessionView;
 import net.peaxy.gata.intake.learning.LearningSessionService.StartRequest;
 import net.peaxy.gata.intake.security.Level;
 import net.peaxy.gata.intake.security.access.Access;
+import net.peaxy.gata.intake.security.access.AccessPolicy.Holder;
 import net.peaxy.gata.intake.security.access.ResourceType;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,18 +32,25 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Learning sessions of a project. A session is project data: a project key may run one for its own
- * project, as it may set the project's hold. Profile ids in the apply body are checked against the
- * project's customer by the service, so a key cannot select another customer's profile.
+ * Learning sessions of a project and the decisions on their proposals. A session is project data:
+ * a project key may run one for its own project, as it may set the project's hold. Profile ids in
+ * the apply body are checked against the project's customer by the service, so a key cannot select
+ * another customer's profile.
+ *
+ * <p>Proposals are reached through their session, so the session's access covers them. Accepting
+ * one saves a customer profile, which project keys may not do (decision D4), so it needs a customer
+ * key; a project key can still apply existing profiles by id.
  */
 @RestController
 @RequestMapping("/api/v1")
 public class LearningSessionController {
 
     private final LearningSessionService service;
+    private final LearningProposalService proposals;
 
-    public LearningSessionController(LearningSessionService service) {
+    public LearningSessionController(LearningSessionService service, LearningProposalService proposals) {
         this.service = service;
+        this.proposals = proposals;
     }
 
     /** 201: the session is COLLECTING and uploads stop after parsing. The body may be left out. */
@@ -112,5 +124,35 @@ public class LearningSessionController {
     @PostMapping("/learning-sessions/{sessionId}/apply")
     public CloseResult apply(@PathVariable UUID sessionId, @RequestBody ApplyRequest request) {
         return service.apply(sessionId, request);
+    }
+
+    /** One proposal: scores, flags, evidence, model, and the YAML of a generated one. */
+    @Access(type = ResourceType.LEARNING_SESSION, param = "sessionId", level = Level.READ)
+    @GetMapping("/learning-sessions/{sessionId}/proposals/{proposalId}")
+    public ProposalView proposal(@PathVariable UUID sessionId, @PathVariable UUID proposalId) {
+        return proposals.get(sessionId, proposalId);
+    }
+
+    /** The outline, score and diagnostics the proposal's profile gives one sample of the session. */
+    @Access(type = ResourceType.LEARNING_SESSION, param = "sessionId", level = Level.READ)
+    @GetMapping("/learning-sessions/{sessionId}/proposals/{proposalId}/preview")
+    public DraftPreview preview(@PathVariable UUID sessionId, @PathVariable UUID proposalId,
+                                @RequestParam UUID documentId) {
+        return proposals.preview(sessionId, proposalId, documentId);
+    }
+
+    /** Saves the proposal's profile, or an edit of it, as the customer's, and marks the proposal ACCEPTED. */
+    @Access(type = ResourceType.LEARNING_SESSION, param = "sessionId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)
+    @PostMapping("/learning-sessions/{sessionId}/proposals/{proposalId}/accept")
+    public AcceptResult accept(@PathVariable UUID sessionId, @PathVariable UUID proposalId,
+                               @RequestBody(required = false) AcceptRequest request) {
+        return proposals.accept(sessionId, proposalId, request);
+    }
+
+    /** Marks the proposal REJECTED, or takes back its acceptance. */
+    @Access(type = ResourceType.LEARNING_SESSION, param = "sessionId", level = Level.WRITE)
+    @PostMapping("/learning-sessions/{sessionId}/proposals/{proposalId}/reject")
+    public ProposalView reject(@PathVariable UUID sessionId, @PathVariable UUID proposalId) {
+        return proposals.reject(sessionId, proposalId);
     }
 }
