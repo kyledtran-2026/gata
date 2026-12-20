@@ -62,7 +62,7 @@ class LearningJobRunnerTest {
         LearningReport report = new LearningReport(4, ProposalMethod.DETERMINISTIC, 2, List.of(), List.of(),
                 List.of(), List.of(), List.of(), 10);
         NewProposal proposal = new NewProposal(1, ProposalGenerator.EXISTING, UUID.randomUUID(), 0.8, null, 0.8, null,
-                null, null, Set.of(ProposalFlag.UNVALIDATED), "{}", LearningAnalyzer.EXISTING_VERSION, 10);
+                null, null, Set.of(ProposalFlag.UNVALIDATED), "{}", LearningAnalyzer.EXISTING_VERSION, 10, null);
         return new Result(report, List.of(proposal), Map.of(MAIN, new Placed(1, SampleRole.TRAIN)),
                 Map.of(FOLDOUT, SampleExclusion.NO_STRUCTURE));
     }

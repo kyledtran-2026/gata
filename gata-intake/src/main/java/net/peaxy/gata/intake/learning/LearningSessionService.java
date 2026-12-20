@@ -103,13 +103,15 @@ public class LearningSessionService {
      * A proposal with its evidence.
      *
      * @param holdoutScore null when the group has no holdout (flag UNVALIDATED)
+     * @param source       the generated profile's YAML, with the evidence of each rule in its comments;
+     *                     null on an EXISTING proposal, whose profile is {@code baselineProfileId}
      */
     public record ProposalView(UUID id, int analysisNo, int groupNo, ProposalGenerator generator, ProposalStatus status,
                                UUID baselineProfileId, double trainScore, @Nullable Double holdoutScore,
                                double baselineTrainScore, @Nullable Double baselineHoldoutScore,
                                @Nullable Double agreement, @Nullable Double baselineAgreement, List<ProposalFlag> flags,
-                               LearningReport.Evidence evidence, String generatorVersion, long durationMs,
-                               @Nullable UUID acceptedProfileId, Instant created) {
+                               LearningReport.Evidence evidence, @Nullable String source, String generatorVersion,
+                               long durationMs, @Nullable UUID acceptedProfileId, Instant created) {
     }
 
     /**
@@ -397,6 +399,6 @@ public class LearningSessionService {
         return new ProposalView(p.id(), p.analysisNo(), p.groupNo(), p.generator(), p.status(), p.baselineProfileId(),
                 p.trainScore(), p.holdoutScore(), p.baselineTrainScore(), p.baselineHoldoutScore(), p.agreement(),
                 p.baselineAgreement(), p.flags(), json.readValue(p.evidence(), LearningReport.Evidence.class),
-                p.generatorVersion(), p.durationMs(), p.acceptedProfileId(), p.created());
+                p.source(), p.generatorVersion(), p.durationMs(), p.acceptedProfileId(), p.created());
     }
 }

@@ -6,21 +6,34 @@ import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.extraction.profile.OutlineAgreement;
 import net.peaxy.gata.intake.extraction.profile.ProfileEvaluation;
+import net.peaxy.gata.intake.extraction.structure.DocumentConventions;
 import net.peaxy.gata.intake.ingestion.IngestionRepository;
 import net.peaxy.gata.intake.ingestion.model.ProjectRef;
 import net.peaxy.gata.intake.learning.LearningSessionRepository.AnalysisSample;
 import net.peaxy.gata.intake.learning.LearningSessionRepository.Claim;
 import net.peaxy.gata.intake.learning.LearningSessionRepository.NewProposal;
+import net.peaxy.gata.intake.learning.LearningSessionRepository.ProposedProfile;
+import net.peaxy.gata.intake.learning.ProfileGenerator.GeneratedProfile;
+import net.peaxy.gata.intake.learning.ProfileGenerator.GenerationRequest;
+import net.peaxy.gata.intake.learning.ProfileGenerator.TrainingDocument;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -29,12 +42,20 @@ import java.util.function.Function;
  * One analysis of a learning session (claude/extraction-learning-plan.md, stage 5): every parsed
  * sample scored with every profile the customer may use, the samples grouped into document
  * families, each group split into TRAIN and HOLDOUT, and per group the best existing profile as an
- * {@link ProposalGenerator#EXISTING} proposal.
+ * {@link ProposalGenerator#EXISTING} proposal; then, for the session's method, each group's
+ * generated proposal, scored on the whole group against the EXISTING one.
  *
  * <p>Scoring is the slow part, about half a second per document and profile, so it reads each
  * sample's content list once, scores it with every profile, and keeps only the scores: content lists
  * can be tens of megabytes, and the grouping and choice need nothing else. Everything after scoring
  * is {@link #assemble}, which is pure and tested on its own.
+ *
+ * <p>A generator sees only a group's TRAIN samples, at most
+ * {@code gata.learning.induction.max-documents} of them, chosen by the hash that chooses the holdout,
+ * so the same group gives the same choice; their content lists are loaded for the generator and
+ * dropped after. The generated profile is then scored on every sample of the group, loading one
+ * content list at a time. A generator failing on one group is a warning in the report and leaves
+ * the other groups' proposals.
  *
  * <p>The analysis writes nothing; {@link LearningJobRunner} stores the result in one transaction.
  * It renews its lease after every document through the {@link Heartbeat}, which ends the analysis
@@ -106,16 +127,26 @@ public class LearningAnalyzer {
     private final ContentLists contentLists;
     private final LearningProperties props;
     private final JsonMapper json;
+    private final ProfileScoring scoring;
+    private final Map<ProposalGenerator, ProfileGenerator> generators = new EnumMap<>(ProposalGenerator.class);
+
+    private static final YAMLMapper YAML = new YAMLMapper();
 
     public LearningAnalyzer(LearningSessionRepository sessions, IngestionRepository ingestion,
                             ExtractionProfileService profiles, ContentLists contentLists, LearningProperties props,
-                            JsonMapper json) {
+                            JsonMapper json, ProfileScoring scoring, List<ProfileGenerator> generators) {
         this.sessions = sessions;
         this.ingestion = ingestion;
         this.profiles = profiles;
         this.contentLists = contentLists;
         this.props = props;
         this.json = json;
+        this.scoring = scoring;
+        for (ProfileGenerator g : generators) {
+            if (this.generators.put(g.kind(), g) != null) {
+                throw new IllegalStateException("Two profile generators make " + g.kind() + " proposals");
+            }
+        }
     }
 
     public Result analyze(Claim claim, Heartbeat heartbeat) {
@@ -171,8 +202,182 @@ public class LearningAnalyzer {
         }
         List<LearningReport.ProfileRef> profileRefs = rows.stream()
                 .map(r -> new LearningReport.ProfileRef(r.id(), r.name(), r.version(), r.builtin())).toList();
-        return assemble(claim, evaluated, waiting, overMax, failed, excluded, profileRefs, props,
+        Result result = assemble(claim, evaluated, waiting, overMax, failed, excluded, profileRefs, props,
                 json::writeValueAsString, (System.nanoTime() - start) / 1_000_000);
+        Map<UUID, ProfileRow> rowById = new LinkedHashMap<>();
+        rows.forEach(r -> rowById.put(r.id(), r));
+        return generate(claim, result, evaluated, rowById, heartbeat, start);
+    }
+
+    /** The generators the session's method asks for, in a fixed order. */
+    static List<ProposalGenerator> generatorsFor(ProposalMethod method) {
+        return switch (method) {
+            case DETERMINISTIC -> List.of(ProposalGenerator.DETERMINISTIC);
+            case LLM -> List.of(ProposalGenerator.LLM);
+            case BOTH -> List.of(ProposalGenerator.DETERMINISTIC, ProposalGenerator.LLM);
+        };
+    }
+
+    /**
+     * Adds each group's generated proposals to the result, and a warning for each group a generator
+     * failed on or found nothing for. Package-visible for tests.
+     *
+     * @param start when the analysis started, for the report's duration
+     */
+    Result generate(Claim claim, Result result, List<Evaluated> evaluated, Map<UUID, ProfileRow> rows,
+                            Heartbeat heartbeat, long start) {
+        Map<UUID, Evaluated> byDocument = new LinkedHashMap<>();
+        evaluated.forEach(e -> byDocument.put(e.sample().documentId(), e));
+        List<NewProposal> proposals = new ArrayList<>(result.proposals());
+        List<String> warnings = new ArrayList<>(result.report().warnings());
+
+        for (ProposalGenerator kind : generatorsFor(claim.method())) {
+            ProfileGenerator generator = generators.get(kind);
+            if (generator == null) {
+                warnings.add("The %s generator is not available on this instance; no %s proposals were made."
+                        .formatted(kind.label().toLowerCase(Locale.ROOT), kind));
+                continue;
+            }
+            for (LearningReport.Group group : result.report().groups()) {
+                NewProposal baseline = result.proposals().stream()
+                        .filter(p -> p.groupNo() == group.groupNo() && p.generator() == ProposalGenerator.EXISTING)
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalStateException("Group " + group.groupNo() + " has no EXISTING proposal"));
+                try {
+                    NewProposal proposal = generateFor(claim, group, baseline, generator, byDocument, rows, heartbeat);
+                    if (proposal == null) {
+                        warnings.add("Group %d: the %s generator found nothing to propose; the existing profile stands."
+                                .formatted(group.groupNo(), kind));
+                    } else {
+                        proposals.add(proposal);
+                    }
+                } catch (LeaseLost e) {
+                    throw e;
+                } catch (RuntimeException e) {
+                    LOG.warn("Learning session {}: {} generator failed on group {}", claim.sessionId(), kind,
+                            group.groupNo(), e);
+                    warnings.add("Group %d: the %s generator failed (%s: %s); the group's other proposals stand."
+                            .formatted(group.groupNo(), kind, e.getClass().getSimpleName(), e.getMessage()));
+                }
+            }
+        }
+
+        LearningReport r = result.report();
+        LearningReport report = new LearningReport(r.analysisNo(), r.method(), r.samplesUsed(), warnings, r.waiting(),
+                r.excluded(), r.groups(), r.profiles(), (System.nanoTime() - start) / 1_000_000);
+        return new Result(report, proposals, result.placed(), result.excluded());
+    }
+
+    /** One generator on one group; null when it proposes nothing. */
+    private @Nullable NewProposal generateFor(Claim claim, LearningReport.Group group, NewProposal baseline,
+                                              ProfileGenerator generator, Map<UUID, Evaluated> byDocument,
+                                              Map<UUID, ProfileRow> rows, Heartbeat heartbeat) {
+        long start = System.nanoTime();
+        Map<UUID, SampleRole> roles = new LinkedHashMap<>();
+        group.documents().forEach(m -> roles.put(m.documentId(), m.role()));
+        List<UUID> searchIds = searchDocuments(roles, props.induction().maxDocuments());
+
+        // The training lists are held only while the generator runs and their own scores are taken.
+        Map<UUID, ExistingProposal.SampleScore> scores = new LinkedHashMap<>();
+        GeneratedProfile generated;
+        DocumentConventions conventions;
+        {
+            List<TrainingDocument> training = new ArrayList<>();
+            for (UUID id : searchIds) {
+                heartbeat.beat();
+                Evaluated e = byDocument.get(id);
+                ContentList list = load(e.sample());
+                if (list == null) {
+                    continue; // removed since it was scored; the others still train
+                }
+                boolean pageLabels = e.byProfile().values().stream().anyMatch(ProfileResult::pageLabels);
+                training.add(new TrainingDocument(id, e.sample().filename(), list, pageLabels));
+            }
+            if (training.isEmpty()) {
+                throw new IllegalStateException("the parsing output of every training sample is gone");
+            }
+            ProfileRow baselineRow = rows.get(baseline.baselineProfileId());
+            generated = generator.generate(new GenerationRequest(claim.sessionId(), group.groupNo(), training,
+                    chunking(baselineRow), baselineRow.name()), heartbeat::beat).orElse(null);
+            if (generated == null) {
+                return null;
+            }
+            conventions = scoring.conventions(generated.tree());
+            for (TrainingDocument d : training) {
+                heartbeat.beat();
+                scores.put(d.documentId(), scoring.score(d.list(), conventions));
+            }
+        }
+        for (UUID id : roles.keySet()) {
+            if (scores.containsKey(id)) {
+                continue;
+            }
+            heartbeat.beat();
+            ContentList list = load(byDocument.get(id).sample());
+            if (list == null) {
+                throw new IllegalStateException("the parsing output of " + byDocument.get(id).sample().filename()
+                        + " is gone, so the profile cannot be scored on the whole group");
+            }
+            scores.put(id, scoring.score(list, conventions));
+        }
+
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        LearningReport.Evidence evidence = new LearningReport.Evidence(
+                roles.entrySet().stream().map(entry -> {
+                    ExistingProposal.SampleScore s = scores.get(entry.getKey());
+                    return new LearningReport.DocumentScore(entry.getKey(),
+                            byDocument.get(entry.getKey()).sample().filename(), entry.getValue(), s.score(), s.agreement());
+                }).toList(),
+                List.of(), generated.details());
+        ProposedProfile profile = new ProposedProfile(generated.name(), generated.source(),
+                json.writeValueAsString(generated.tree()), sha256(generated.source()));
+        NewProposal proposal = GeneratedProposal.of(generator.kind(), roles, scores, baseline, group.small(),
+                props.proposalMargin(), props.agreementTolerance(), profile, json.writeValueAsString(evidence),
+                generator.version(), millis);
+        LOG.info("Learning session {}: group {} {} proposal {} in {} ms ({} evaluations on {} documents); "
+                        + "train {} against {}, flags {}", claim.sessionId(), group.groupNo(), generator.kind(),
+                generated.name(), millis, generated.details().evaluations(), generated.details().searchDocuments().size(),
+                "%.3f".formatted(proposal.trainScore()), "%.3f".formatted(baseline.baselineTrainScore()), proposal.flags());
+        return proposal;
+    }
+
+    /**
+     * The TRAIN samples a generator is given: at most {@code max}, chosen by the holdout's hash, so
+     * the same group always gives the same documents. Kept in group order.
+     */
+    static List<UUID> searchDocuments(Map<UUID, SampleRole> roles, int max) {
+        List<UUID> chosen = roles.entrySet().stream()
+                .filter(e -> e.getValue() == SampleRole.TRAIN)
+                .map(Map.Entry::getKey)
+                .sorted(Comparator.comparing(HoldoutSplit::hash).thenComparing(UUID::compareTo))
+                .limit(max)
+                .toList();
+        return roles.keySet().stream().filter(chosen::contains).toList();
+    }
+
+    private @Nullable ContentList load(AnalysisSample sample) {
+        return sample.runPrefix() == null ? null : contentLists.load(sample.runPrefix()).orElse(null);
+    }
+
+    /** The chunking section of a stored profile, which a generated profile keeps. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> chunking(ProfileRow row) {
+        Map<String, Object> tree = YAML.readValue(row.source(), Map.class);
+        Object chunking = tree.get("chunking");
+        if (!(chunking instanceof Map<?, ?> map)) {
+            throw new IllegalStateException("Profile " + row.name() + " has no chunking section");
+        }
+        return (Map<String, Object>) map;
+    }
+
+    /** As gata_extraction_profiles.sha256: of the YAML text, so accepting the proposal stores the same hash. */
+    static String sha256(String text) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required of every Java platform", e);
+        }
     }
 
     /**
@@ -233,7 +438,7 @@ public class LearningAnalyzer {
             // EXISTING is its own baseline: the scores a generated proposal of this group must beat.
             proposals.add(new NewProposal(group.groupNo(), ProposalGenerator.EXISTING, best.profileId(),
                     best.trainScore(), best.holdoutScore(), best.trainScore(), best.holdoutScore(), best.agreement(),
-                    best.agreement(), choice.flags(), toJson.apply(evidence), EXISTING_VERSION, groupMillis));
+                    best.agreement(), choice.flags(), toJson.apply(evidence), EXISTING_VERSION, groupMillis, null));
 
             groups.add(new LearningReport.Group(group.groupNo(), group.small(),
                     group.documents().stream().map(doc -> {

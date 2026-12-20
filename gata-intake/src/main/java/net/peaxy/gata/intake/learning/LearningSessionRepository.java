@@ -62,7 +62,7 @@ public class LearningSessionRepository {
                               UUID baselineProfileId, double trainScore, @Nullable Double holdoutScore,
                               double baselineTrainScore, @Nullable Double baselineHoldoutScore,
                               @Nullable Double agreement, @Nullable Double baselineAgreement, List<ProposalFlag> flags,
-                              String evidence, String generatorVersion, long durationMs,
+                              String evidence, @Nullable String source, String generatorVersion, long durationMs,
                               @Nullable UUID acceptedProfileId, Instant created) {
 
         public ProposalRow {
@@ -70,12 +70,23 @@ public class LearningSessionRepository {
         }
     }
 
-    /** A proposal to write; the analysis fills it, the repository stores it. */
+    /**
+     * A proposal to write; the analysis fills it, the repository stores it.
+     *
+     * @param profile the generated profile; null on an EXISTING proposal, which proposes the baseline itself
+     */
     public record NewProposal(int groupNo, ProposalGenerator generator, UUID baselineProfileId, double trainScore,
                               @Nullable Double holdoutScore, double baselineTrainScore,
                               @Nullable Double baselineHoldoutScore, @Nullable Double agreement,
                               @Nullable Double baselineAgreement, Collection<ProposalFlag> flags, String evidence,
-                              String generatorVersion, long durationMs) {
+                              String generatorVersion, long durationMs, @Nullable ProposedProfile profile) {
+    }
+
+    /**
+     * A generated profile as it is saved if accepted, stored the way gata_extraction_profiles stores
+     * a profile: the YAML a person reads, its tree as JSON, and the SHA-256 of the YAML.
+     */
+    public record ProposedProfile(String name, String source, String definition, String sha256) {
     }
 
     private static final String COLUMNS = """
@@ -103,7 +114,7 @@ public class LearningSessionRepository {
     private static final String PROPOSAL_COLUMNS = """
             id, analysis_no, group_no, generator, status, baseline_profile_id, train_score, holdout_score,
             baseline_train_score, baseline_holdout_score, agreement, baseline_agreement, flags, evidence::text AS evidence,
-            generator_version, duration_ms, accepted_profile_id, created""";
+            source, generator_version, duration_ms, accepted_profile_id, created""";
 
     private static final RowMapper<LearningSession> SESSION = (rs, n) -> new LearningSession(
             rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
@@ -119,7 +130,7 @@ public class LearningSessionRepository {
             rs.getObject("holdout_score", Double.class), rs.getDouble("baseline_train_score"),
             rs.getObject("baseline_holdout_score", Double.class), rs.getObject("agreement", Double.class),
             rs.getObject("baseline_agreement", Double.class), flags(rs), rs.getString("evidence"),
-            rs.getString("generator_version"), rs.getLong("duration_ms"),
+            rs.getString("source"), rs.getString("generator_version"), rs.getLong("duration_ms"),
             rs.getObject("accepted_profile_id", UUID.class), required(rs, "created"));
 
     private final JdbcClient jdbc;
@@ -488,10 +499,12 @@ public class LearningSessionRepository {
         return jdbc.sql("""
                         INSERT INTO gata_learning_proposals (session_id, analysis_no, group_no, generator,
                             baseline_profile_id, train_score, holdout_score, baseline_train_score, baseline_holdout_score,
-                            agreement, baseline_agreement, flags, evidence, generator_version, duration_ms)
+                            agreement, baseline_agreement, flags, evidence, source, definition, sha256,
+                            generator_version, duration_ms)
                         VALUES (:sessionId, :analysisNo, :groupNo, :generator, :baseline, :train, :holdout, :baselineTrain,
                             :baselineHoldout, :agreement, :baselineAgreement, CAST(:flags AS text[]),
-                            CAST(:evidence AS jsonb), :generatorVersion, :durationMs)
+                            CAST(:evidence AS jsonb), :source, CAST(:definition AS jsonb), :sha256,
+                            :generatorVersion, :durationMs)
                         RETURNING id
                         """)
                 .param("sessionId", sessionId).param("analysisNo", analysisNo).param("groupNo", p.groupNo())
@@ -500,7 +513,11 @@ public class LearningSessionRepository {
                 .param("baselineTrain", p.baselineTrainScore()).param("baselineHoldout", p.baselineHoldoutScore())
                 .param("agreement", p.agreement()).param("baselineAgreement", p.baselineAgreement())
                 .param("flags", p.flags().stream().map(ProposalFlag::code).toArray(String[]::new))
-                .param("evidence", p.evidence()).param("generatorVersion", p.generatorVersion())
+                .param("evidence", p.evidence())
+                .param("source", p.profile() == null ? null : p.profile().source())
+                .param("definition", p.profile() == null ? null : p.profile().definition())
+                .param("sha256", p.profile() == null ? null : p.profile().sha256())
+                .param("generatorVersion", p.generatorVersion())
                 .param("durationMs", p.durationMs())
                 .query(UUID.class).single();
     }

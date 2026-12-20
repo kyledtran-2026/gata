@@ -336,8 +336,12 @@ gata:
     # DETERMINISTIC, LLM, or BOTH; a session or analysis may name another.
     default-method: DETERMINISTIC
     induction:
+      # A numbering scheme is kept when it covers this share of the heading candidates.
       min-support: 0.02
+      # Candidate profiles scored per group, and training samples each is scored on (about half a
+      # second per sample per evaluation; the samples' content lists are held in memory meanwhile).
       max-evaluations: 300
+      max-documents: 8
     llm:
       max-rounds: 3
       max-repairs: 2

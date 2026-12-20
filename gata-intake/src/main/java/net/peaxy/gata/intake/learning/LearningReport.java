@@ -55,15 +55,54 @@ public record LearningReport(int analysisNo, ProposalMethod method, int samplesU
     /**
      * What a proposal rests on, stored as gata_learning_proposals.evidence.
      *
-     * @param documents every sample of the group with its role, under the proposed profile
-     * @param ranking   every existing profile on the group, best training score first
+     * @param documents  every sample of the group with its role, under the proposed profile
+     * @param ranking    every existing profile on the group, best training score first; empty on a
+     *                   generated proposal, whose baseline is the EXISTING proposal's first profile
+     * @param generation how a generated profile was arrived at; null on an EXISTING proposal
      */
-    public record Evidence(List<DocumentScore> documents, List<RankedProfile> ranking) {
+    public record Evidence(List<DocumentScore> documents, List<RankedProfile> ranking,
+                           @Nullable Generation generation) {
 
         public Evidence {
             documents = List.copyOf(documents);
             ranking = List.copyOf(ranking);
         }
+
+        /** The evidence of an EXISTING proposal. */
+        public Evidence(List<DocumentScore> documents, List<RankedProfile> ranking) {
+            this(documents, ranking, null);
+        }
+    }
+
+    /**
+     * How a generator arrived at its profile.
+     *
+     * @param searchDocuments training samples the profile was tuned on (at most
+     *                        gata.learning.induction.max-documents), by file name
+     * @param candidates      heading candidates found in them
+     * @param shaped          candidates with a number or keyword
+     * @param evaluations     candidate profiles scored
+     * @param exhausted       the search stopped at gata.learning.induction.max-evaluations rather than
+     *                        for lack of gain; raising the limit may give a better profile
+     * @param steps           the moves kept, in order, each with the training score it reached
+     * @param dropped         numbering schemes seen but not offered, with the reason
+     * @param durationMs      time the generator took, scoring on the whole group not included
+     */
+    public record Generation(List<String> searchDocuments, int candidates, int shaped, int evaluations,
+                             boolean exhausted, List<Step> steps, List<Dropped> dropped, long durationMs) {
+
+        public Generation {
+            searchDocuments = List.copyOf(searchDocuments);
+            steps = List.copyOf(steps);
+            dropped = List.copyOf(dropped);
+        }
+    }
+
+    /** @param gain the rise in mean training score the move gave */
+    public record Step(String move, double score, double gain) {
+    }
+
+    public record Dropped(String template, int matches, double support, double sequenceShare, String reason) {
     }
 
     /** @param agreement OutlineAgreement.overall(); null when the document has neither measure */

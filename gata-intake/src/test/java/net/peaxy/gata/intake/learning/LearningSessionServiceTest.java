@@ -415,7 +415,7 @@ class LearningSessionServiceTest {
         when(sessions.report(SESSION)).thenReturn(Optional.of(JSON.writeValueAsString(report)));
         when(sessions.proposals(SESSION, 3)).thenReturn(List.of(new ProposalRow(UUID.randomUUID(), 3, 1,
                 ProposalGenerator.EXISTING, ProposalStatus.PROPOSED, profile, 0.8, null, 0.8, null, 0.9, 0.9,
-                List.of(ProposalFlag.UNVALIDATED), JSON.writeValueAsString(evidence), "existing-1", 400, null, NOW)));
+                List.of(ProposalFlag.UNVALIDATED), JSON.writeValueAsString(evidence), null, "existing-1", 400, null, NOW)));
 
         ReportView view = service.report(SESSION);
 
@@ -424,6 +424,37 @@ class LearningSessionServiceTest {
             assertThat(p.evidence()).isEqualTo(evidence);
             assertThat(p.flags()).containsExactly(ProposalFlag.UNVALIDATED);
             assertThat(p.holdoutScore()).isNull();
+            assertThat(p.source()).isNull();
+        });
+    }
+
+    @Test
+    void aGeneratedProposalCarriesItsYamlAndHowItWasFound() {
+        sessionIs(LearningStatus.PROPOSED);
+        UUID profile = UUID.randomUUID();
+        LearningReport report = new LearningReport(3, ProposalMethod.DETERMINISTIC, 1, List.of(), List.of(), List.of(),
+                List.of(new LearningReport.Group(1, true,
+                        List.of(new LearningReport.Member(A, "main.pdf", SampleRole.TRAIN, null)), profile)),
+                List.of(new LearningReport.ProfileRef(profile, "mil-std", 2, true)), 900);
+        LearningReport.Evidence evidence = new LearningReport.Evidence(
+                List.of(new LearningReport.DocumentScore(A, "main.pdf", SampleRole.TRAIN, 0.9, 0.95)), List.of(),
+                new LearningReport.Generation(List.of("main.pdf"), 120, 80, 14, false,
+                        List.of(new LearningReport.Step("add chapter-dash", 0.9, 0.3)),
+                        List.of(new LearningReport.Dropped("decimal", 2, 0.01, 0.0, "support below 2%")), 7000));
+        String yaml = "name: 'induced-0193c0de-g1'\n";
+        when(sessions.report(SESSION)).thenReturn(Optional.of(JSON.writeValueAsString(report)));
+        when(sessions.proposals(SESSION, 3)).thenReturn(List.of(new ProposalRow(UUID.randomUUID(), 3, 1,
+                ProposalGenerator.DETERMINISTIC, ProposalStatus.PROPOSED, profile, 0.9, null, 0.8, null, 0.95, 0.9,
+                List.of(ProposalFlag.UNVALIDATED, ProposalFlag.SMALL_GROUP), JSON.writeValueAsString(evidence), yaml,
+                "induction-1", 7400, null, NOW)));
+
+        ReportView view = service.report(SESSION);
+
+        assertThat(view.proposals()).singleElement().satisfies(p -> {
+            assertThat(p.source()).isEqualTo(yaml);
+            assertThat(p.evidence()).isEqualTo(evidence);
+            assertThat(p.evidence().generation().steps()).extracting(LearningReport.Step::move)
+                    .containsExactly("add chapter-dash");
         });
     }
 

@@ -9,13 +9,21 @@ final class LearningTestProperties {
     }
 
     static LearningProperties defaults() {
-        return withMinSamples(10);
+        return of(10, 8);
     }
 
     static LearningProperties withMinSamples(int minSamples) {
-        return new LearningProperties(true, Duration.ofSeconds(10), Duration.ofMinutes(5), Duration.ofMinutes(1),
-                minSamples, 50, 0.33, 3, 0.5, 0.6, 0.3, 0.2, 0.1, 0.05, 0.1, ProposalMethod.DETERMINISTIC,
-                new LearningProperties.Induction(0.02, 300), new LearningProperties.Llm(3, 2, 150));
+        return of(minSamples, 8);
     }
 
+    /** Defaults, with the training samples a generator is given capped at {@code maxDocuments}. */
+    static LearningProperties withMaxDocuments(int maxDocuments) {
+        return of(10, maxDocuments);
+    }
+
+    private static LearningProperties of(int minSamples, int maxDocuments) {
+        return new LearningProperties(true, Duration.ofSeconds(10), Duration.ofMinutes(5), Duration.ofMinutes(1),
+                minSamples, 50, 0.33, 3, 0.5, 0.6, 0.3, 0.2, 0.1, 0.05, 0.1, ProposalMethod.DETERMINISTIC,
+                new LearningProperties.Induction(0.02, 300, maxDocuments), new LearningProperties.Llm(3, 2, 150));
+    }
 }

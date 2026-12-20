@@ -64,10 +64,13 @@ public record LearningProperties(
      * Deterministic induction (stage 6).
      *
      * @param minSupport     share of the heading candidates a numbering template must cover to be kept
-     * @param maxEvaluations structure builds the greedy search may make per group
+     * @param maxEvaluations candidate profiles the greedy search may score per group
+     * @param maxDocuments   training samples the search scores each candidate on; each costs about half a
+     *                       second per evaluation and its content list is held in memory during the search
      */
     public record Induction(@DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.02") double minSupport,
-                            @Positive @DefaultValue("300") int maxEvaluations) {
+                            @Positive @DefaultValue("300") int maxEvaluations,
+                            @Positive @DefaultValue("8") int maxDocuments) {
     }
 
     /**
@@ -83,7 +86,7 @@ public record LearningProperties(
     }
 
     public LearningProperties {
-        induction = induction == null ? new Induction(0.02, 300) : induction;
+        induction = induction == null ? new Induction(0.02, 300, 8) : induction;
         llm = llm == null ? new Llm(3, 2, 150) : llm;
         if (heartbeatInterval.multipliedBy(2).compareTo(leaseDuration) > 0) {
             throw new IllegalArgumentException("gata.learning.heartbeat-interval must be at most half of lease-duration, "
