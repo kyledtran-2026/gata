@@ -3,7 +3,7 @@ package net.peaxy.gata.intake.context;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;

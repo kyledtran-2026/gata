@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.questions.settings;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;

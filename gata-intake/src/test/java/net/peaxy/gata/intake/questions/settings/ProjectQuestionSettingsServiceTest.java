@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.questions.settings;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.questions.settings.ProjectQuestionSettingsService.UpdateRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;

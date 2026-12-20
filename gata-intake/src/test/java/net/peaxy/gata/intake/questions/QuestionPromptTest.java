@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.questions;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.questions.profile.QuestionProfile;
 import org.junit.jupiter.api.Test;
 

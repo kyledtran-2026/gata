@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.questions;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.llm.LlmCallOptions;
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.llm.LlmService;

@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.feedback;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.core.release.ManifestVerifier;
 import net.peaxy.gata.core.release.ReleaseException;
 import net.peaxy.gata.core.release.SigningKeys;
@@ -35,8 +37,39 @@ public class FeedbackImportService {
 
     private static final Logger LOG = LoggerFactory.getLogger(FeedbackImportService.class);
 
-    /** How a bundle arrived. */
-    public enum Arrival { SIDELOAD, SYNC }
+    /** How a bundle arrived (gata_feedback_imports.arrived_via). */
+    @Catalogued(name = "feedbackArrival", description = "How a feedback bundle reached GATA-IN.",
+            columns = "gata_feedback_imports.arrived_via")
+    public enum Arrival implements CodedValue {
+
+        SIDELOAD("Sideload",
+                "Uploaded through POST /api/v1/feedback with an administrative key."),
+        SYNC("Sync",
+                "Sent by a GATA-CHAT install through the sync API with its project's sync key.");
+
+        private final String label;
+        private final String description;
+
+        Arrival(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     /**
      * @param newRecords      records stored by this import
@@ -134,7 +167,7 @@ public class FeedbackImportService {
             }
             projectCheck.accept(m.projectId());
             ImportResult result = tx.execute(status -> {
-                if (!repository.insertImport(m, arrival.name(), syncKeyId, signed.keyId())) {
+                if (!repository.insertImport(m, arrival, syncKeyId, signed.keyId())) {
                     return new ImportResult(m.bundleId(), m.projectId(), m.records(), 0, m.records(), signed.keyId());
                 }
                 int added = 0;

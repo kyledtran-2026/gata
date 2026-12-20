@@ -126,7 +126,7 @@ public class ReleaseService {
     }
 
     public ReleaseRow publish(UUID releaseId) {
-        if (!repository.transition(releaseId, "BUILT", "PUBLISHED")) {
+        if (!repository.transition(releaseId, ReleaseStatus.BUILT, ReleaseStatus.PUBLISHED)) {
             throw new ReleaseApiException.InvalidState("Only a BUILT release can be published; release "
                     + releaseId + " is " + get(releaseId).status());
         }
@@ -135,7 +135,8 @@ public class ReleaseService {
 
     /** Withdraws the release and ends its pin on runs. */
     public ReleaseRow retire(UUID releaseId) {
-        if (!repository.transition(releaseId, "PUBLISHED", "RETIRED") && !repository.transition(releaseId, "BUILT", "RETIRED")) {
+        if (!repository.transition(releaseId, ReleaseStatus.PUBLISHED, ReleaseStatus.RETIRED)
+                && !repository.transition(releaseId, ReleaseStatus.BUILT, ReleaseStatus.RETIRED)) {
             throw new ReleaseApiException.InvalidState("Only a BUILT or PUBLISHED release can be retired; release "
                     + releaseId + " is " + get(releaseId).status());
         }

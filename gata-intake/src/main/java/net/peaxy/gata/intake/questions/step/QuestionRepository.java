@@ -1,7 +1,7 @@
 package net.peaxy.gata.intake.questions.step;
 
 import net.peaxy.gata.core.util.Hashes;
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.chunking.GenerationStatus;
 import net.peaxy.gata.intake.llm.failure.ItemRef;
 import net.peaxy.gata.intake.llm.failure.LlmFailureRepository;

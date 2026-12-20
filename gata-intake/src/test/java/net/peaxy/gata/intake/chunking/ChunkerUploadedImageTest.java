@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.chunking.ChunkSources.StoredImage;
 import net.peaxy.gata.intake.chunking.ChunkSources.UploadedImage;
 import net.peaxy.gata.intake.embedding.token.EstimatingTokenCounter;

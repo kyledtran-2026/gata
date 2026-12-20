@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.embedding.space;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.token.TokenCounter;
@@ -31,37 +33,105 @@ public record EmbeddingSpace(short id, String name, EmbeddingSpec spec, String q
                              int hnswEfConstruction, double minCanaryCosine, SpaceStatus status, Instant created,
                              @Nullable Instant activatedAt, @Nullable Instant retiredAt) {
 
-    public enum SpaceStatus { BUILDING, ACTIVE, RETIRED }
+    @Catalogued(name = "spaceStatus", description = "Where an embedding space stands.",
+            columns = "gata_embedding_spaces.status")
+    public enum SpaceStatus implements CodedValue {
+
+        BUILDING("Building",
+                "Registered and receiving vectors; not searched yet."),
+        ACTIVE("Active",
+                "The space searches use; at most one is ACTIVE."),
+        RETIRED("Retired",
+                "No longer used; its vectors and indexes are removed.");
+
+        private final String label;
+        private final String description;
+
+        SpaceStatus(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     /** What a vector stands for: gata_chunk_embeddings.variant. */
-    public enum Variant {
-        /** The chunk's own text, variant_no 0. */
-        CONTENT,
-        /** A hypothetical question written for the chunk by step 600, variant_no = question_no. */
-        QUESTION;
+    @Catalogued(name = "vectorVariant", description = "What a stored vector stands for.",
+            columns = "gata_chunk_embeddings.variant")
+    public enum Variant implements CodedValue {
+
+        CONTENT("Content",
+                "The chunk's own header and text; variant number 0."),
+        QUESTION("Question",
+                "A question step 600 wrote for the chunk; the variant number is the question number.");
+
+        private final String label;
+        private final String description;
+
+        Variant(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
 
         /** Lowercase, as it appears in index names. */
         String suffix() {
-            return name().toLowerCase(Locale.ROOT);
+            return code().toLowerCase(Locale.ROOT);
         }
     }
 
     /**
-     * Type the HNSW index casts to. {@code halfvec} halves the index's memory with no measurable
-     * loss for cosine search, so it is the default at every dimension it supports.
+     * Type the HNSW index casts to (gata_embedding_spaces.index_precision). {@code halfvec} halves the
+     * index's memory with no measurable loss for cosine search, so it is the default at every
+     * dimension it supports. The code is the SQL type name, as stored and written into index DDL.
      */
-    public enum IndexPrecision {
-        HALFVEC("halfvec", "halfvec_cosine_ops", 4000),
-        VECTOR("vector", "vector_cosine_ops", 2000);
+    @Catalogued(name = "indexPrecision", description = "The type an embedding space's HNSW indexes cast vectors to.",
+            columns = "gata_embedding_spaces.index_precision")
+    public enum IndexPrecision implements CodedValue {
+        HALFVEC("halfvec", "halfvec_cosine_ops", 4000, "Half precision",
+                "The index holds halfvec values: half the memory, up to 4,000 dimensions; the default."),
+        VECTOR("vector", "vector_cosine_ops", 2000, "Full precision",
+                "The index holds vector values at full precision, up to 2,000 dimensions.");
 
         private final String sqlType;
         private final String opsClass;
         private final int maxDimension;
+        private final String label;
+        private final String description;
 
-        IndexPrecision(String sqlType, String opsClass, int maxDimension) {
+        IndexPrecision(String sqlType, String opsClass, int maxDimension, String label, String description) {
             this.sqlType = sqlType;
             this.opsClass = opsClass;
             this.maxDimension = maxDimension;
+            this.label = label;
+            this.description = description;
         }
 
         public String sqlType() {
@@ -88,6 +158,22 @@ public record EmbeddingSpace(short id, String name, EmbeddingSpec spec, String q
             }
             throw new IllegalArgumentException("A space of " + dimension + " dimensions cannot be indexed: pgvector"
                     + " indexes at most " + HALFVEC.maxDimension + " (halfvec)");
+        }
+
+        /** The SQL type name: {@code halfvec} or {@code vector}. */
+        @Override
+        public String code() {
+            return sqlType;
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
         }
     }
 
@@ -151,7 +237,7 @@ public record EmbeddingSpace(short id, String name, EmbeddingSpec spec, String q
                     ON gata_chunk_embeddings USING hnsw ((embedding::%s) %s)
                     WITH (m = %d, ef_construction = %d)
                     WHERE space_id = %d AND active AND variant = '%s'""".formatted(indexName(variant), searchCast(),
-                indexPrecision.opsClass, hnswM, hnswEfConstruction, id, variant.name());
+                indexPrecision.opsClass, hnswM, hnswEfConstruction, id, variant.code());
     }
 
     public String dropIndexSql(Variant variant) {

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.core.release.ChunkKind;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;

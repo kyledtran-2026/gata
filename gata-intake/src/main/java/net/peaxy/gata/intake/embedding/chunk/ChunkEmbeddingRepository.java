@@ -217,7 +217,7 @@ public class ChunkEmbeddingRepository {
         List<Map<String, Object>> rows = vectors.stream().map(v -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("chunk_id", v.chunkId());
-            m.put("variant", v.variant().name());
+            m.put("variant", v.variant().code());
             m.put("variant_no", v.variantNo());
             m.put("embedding", Vectors.literal(v.embedding()));
             return m;

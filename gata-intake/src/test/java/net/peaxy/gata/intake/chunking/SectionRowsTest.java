@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.chunking;
 
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.chunking.SectionRows.Row;
 import net.peaxy.gata.intake.extraction.structure.Section;
 import net.peaxy.gata.intake.extraction.structure.SectionKind;

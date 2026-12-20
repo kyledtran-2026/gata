@@ -1,6 +1,6 @@
 package net.peaxy.gata.intake.extraction.profile;
 
-import net.peaxy.gata.intake.chunking.ChunkKind;
+import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.questions.settings.QuestionOverrides;
 import org.junit.jupiter.api.Test;
 import tools.jackson.dataformat.yaml.YAMLMapper;

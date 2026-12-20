@@ -24,6 +24,9 @@ import java.util.UUID;
  * gata_embedding_spaces, gata_embedding_canaries, and gata_embedding_checks through JdbcClient.
  * Vectors travel in pgvector's text form ({@link Vectors}), so no driver type registration is needed.
  *
+ * <p>Coded values are bound by their codes. The status literals in the SQL below ({@code 'ACTIVE'},
+ * {@code 'RETIRED'}) are the same codes written out, because they are part of the statement text.
+ *
  * <p>Methods run in the caller's transaction, or each in its own when there is none. The index
  * statements must run with none: {@code CREATE INDEX CONCURRENTLY} refuses to run inside a transaction.
  */
@@ -150,18 +153,18 @@ public class EmbeddingSpaceRepository {
                 .param("modelId", spec.modelId())
                 .param("modelRevision", spec.modelRevision())
                 .param("dimension", spec.dimension())
-                .param("pooling", spec.pooling().name())
+                .param("pooling", spec.pooling().code())
                 .param("normalized", spec.normalized())
-                .param("distance", spec.distance().name())
+                .param("distance", spec.distance().code())
                 .param("documentTemplate", spec.documentTemplate())
                 .param("tokenizerSha256", spec.tokenizerSha256())
                 .param("queryTemplate", queryTemplate)
                 .param("canaryInstruction", canaryInstruction)
                 .param("maxInputTokens", maxInputTokens)
                 .param("specialTokens", (short) specialTokens)
-                .param("indexPrecision", precision.sqlType())
+                .param("indexPrecision", precision.code())
                 .param("minCanaryCosine", minCanaryCosine)
-                .param("status", status.name())
+                .param("status", status.code())
                 .query(SPACE)
                 .single();
     }
@@ -192,7 +195,7 @@ public class EmbeddingSpaceRepository {
                         WHERE id = :id
                         """)
                 .param("id", id)
-                .param("status", status.name())
+                .param("status", status.code())
                 .update();
     }
 
@@ -239,7 +242,7 @@ public class EmbeddingSpaceRepository {
                             """)
                     .param("spaceId", spaceId)
                     .param("canaryNo", (short) c.canaryNo())
-                    .param("role", c.role().name())
+                    .param("role", c.role().code())
                     .param("text", c.text())
                     .param("embedding", Vectors.literal(c.reference()))
                     .update();
@@ -271,7 +274,7 @@ public class EmbeddingSpaceRepository {
                             worst_canary_no, passed
                         """)
                 .param("spaceId", spaceId)
-                .param("context", context.name())
+                .param("context", context.code())
                 .param("url", url)
                 .param("servedModel", servedModel)
                 .param("buildVersion", buildVersion)

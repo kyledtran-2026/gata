@@ -1,5 +1,7 @@
 package net.peaxy.gata.core.embedding;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.core.util.Hashes;
 
 import java.util.Locale;
@@ -44,10 +46,73 @@ public record EmbeddingSpec(int specVersion, String modelId, String modelRevisio
 
     private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
 
-    public enum Pooling { LAST_TOKEN, MEAN, CLS }
+    /** How the model turns token states into one vector. The code is written into {@link #canonical()}, so it never changes. */
+    @Catalogued(name = "pooling", description = "How an embedding model turns token states into one vector.",
+            columns = "gata_embedding_spaces.pooling")
+    public enum Pooling implements CodedValue {
+
+        LAST_TOKEN("Last token",
+                "The hidden state of the last token, as Qwen3-Embedding uses."),
+        MEAN("Mean",
+                "The mean of all token states."),
+        CLS("CLS token",
+                "The state of the first ([CLS]) token, as BERT-style models use.");
+
+        private final String label;
+        private final String description;
+
+        Pooling(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     /** Cosine only: GATA's indexes and searches use {@code <=>}. A new distance needs new index code. */
-    public enum Distance { COSINE }
+    @Catalogued(name = "distance", description = "The distance searches use between vectors.",
+            columns = "gata_embedding_spaces.distance")
+    public enum Distance implements CodedValue {
+
+        COSINE("Cosine",
+                "Cosine distance, the only one GATA's indexes and searches support.");
+
+        private final String label;
+        private final String description;
+
+        Distance(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+    }
 
     public EmbeddingSpec {
         if (specVersion < 1 || specVersion > SPEC_VERSION) {

@@ -12,7 +12,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** gata_releases, gata_release_documents and gata_evaluation_sets. The package's records are read by {@link ReleaseRecords}. */
+/**
+ * gata_releases, gata_release_documents and gata_evaluation_sets. The package's records are read by
+ * {@link ReleaseRecords}.
+ *
+ * <p>Channels and statuses are bound by their codes. The status literals in the SQL below
+ * ({@code 'BUILDING'}, {@code 'BUILT'}, {@code 'FAILED'}) are the same codes written out, because they
+ * are part of the statement text.
+ */
 @Repository
 public class ReleaseRepository {
 
@@ -27,7 +34,8 @@ public class ReleaseRepository {
 
     static final RowMapper<ReleaseRow> ROW = (rs, n) -> new ReleaseRow(rs.getObject("id", UUID.class),
             rs.getObject("project_id", UUID.class), rs.getInt("sequence"), rs.getString("name"),
-            Channel.valueOf(rs.getString("channel")), rs.getString("status"), rs.getObject("complete", Boolean.class),
+            Channel.valueOf(rs.getString("channel")), ReleaseStatus.valueOf(rs.getString("status")),
+            rs.getObject("complete", Boolean.class),
             rs.getString("space_fingerprint"), rs.getString("build_version"), rs.getString("package_key"),
             rs.getObject("package_size", Long.class), rs.getString("package_sha256"), rs.getString("key_id"),
             rs.getString("error"), instant(rs.getTimestamp("created")), instant(rs.getTimestamp("finished_at")),
@@ -102,7 +110,7 @@ public class ReleaseRepository {
                         RETURNING id
                         """)
                 .param("projectId", projectId).param("sequence", sequence).param("name", name)
-                .param("channel", channel.name()).param("complete", complete).param("spaceId", spaceId)
+                .param("channel", channel.code()).param("complete", complete).param("spaceId", spaceId)
                 .param("fingerprint", fingerprint).param("build", buildVersion).param("worker", workerId)
                 .param("settings", settingsJson)
                 .query(UUID.class).single();
@@ -114,7 +122,7 @@ public class ReleaseRepository {
             insertDocument(releaseId, c, null);
         }
         for (ReleaseDecision.Excluded e : decision.excluded()) {
-            insertDocument(releaseId, e.candidate(), e.reason().name());
+            insertDocument(releaseId, e.candidate(), e.reason().code());
         }
     }
 
@@ -163,15 +171,18 @@ public class ReleaseRepository {
                 .param("worker", workerId).update();
     }
 
-    /** Moves a release from one status to the next; false when it was not in {@code from}. */
-    public boolean transition(UUID releaseId, String from, String to) {
+    /**
+     * Moves a release from one status to the next; false when it was not in {@code from}. Publishing
+     * and retiring stamp their time, as the table's checks require.
+     */
+    public boolean transition(UUID releaseId, ReleaseStatus from, ReleaseStatus to) {
         String stamp = switch (to) {
-            case "PUBLISHED" -> ", published_at = now()";
-            case "RETIRED" -> ", retired_at = now()";
-            default -> "";
+            case PUBLISHED -> ", published_at = now()";
+            case RETIRED -> ", retired_at = now()";
+            case BUILDING, BUILT, FAILED -> "";
         };
         return jdbc.sql("UPDATE gata_releases SET status = :to" + stamp + " WHERE id = :id AND status = :from")
-                .param("id", releaseId).param("from", from).param("to", to).update() == 1;
+                .param("id", releaseId).param("from", from.code()).param("to", to.code()).update() == 1;
     }
 
     public boolean delete(UUID releaseId) {
@@ -203,7 +214,7 @@ public class ReleaseRepository {
     public List<PublishedRelease> listPublished(UUID projectId,
             java.util.Set<Channel> channels, int after) {
         String[] names = (channels.isEmpty() ? java.util.EnumSet.allOf(Channel.class) : channels).stream()
-                .map(Channel::name).toArray(String[]::new);
+                .map(Channel::code).toArray(String[]::new);
         return jdbc.sql("""
                         SELECT id, name, sequence, channel, complete, created, manifest ->> 'formatVersion' AS format_version,
                                space_fingerprint, package_size, package_sha256, key_id

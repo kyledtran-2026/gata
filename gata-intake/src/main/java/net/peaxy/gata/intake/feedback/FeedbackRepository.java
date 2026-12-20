@@ -42,7 +42,8 @@ public class FeedbackRepository {
     }
 
     /** Records the bundle; false when it was imported before, in which case nothing else is written. */
-    public boolean insertImport(FeedbackManifest m, String arrivedVia, @Nullable UUID syncKeyId, @Nullable String signedKeyId) {
+    public boolean insertImport(FeedbackManifest m, FeedbackImportService.Arrival arrivedVia, @Nullable UUID syncKeyId,
+                                @Nullable String signedKeyId) {
         return jdbc.sql("""
                         INSERT INTO gata_feedback_imports (bundle_id, project_id, application, build_version, install_id,
                             arrived_via, sync_key_id, signed_key_id, bundle_created, records, new_records)
@@ -50,7 +51,7 @@ public class FeedbackRepository {
                         ON CONFLICT (bundle_id) DO NOTHING
                         """)
                 .param("bundle", m.bundleId()).param("project", m.projectId()).param("app", m.producer().application())
-                .param("build", m.producer().build()).param("install", m.producer().installId()).param("via", arrivedVia)
+                .param("build", m.producer().build()).param("install", m.producer().installId()).param("via", arrivedVia.code())
                 .param("key", syncKeyId).param("signed", signedKeyId)
                 .param("created", Timestamp.from(m.createdAt())).param("records", m.records())
                 .update() == 1;
