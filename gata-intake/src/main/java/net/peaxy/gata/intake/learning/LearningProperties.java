@@ -1,0 +1,103 @@
+package net.peaxy.gata.intake.learning;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+import java.time.Duration;
+
+/**
+ * Learning session settings ({@code gata.learning.*}; claude/extraction-learning-plan.md, section 7).
+ *
+ * @param jobEnabled         run analyses on this instance; with false, sessions wait in ANALYZING
+ *                           until an instance that runs them claims them
+ * @param pollInterval       how often the job looks for sessions to analyze
+ * @param leaseDuration      how long a claim on a session lasts without a heartbeat
+ * @param heartbeatInterval  how often a running analysis renews its lease; at most half of leaseDuration
+ * @param minSamples         below this many parsed samples the report warns that the groups may not hold
+ * @param maxSamples         most samples one analysis uses, in the order they were added
+ * @param holdoutShare       share of each group kept as HOLDOUT, at least one sample
+ * @param minGroupSize       smaller groups are joined to the nearest group, or flagged SMALL_GROUP
+ * @param groupDistance      samples closer than this (weighted Jaccard distance of their features)
+ *                           are grouped together
+ * @param smallGroupDistance a small group joins its nearest group only when closer than this; two
+ *                           samples with different best profiles are some 0.6 to 0.75 apart, so this
+ *                           lets a small group join its own family but not another
+ * @param noStructureScore   a sample whose best score is below this, and that has fewer than
+ *                           minHeadingsPerPage sections per page, has no structure to learn from
+ * @param minHeadingsPerPage see noStructureScore
+ * @param sameProfileMargin  samples whose best profile is the same and leads the next by this much
+ *                           are grouped together before any distance is measured
+ * @param proposalMargin     a generated proposal must beat the best existing profile's holdout score by this
+ * @param agreementTolerance a proposal whose agreement is below the baseline's by more than this is
+ *                           flagged LOWER_AGREEMENT
+ * @param defaultMethod      used when a session is started or analyzed without a method
+ */
+@Validated
+@ConfigurationProperties("gata.learning")
+public record LearningProperties(
+        @DefaultValue("true") boolean jobEnabled,
+        @DefaultValue("10s") Duration pollInterval,
+        @DefaultValue("5m") Duration leaseDuration,
+        @DefaultValue("1m") Duration heartbeatInterval,
+        @Positive @DefaultValue("10") int minSamples,
+        @Positive @DefaultValue("50") int maxSamples,
+        @DecimalMin("0.0") @DecimalMax("0.5") @DefaultValue("0.33") double holdoutShare,
+        @Positive @DefaultValue("3") int minGroupSize,
+        @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.5") double groupDistance,
+        @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.6") double smallGroupDistance,
+        @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.3") double noStructureScore,
+        @DecimalMin("0.0") @DefaultValue("0.2") double minHeadingsPerPage,
+        @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.1") double sameProfileMargin,
+        @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.05") double proposalMargin,
+        @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.1") double agreementTolerance,
+        @NotNull @DefaultValue("DETERMINISTIC") ProposalMethod defaultMethod,
+        @Valid @DefaultValue Induction induction,
+        @Valid @DefaultValue Llm llm) {
+
+    /**
+     * Deterministic induction (stage 6).
+     *
+     * @param minSupport     share of the heading candidates a numbering template must cover to be kept
+     * @param maxEvaluations structure builds the greedy search may make per group
+     */
+    public record Induction(@DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.02") double minSupport,
+                            @Positive @DefaultValue("300") int maxEvaluations) {
+    }
+
+    /**
+     * The chat-model generator (stage 7).
+     *
+     * @param maxRounds      rounds of scores and missed headings sent back to the model
+     * @param maxRepairs     times parser problems are sent back within one round
+     * @param headingSamples candidate headings shown to the model
+     */
+    public record Llm(@Positive @DefaultValue("3") int maxRounds,
+                      @DefaultValue("2") int maxRepairs,
+                      @Positive @DefaultValue("150") int headingSamples) {
+    }
+
+    public LearningProperties {
+        induction = induction == null ? new Induction(0.02, 300) : induction;
+        llm = llm == null ? new Llm(3, 2, 150) : llm;
+        if (heartbeatInterval.multipliedBy(2).compareTo(leaseDuration) > 0) {
+            throw new IllegalArgumentException("gata.learning.heartbeat-interval must be at most half of lease-duration, "
+                    + "or leases expire between heartbeats");
+        }
+        if (smallGroupDistance < groupDistance) {
+            throw new IllegalArgumentException("gata.learning.small-group-distance must be at least group-distance: "
+                    + "a small group may join a group further away than two samples may, never only a nearer one");
+        }
+    }
+
+    /** The grouping settings, for {@link SampleGrouper}. */
+    public SampleGrouper.Settings grouping() {
+        return new SampleGrouper.Settings(groupDistance, smallGroupDistance, minGroupSize, noStructureScore,
+                minHeadingsPerPage, sameProfileMargin);
+    }
+}

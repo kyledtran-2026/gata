@@ -306,6 +306,43 @@ gata:
       chunk-max-chars: ${LLM_EXTRACTION_TABLE_CHUNK_MAX_CHARS:1500}
       max-tokens: ${LLM_EXTRACTION_TABLE_MAX_TOKENS:6144}
 
+  learning:
+    # Learning sessions (claude/extraction-learning-plan.md). An analysis is a background job:
+    # sessions in ANALYZING are claimed with a lease, so one instance runs each and a crash resumes it.
+    job-enabled: ${LEARNING_JOB_ENABLED:true}
+    poll-interval: 10s
+    lease-duration: 5m
+    heartbeat-interval: 1m
+    # Below min-samples parsed samples the report warns; an analysis uses at most max-samples.
+    min-samples: 10
+    max-samples: 50
+    # Share of each group held out to score proposals on documents the generators did not see.
+    holdout-share: 0.33
+    # Grouping: samples closer than group-distance form a group; a group smaller than
+    # min-group-size joins the nearest group closer than small-group-distance, or is flagged.
+    min-group-size: 3
+    group-distance: 0.5
+    small-group-distance: 0.6
+    # A sample whose best score is below no-structure-score, with fewer sections per page than
+    # min-headings-per-page, is left out (foldout drawings).
+    no-structure-score: 0.3
+    min-headings-per-page: 0.2
+    # Samples whose best profile is the same and leads the next by this much are grouped first.
+    same-profile-margin: 0.1
+    # A generated proposal must beat the best existing profile's holdout score by proposal-margin;
+    # one whose outline agreement is lower than the baseline's by more than agreement-tolerance is flagged.
+    proposal-margin: 0.05
+    agreement-tolerance: 0.1
+    # DETERMINISTIC, LLM, or BOTH; a session or analysis may name another.
+    default-method: DETERMINISTIC
+    induction:
+      min-support: 0.02
+      max-evaluations: 300
+    llm:
+      max-rounds: 3
+      max-repairs: 2
+      heading-samples: 150
+
   search:
     # HNSW candidates walked per query; raise for recall, lower for speed. pgvector allows 1-1000.
     ef-search: ${SEARCH_EF_SEARCH:100}
