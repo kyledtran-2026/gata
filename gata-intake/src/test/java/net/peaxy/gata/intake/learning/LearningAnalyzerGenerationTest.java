@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.learning;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
@@ -130,9 +131,33 @@ class LearningAnalyzerGenerationTest {
     }
 
     private Group group(int size, double score, boolean small) {
+        return group(1, size, score, small);
+    }
+
+    /** Groups 1 and 2, {@code size} documents each. */
+    private Group twoGroups(int size) {
+        Group a = group(1, size, 0.9, false);
+        Group b = group(2, size, 0.9, false);
+        List<LearningReport.Group> groups = new ArrayList<>(a.result().report().groups());
+        groups.addAll(b.result().report().groups());
+        LearningReport r = a.result().report();
+        LearningReport report = new LearningReport(r.analysisNo(), ProposalMethod.BOTH, 2 * size, r.warnings(),
+                List.of(), List.of(), groups, r.profiles(), r.durationMs());
+        List<NewProposal> proposals = new ArrayList<>(a.result().proposals());
+        proposals.addAll(b.result().proposals());
+        Map<UUID, Placed> placed = new LinkedHashMap<>(a.result().placed());
+        placed.putAll(b.result().placed());
+        List<Evaluated> evaluated = new ArrayList<>(a.evaluated());
+        evaluated.addAll(b.evaluated());
+        Map<UUID, SampleRole> roles = new LinkedHashMap<>(a.roles());
+        roles.putAll(b.roles());
+        return new Group(new Result(report, proposals, placed, Map.of()), evaluated, roles);
+    }
+
+    private Group group(int groupNo, int size, double score, boolean small) {
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < size; i++) {
-            ids.add(UUID.nameUUIDFromBytes(("doc-" + i).getBytes()));
+            ids.add(UUID.nameUUIDFromBytes(("g" + groupNo + "-doc-" + i).getBytes()));
         }
         Map<UUID, SampleRole> roles = HoldoutSplit.roles(ids, 0.33);
         List<Evaluated> evaluated = new ArrayList<>();
@@ -140,21 +165,21 @@ class LearningAnalyzerGenerationTest {
         Map<UUID, Placed> placed = new LinkedHashMap<>();
         for (int i = 0; i < size; i++) {
             UUID id = ids.get(i);
-            String prefix = "runs/" + i;
+            String prefix = "runs/" + groupNo + "/" + i;
             ContentList list = new ContentList(List.of());
             stored.put(prefix, list);
             generatedScores.put(list, new ExistingProposal.SampleScore(score, 0.9));
             AnalysisSample sample = new AnalysisSample(id, "tm-" + i + ".pdf", prefix, SampleState.PARSED, null, null);
             evaluated.add(new Evaluated(sample, Map.of(MIL_STD, new ProfileResult(0.7, 0.9, i % 2 == 0, false, 40)), 20, 100));
             members.add(new LearningReport.Member(id, "tm-" + i + ".pdf", roles.get(id), null));
-            placed.put(id, new Placed(1, roles.get(id)));
+            placed.put(id, new Placed(groupNo, roles.get(id)));
         }
         boolean holdout = roles.containsValue(SampleRole.HOLDOUT);
         EnumSet<ProposalFlag> flags = EnumSet.noneOf(ProposalFlag.class);
-        NewProposal existing = new NewProposal(1, ProposalGenerator.EXISTING, MIL_STD, 0.7, holdout ? 0.7 : null, 0.7,
+        NewProposal existing = new NewProposal(groupNo, ProposalGenerator.EXISTING, MIL_STD, 0.7, holdout ? 0.7 : null, 0.7,
                 holdout ? 0.7 : null, 0.9, 0.9, flags, "{}", LearningAnalyzer.EXISTING_VERSION, 400, null);
         LearningReport report = new LearningReport(1, ProposalMethod.DETERMINISTIC, size, List.of("a warning"), List.of(),
-                List.of(), List.of(new LearningReport.Group(1, small, members, MIL_STD)),
+                List.of(), List.of(new LearningReport.Group(groupNo, small, members, MIL_STD)),
                 List.of(new LearningReport.ProfileRef(MIL_STD, "mil-std", 2, true)), 1000);
         return new Group(new Result(report, List.of(existing), placed, Map.of()), evaluated, roles);
     }
@@ -215,6 +240,7 @@ class LearningAnalyzerGenerationTest {
                 .hasSize((int) g.roles().values().stream().filter(SampleRole.TRAIN::equals).count());
         assertThat(request.chunking()).containsEntry("targetTokens", 400).containsEntry("maxTokens", 800);
         assertThat(request.baselineName()).isEqualTo("mil-std");
+        assertThat(request.baselineSource()).isEqualTo(BASELINE.source());
         assertThat(request.sessionId()).isEqualTo(SESSION);
         assertThat(request.documents()).filteredOn(ProfileGenerator.TrainingDocument::pageLabels)
                 .extracting(ProfileGenerator.TrainingDocument::filename)
@@ -321,5 +347,60 @@ class LearningAnalyzerGenerationTest {
     void twoGeneratorsOfOneKindAreRefused() {
         assertThatThrownBy(() -> analyzer(LearningTestProperties.defaults(), new FakeGenerator(), new FakeGenerator()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("DETERMINISTIC");
+    }
+
+    /** An LLM generator whose model server is down. */
+    private static final class UnavailableModel implements ProfileGenerator {
+        int calls;
+
+        @Override
+        public ProposalGenerator kind() {
+            return ProposalGenerator.LLM;
+        }
+
+        @Override
+        public String version() {
+            return "llm-test";
+        }
+
+        @Override
+        public Optional<GeneratedProfile> generate(GenerationRequest request, Runnable heartbeat) {
+            calls++;
+            throw new LlmException.Unavailable("connection refused", null);
+        }
+    }
+
+    @Test
+    void anUnavailableModelServerStopsThatGeneratorAndLeavesTheOthers() {
+        Group g = twoGroups(6);
+        UnavailableModel llm = new UnavailableModel();
+        FakeGenerator induction = new FakeGenerator();
+
+        Result r = analyzer(LearningTestProperties.defaults(), induction, llm)
+                .generate(claim(ProposalMethod.BOTH), g.result(), g.evaluated(), rows(), NOTHING::run, 0);
+
+        assertThat(llm.calls).as("tried on group 1 only").isEqualTo(1);
+        assertThat(induction.requests).hasSize(2);
+        assertThat(r.proposals()).extracting(NewProposal::generator).containsExactly(ProposalGenerator.EXISTING,
+                ProposalGenerator.EXISTING, ProposalGenerator.DETERMINISTIC, ProposalGenerator.DETERMINISTIC);
+        assertThat(r.report().warnings()).last().asString().startsWith(
+                "The LLM generator stopped at group 1: the model server is unavailable (connection refused).");
+    }
+
+    @Test
+    void aGeneratedProfileCarriesItsModelOntoTheProposal() {
+        Group g = group(6, 0.9, false);
+        ModelUse model = new ModelUse("qwen3-32b", "0a1b2c3d4e5f", 52_000, 9_000);
+        FakeGenerator generator = new FakeGenerator(r -> Optional.of(new ProfileGenerator.GeneratedProfile("llm-0193c0de-g1",
+                "name: 'llm-0193c0de-g1'\n", Map.of("name", "llm-0193c0de-g1"), 0.9,
+                new LearningReport.Generation(List.of(), 0, 0, 1, false, List.of(), List.of(), 1,
+                        List.of(new LearningReport.Round(1, 0.9, 1, List.of()))), model)));
+
+        NewProposal p = generated(analyzer(LearningTestProperties.defaults(), generator)
+                .generate(claim(ProposalMethod.DETERMINISTIC), g.result(), g.evaluated(), rows(), NOTHING::run, 0));
+
+        assertThat(p.model()).isEqualTo(model);
+        assertThat(JSON.readValue(p.evidence(), LearningReport.Evidence.class).generation().rounds())
+                .singleElement().extracting(LearningReport.Round::repairs).isEqualTo(1);
     }
 }

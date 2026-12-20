@@ -343,9 +343,12 @@ gata:
       max-evaluations: 300
       max-documents: 8
     llm:
+      # Rounds of scores and missed headings sent back to the chat model, times parser problems are
+      # sent back within a round, sample headings shown, and the output limit of one call.
       max-rounds: 3
       max-repairs: 2
       heading-samples: 150
+      max-tokens: ${LLM_LEARNING_MAX_TOKENS:8192}
 
   search:
     # HNSW candidates walked per query; raise for recall, lower for speed. pgvector allows 1-1000.

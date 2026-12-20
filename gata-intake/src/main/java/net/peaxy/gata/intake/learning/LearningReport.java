@@ -87,14 +87,39 @@ public record LearningReport(int analysisNo, ProposalMethod method, int samplesU
      * @param steps           the moves kept, in order, each with the training score it reached
      * @param dropped         numbering schemes seen but not offered, with the reason
      * @param durationMs      time the generator took, scoring on the whole group not included
+     * @param rounds          the chat model's rounds, each with its score or its problems; empty for
+     *                        induction
      */
     public record Generation(List<String> searchDocuments, int candidates, int shaped, int evaluations,
-                             boolean exhausted, List<Step> steps, List<Dropped> dropped, long durationMs) {
+                             boolean exhausted, List<Step> steps, List<Dropped> dropped, long durationMs,
+                             List<Round> rounds) {
 
         public Generation {
             searchDocuments = List.copyOf(searchDocuments);
             steps = List.copyOf(steps);
             dropped = List.copyOf(dropped);
+            rounds = rounds == null ? List.of() : List.copyOf(rounds);
+        }
+
+        /** How induction arrived at its profile: no model rounds. */
+        public Generation(List<String> searchDocuments, int candidates, int shaped, int evaluations,
+                          boolean exhausted, List<Step> steps, List<Dropped> dropped, long durationMs) {
+            this(searchDocuments, candidates, shaped, evaluations, exhausted, steps, dropped, durationMs, List.of());
+        }
+    }
+
+    /**
+     * One round of the chat model.
+     *
+     * @param score    mean training score of the round's profile on the search samples; null when no
+     *                 answer of the round was a valid profile
+     * @param repairs  answers sent back with parser problems in this round
+     * @param problems the parser problems of the round's last invalid answer; empty when it ended valid
+     */
+    public record Round(int round, @Nullable Double score, int repairs, List<String> problems) {
+
+        public Round {
+            problems = List.copyOf(problems);
         }
     }
 

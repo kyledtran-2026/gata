@@ -63,7 +63,7 @@ class GeneratedProposalTest {
     private static NewProposal of(Map<UUID, SampleRole> roles, Map<UUID, SampleScore> scores, NewProposal baseline,
                                   boolean small) {
         return GeneratedProposal.of(ProposalGenerator.DETERMINISTIC, roles, scores, baseline, small, MARGIN, TOLERANCE,
-                PROFILE, "{\"documents\":[]}", "induction-1", 7000);
+                PROFILE, "{\"documents\":[]}", "induction-1", 7000, null);
     }
 
     @Test
@@ -81,6 +81,18 @@ class GeneratedProposalTest {
         assertSame(PROFILE, p.profile());
         assertEquals("induction-1", p.generatorVersion());
         assertEquals(7000, p.durationMs());
+        assertNull(p.model());
+    }
+
+    @Test
+    void theModelIsKeptOnTheProposal() {
+        ModelUse model = new ModelUse("qwen3-32b", "0a1b2c3d4e5f", 52_000, 9_000);
+
+        NewProposal p = GeneratedProposal.of(ProposalGenerator.LLM, withHoldout(), scores(0.9, 0.9, 0.9, 0.9, null),
+                baseline(0.7, 0.7, null), false, MARGIN, TOLERANCE, PROFILE, "{}", "llm-1", 90_000, model);
+
+        assertSame(model, p.model());
+        assertEquals(ProposalGenerator.LLM, p.generator());
     }
 
     @Test
@@ -134,6 +146,6 @@ class GeneratedProposalTest {
                 () -> of(withHoldout(), missing, baseline(0.7, 0.7, null), false));
         assertThrows(IllegalArgumentException.class, () -> GeneratedProposal.of(ProposalGenerator.EXISTING,
                 withHoldout(), scores(0.9, 0.9, 0.9, 0.9, null), baseline(0.7, 0.7, null), false, MARGIN, TOLERANCE,
-                PROFILE, "{}", "existing-1", 1));
+                PROFILE, "{}", "existing-1", 1, null));
     }
 }

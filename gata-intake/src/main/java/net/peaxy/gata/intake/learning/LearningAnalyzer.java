@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.learning;
 
+import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
@@ -55,7 +56,8 @@ import java.util.function.Function;
  * so the same group gives the same choice; their content lists are loaded for the generator and
  * dropped after. The generated profile is then scored on every sample of the group, loading one
  * content list at a time. A generator failing on one group is a warning in the report and leaves
- * the other groups' proposals.
+ * the other groups' proposals; a model server that is unavailable stops that generator for the rest
+ * of the analysis, with one warning, and leaves the other generators running.
  *
  * <p>The analysis writes nothing; {@link LearningJobRunner} stores the result in one transaction.
  * It renews its lease after every document through the {@link Heartbeat}, which ends the analysis
@@ -238,6 +240,7 @@ public class LearningAnalyzer {
                         .formatted(kind.label().toLowerCase(Locale.ROOT), kind));
                 continue;
             }
+            groups:
             for (LearningReport.Group group : result.report().groups()) {
                 NewProposal baseline = result.proposals().stream()
                         .filter(p -> p.groupNo() == group.groupNo() && p.generator() == ProposalGenerator.EXISTING)
@@ -253,6 +256,15 @@ public class LearningAnalyzer {
                     }
                 } catch (LeaseLost e) {
                     throw e;
+                } catch (LlmException.Unavailable e) {
+                    // The model server is down: every further group would wait through the client's retries
+                    // only to fail the same way, so the generator stops for this analysis.
+                    LOG.warn("Learning session {}: {} generator stopped at group {}, the model server is unavailable: {}",
+                            claim.sessionId(), kind, group.groupNo(), e.getMessage());
+                    warnings.add(("The %s generator stopped at group %d: the model server is unavailable (%s). "
+                            + "Its proposals for the remaining groups were not made; analyze again once the server is back.")
+                            .formatted(kind, group.groupNo(), e.getMessage()));
+                    break groups;
                 } catch (RuntimeException e) {
                     LOG.warn("Learning session {}: {} generator failed on group {}", claim.sessionId(), kind,
                             group.groupNo(), e);
@@ -298,7 +310,7 @@ public class LearningAnalyzer {
             }
             ProfileRow baselineRow = rows.get(baseline.baselineProfileId());
             generated = generator.generate(new GenerationRequest(claim.sessionId(), group.groupNo(), training,
-                    chunking(baselineRow), baselineRow.name()), heartbeat::beat).orElse(null);
+                    chunking(baselineRow), baselineRow.name(), baselineRow.source()), heartbeat::beat).orElse(null);
             if (generated == null) {
                 return null;
             }
@@ -333,7 +345,7 @@ public class LearningAnalyzer {
                 json.writeValueAsString(generated.tree()), sha256(generated.source()));
         NewProposal proposal = GeneratedProposal.of(generator.kind(), roles, scores, baseline, group.small(),
                 props.proposalMargin(), props.agreementTolerance(), profile, json.writeValueAsString(evidence),
-                generator.version(), millis);
+                generator.version(), millis, generated.model());
         LOG.info("Learning session {}: group {} {} proposal {} in {} ms ({} evaluations on {} documents); "
                         + "train {} against {}, flags {}", claim.sessionId(), group.groupNo(), generator.kind(),
                 generated.name(), millis, generated.details().evaluations(), generated.details().searchDocuments().size(),

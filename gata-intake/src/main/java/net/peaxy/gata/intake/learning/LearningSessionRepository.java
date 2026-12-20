@@ -63,10 +63,22 @@ public class LearningSessionRepository {
                               double baselineTrainScore, @Nullable Double baselineHoldoutScore,
                               @Nullable Double agreement, @Nullable Double baselineAgreement, List<ProposalFlag> flags,
                               String evidence, @Nullable String source, String generatorVersion, long durationMs,
-                              @Nullable UUID acceptedProfileId, Instant created) {
+                              @Nullable UUID acceptedProfileId, Instant created, @Nullable ModelUse model) {
 
         public ProposalRow {
             flags = List.copyOf(flags);
+        }
+
+        /** A proposal written without a model. */
+        public ProposalRow(UUID id, int analysisNo, int groupNo, ProposalGenerator generator, ProposalStatus status,
+                           UUID baselineProfileId, double trainScore, @Nullable Double holdoutScore,
+                           double baselineTrainScore, @Nullable Double baselineHoldoutScore, @Nullable Double agreement,
+                           @Nullable Double baselineAgreement, List<ProposalFlag> flags, String evidence,
+                           @Nullable String source, String generatorVersion, long durationMs,
+                           @Nullable UUID acceptedProfileId, Instant created) {
+            this(id, analysisNo, groupNo, generator, status, baselineProfileId, trainScore, holdoutScore,
+                    baselineTrainScore, baselineHoldoutScore, agreement, baselineAgreement, flags, evidence, source,
+                    generatorVersion, durationMs, acceptedProfileId, created, null);
         }
     }
 
@@ -74,12 +86,25 @@ public class LearningSessionRepository {
      * A proposal to write; the analysis fills it, the repository stores it.
      *
      * @param profile the generated profile; null on an EXISTING proposal, which proposes the baseline itself
+     * @param model   the model the profile was written with; null unless the chat model wrote it
      */
     public record NewProposal(int groupNo, ProposalGenerator generator, UUID baselineProfileId, double trainScore,
                               @Nullable Double holdoutScore, double baselineTrainScore,
                               @Nullable Double baselineHoldoutScore, @Nullable Double agreement,
                               @Nullable Double baselineAgreement, Collection<ProposalFlag> flags, String evidence,
-                              String generatorVersion, long durationMs, @Nullable ProposedProfile profile) {
+                              String generatorVersion, long durationMs, @Nullable ProposedProfile profile,
+                              @Nullable ModelUse model) {
+
+        /** A proposal written without a model. */
+        public NewProposal(int groupNo, ProposalGenerator generator, UUID baselineProfileId, double trainScore,
+                           @Nullable Double holdoutScore, double baselineTrainScore,
+                           @Nullable Double baselineHoldoutScore, @Nullable Double agreement,
+                           @Nullable Double baselineAgreement, Collection<ProposalFlag> flags, String evidence,
+                           String generatorVersion, long durationMs, @Nullable ProposedProfile profile) {
+            this(groupNo, generator, baselineProfileId, trainScore, holdoutScore, baselineTrainScore,
+                    baselineHoldoutScore, agreement, baselineAgreement, flags, evidence, generatorVersion, durationMs,
+                    profile, null);
+        }
     }
 
     /**
@@ -114,7 +139,8 @@ public class LearningSessionRepository {
     private static final String PROPOSAL_COLUMNS = """
             id, analysis_no, group_no, generator, status, baseline_profile_id, train_score, holdout_score,
             baseline_train_score, baseline_holdout_score, agreement, baseline_agreement, flags, evidence::text AS evidence,
-            source, generator_version, duration_ms, accepted_profile_id, created""";
+            source, generator_version, duration_ms, accepted_profile_id, created, model, prompt_version, prompt_tokens,
+            output_tokens""";
 
     private static final RowMapper<LearningSession> SESSION = (rs, n) -> new LearningSession(
             rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
@@ -131,7 +157,9 @@ public class LearningSessionRepository {
             rs.getObject("baseline_holdout_score", Double.class), rs.getObject("agreement", Double.class),
             rs.getObject("baseline_agreement", Double.class), flags(rs), rs.getString("evidence"),
             rs.getString("source"), rs.getString("generator_version"), rs.getLong("duration_ms"),
-            rs.getObject("accepted_profile_id", UUID.class), required(rs, "created"));
+            rs.getObject("accepted_profile_id", UUID.class), required(rs, "created"),
+            rs.getString("model") == null ? null : new ModelUse(rs.getString("model"), rs.getString("prompt_version"),
+                    rs.getObject("prompt_tokens", Integer.class), rs.getObject("output_tokens", Integer.class)));
 
     private final JdbcClient jdbc;
 
@@ -500,11 +528,11 @@ public class LearningSessionRepository {
                         INSERT INTO gata_learning_proposals (session_id, analysis_no, group_no, generator,
                             baseline_profile_id, train_score, holdout_score, baseline_train_score, baseline_holdout_score,
                             agreement, baseline_agreement, flags, evidence, source, definition, sha256,
-                            generator_version, duration_ms)
+                            generator_version, duration_ms, model, prompt_version, prompt_tokens, output_tokens)
                         VALUES (:sessionId, :analysisNo, :groupNo, :generator, :baseline, :train, :holdout, :baselineTrain,
                             :baselineHoldout, :agreement, :baselineAgreement, CAST(:flags AS text[]),
                             CAST(:evidence AS jsonb), :source, CAST(:definition AS jsonb), :sha256,
-                            :generatorVersion, :durationMs)
+                            :generatorVersion, :durationMs, :model, :promptVersion, :promptTokens, :outputTokens)
                         RETURNING id
                         """)
                 .param("sessionId", sessionId).param("analysisNo", analysisNo).param("groupNo", p.groupNo())
@@ -518,6 +546,10 @@ public class LearningSessionRepository {
                 .param("definition", p.profile() == null ? null : p.profile().definition())
                 .param("sha256", p.profile() == null ? null : p.profile().sha256())
                 .param("generatorVersion", p.generatorVersion())
+                .param("model", p.model() == null ? null : p.model().model())
+                .param("promptVersion", p.model() == null ? null : p.model().promptVersion())
+                .param("promptTokens", p.model() == null ? null : p.model().promptTokens())
+                .param("outputTokens", p.model() == null ? null : p.model().outputTokens())
                 .param("durationMs", p.durationMs())
                 .query(UUID.class).single();
     }

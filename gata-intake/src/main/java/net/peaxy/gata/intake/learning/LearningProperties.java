@@ -79,15 +79,18 @@ public record LearningProperties(
      * @param maxRounds      rounds of scores and missed headings sent back to the model
      * @param maxRepairs     times parser problems are sent back within one round
      * @param headingSamples candidate headings shown to the model
+     * @param maxTokens      output limit of one call: a profile's structure is a few thousand tokens,
+     *                       and a reasoning model's thinking counts too
      */
     public record Llm(@Positive @DefaultValue("3") int maxRounds,
                       @DefaultValue("2") int maxRepairs,
-                      @Positive @DefaultValue("150") int headingSamples) {
+                      @Positive @DefaultValue("150") int headingSamples,
+                      @Positive @DefaultValue("8192") int maxTokens) {
     }
 
     public LearningProperties {
         induction = induction == null ? new Induction(0.02, 300, 8) : induction;
-        llm = llm == null ? new Llm(3, 2, 150) : llm;
+        llm = llm == null ? new Llm(3, 2, 150, 8192) : llm;
         if (heartbeatInterval.multipliedBy(2).compareTo(leaseDuration) > 0) {
             throw new IllegalArgumentException("gata.learning.heartbeat-interval must be at most half of lease-duration, "
                     + "or leases expire between heartbeats");

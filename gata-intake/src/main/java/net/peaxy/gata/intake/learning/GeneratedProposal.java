@@ -38,11 +38,12 @@ public final class GeneratedProposal {
      * @param roles    the group's samples with their roles
      * @param scores   the generated profile's score on every sample of the group
      * @param baseline the group's EXISTING proposal
+     * @param model    the model the profile was written with; null for induction
      */
     public static NewProposal of(ProposalGenerator generator, Map<UUID, SampleRole> roles,
                                  Map<UUID, ExistingProposal.SampleScore> scores, NewProposal baseline, boolean small,
                                  double margin, double tolerance, ProposedProfile profile, String evidence,
-                                 String generatorVersion, long durationMs) {
+                                 String generatorVersion, long durationMs, @Nullable ModelUse model) {
         if (generator == ProposalGenerator.EXISTING) {
             throw new IllegalArgumentException("An EXISTING proposal is not generated");
         }
@@ -74,7 +75,7 @@ public final class GeneratedProposal {
         }
         return new NewProposal(baseline.groupNo(), generator, baseline.baselineProfileId(), train, holdout,
                 baseline.baselineTrainScore(), baseline.baselineHoldoutScore(), agreement, baselineAgreement, flags,
-                evidence, generatorVersion, durationMs, profile);
+                evidence, generatorVersion, durationMs, profile, model);
     }
 
     private static @Nullable Double mean(Map<UUID, SampleRole> roles, Map<UUID, ExistingProposal.SampleScore> scores,

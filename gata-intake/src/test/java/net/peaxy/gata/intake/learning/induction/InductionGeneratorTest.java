@@ -68,7 +68,7 @@ class InductionGeneratorTest {
             docs.add(new TrainingDocument(UUID.nameUUIDFromBytes(("doc" + i).getBytes()), "tm-" + i + ".pdf",
                     lists.get(i), false));
         }
-        return new GenerationRequest(SESSION, 2, docs, InductionFixtures.chunking(), "mil-std");
+        return new GenerationRequest(SESSION, 2, docs, InductionFixtures.chunking(), "mil-std", "name: mil-std\n");
     }
 
     @Test

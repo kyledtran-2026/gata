@@ -24,9 +24,14 @@ public class ProfileScoring {
         return new PatternConventions(ProfileParser.parse(tree));
     }
 
+    /** One document built and measured: its structure, score and outline agreement. */
+    public ProfileEvaluation evaluate(ContentList list, DocumentConventions conventions) {
+        return ProfileEvaluation.of(list, conventions);
+    }
+
     /** One document's score and outline agreement. */
     public ExistingProposal.SampleScore score(ContentList list, DocumentConventions conventions) {
-        ProfileEvaluation evaluation = ProfileEvaluation.of(list, conventions);
+        ProfileEvaluation evaluation = evaluate(list, conventions);
         return new ExistingProposal.SampleScore(evaluation.score().score(), evaluation.agreement().overall());
     }
 
