@@ -58,7 +58,8 @@ public record LearningProperties(
         @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.1") double agreementTolerance,
         @NotNull @DefaultValue("DETERMINISTIC") ProposalMethod defaultMethod,
         @Valid @DefaultValue Induction induction,
-        @Valid @DefaultValue Llm llm) {
+        @Valid @DefaultValue Llm llm,
+        @Valid @DefaultValue Fit fit) {
 
     /**
      * Deterministic induction (stage 6).
@@ -88,9 +89,25 @@ public record LearningProperties(
                       @Positive @DefaultValue("8192") int maxTokens) {
     }
 
+    /**
+     * The fit report of a project in ACTIVE mode (stage 9).
+     *
+     * @param weakScore    a document whose run scored below this fits its profile weakly; the score
+     *                     below which recommendations say no profile fits well
+     * @param window       the most recent scored documents the suggestion looks at
+     * @param suggestShare a learning session is suggested when more than this share of the window fits weakly
+     * @param minDocuments a window with fewer scored documents suggests nothing: a few weak ones are not a trend
+     */
+    public record Fit(@DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.5") double weakScore,
+                      @Positive @DefaultValue("50") int window,
+                      @DecimalMin("0.0") @DecimalMax("1.0") @DefaultValue("0.2") double suggestShare,
+                      @Positive @DefaultValue("10") int minDocuments) {
+    }
+
     public LearningProperties {
         induction = induction == null ? new Induction(0.02, 300, 8) : induction;
         llm = llm == null ? new Llm(3, 2, 150, 8192) : llm;
+        fit = fit == null ? new Fit(0.5, 50, 0.2, 10) : fit;
         if (heartbeatInterval.multipliedBy(2).compareTo(leaseDuration) > 0) {
             throw new IllegalArgumentException("gata.learning.heartbeat-interval must be at most half of lease-duration, "
                     + "or leases expire between heartbeats");

@@ -380,6 +380,27 @@ public class RunRepository {
                 .update() == 1;
     }
 
+    /**
+     * Records how well the run's extraction profile fits its document, as step 400 measured the
+     * structure it chunked, so a project's fit is reported from its runs without building documents
+     * again ({@code GET /projects/{projectId}/extraction-fit}).
+     *
+     * @param score     ProfileScore, 0 to 1
+     * @param agreement OutlineAgreement.overall(), 0 to 1; null when the document has nothing to measure it against
+     */
+    public boolean setExtractionFit(UUID runId, String workerId, double score, @Nullable Double agreement) {
+        return jdbc.sql("""
+                        UPDATE gata_ingestion_runs
+                        SET extraction_score = :score, extraction_agreement = :agreement
+                        WHERE id = :runId AND locked_by = :workerId AND step_status = 'RUNNING'
+                        """)
+                .param("runId", runId)
+                .param("workerId", workerId)
+                .param("score", score)
+                .param("agreement", agreement, Types.DOUBLE)
+                .update() == 1;
+    }
+
     /** Everything a step needs, read after the claim. */
     public Optional<RunContext> loadContext(UUID runId, String workerId, BooleanSupplier leaseHeld) {
         return jdbc.sql("""

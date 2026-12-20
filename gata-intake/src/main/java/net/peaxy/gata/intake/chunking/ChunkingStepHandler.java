@@ -9,6 +9,8 @@ import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.intake.embedding.token.HuggingFaceTokenCounter;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
+import net.peaxy.gata.intake.extraction.profile.OutlineAgreement;
+import net.peaxy.gata.intake.extraction.profile.ProfileScore;
 import net.peaxy.gata.intake.extraction.structure.Diagnostic;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
 import net.peaxy.gata.intake.extraction.structure.StructureBuilder;
@@ -20,6 +22,7 @@ import net.peaxy.gata.intake.ingestion.worker.RunRepository;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import net.peaxy.gata.intake.mineru.content.ContentListException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -53,8 +56,14 @@ import net.peaxy.gata.intake.ingestion.step.Step;
  * profile's chunking rules, capped by the embedding model's input limit, and tokens are counted
  * with the model's own tokenizer.
  *
+ * <p><b>Fit.</b> The structure chunked is measured as recommendations and learning sessions measure
+ * a profile ({@link ProfileScore}, {@link OutlineAgreement}), and the measures are recorded on the
+ * run, so a project's fit is reported from its runs and a drop in fit can suggest a learning
+ * session (claude/extraction-learning-plan.md, stage 9). Recording is best effort: the fit is a
+ * report, not a result of the step, and a lost lease is caught by the check that follows it.
+ *
  * <p>An uploaded image (png, jpg) has no MinerU output: its step 300 description becomes its chunk
- * ({@link #uploadedImage}).
+ * ({@link #uploadedImage}). It has no structure, so no fit is recorded.
  *
  * <p>No model is called, so every attempt rebuilds all of the run's chunks. A missing or unreadable
  * content list fails the step (step 200 or 210 finished, retrying changes nothing); an object store
@@ -130,6 +139,8 @@ public class ChunkingStepHandler implements StepHandler {
         String documentLine = documentLine(doc, ctx.originalFilename());
 
         List<ChunkDraft> drafts = Chunker.chunk(doc, documentLine, sources.load(ctx.runId()), settings, tokens);
+        Fit fit = fit(doc, list.pages().size());
+        runs.setExtractionFit(ctx.runId(), ctx.workerId(), fit.score(), fit.agreement());
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
         }
@@ -150,12 +161,39 @@ public class ChunkingStepHandler implements StepHandler {
         // The settings the text was cleaned with: chunk text depends on them, and the chunker version does not say.
         details.put("textNormalization", StringCleaner.normalization());
         details.put("profile", resolved.profile().name() + " v" + resolved.profile().version());
+        details.put("extractionScore", round(fit.score()));
+        details.put("extractionAgreement", fit.agreement() == null ? null : round(fit.agreement()));
         details.put("chunker", Chunker.VERSION);
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), split words {}, profile {}", ctx.runId(), stored,
-                details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"), details.get("tokensAvg"),
-                details.get("splitWords"), details.get("profile"));
+        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), split words {}, profile {} (score {}, agreement {})",
+                ctx.runId(), stored, details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"),
+                details.get("tokensAvg"), details.get("splitWords"), details.get("profile"),
+                details.get("extractionScore"), details.get("extractionAgreement"));
         return StepResult.done(details);
+    }
+
+    /**
+     * How well the profile structured the document.
+     *
+     * @param agreement null when the document has neither page labels nor contents to measure against
+     */
+    record Fit(double score, @Nullable Double agreement) {
+    }
+
+    /**
+     * The structure chunked, measured as {@code ProfileEvaluation} measures one: the score with its
+     * penalty for numbers that did not fit their chapter, and the outline agreement.
+     */
+    static Fit fit(StructuredDocument doc, int pages) {
+        long outOfSequence = doc.diagnostics().stream()
+                .filter(d -> d.code() == Diagnostic.Code.NUMBERING_OUT_OF_SEQUENCE)
+                .count();
+        return new Fit(ProfileScore.of(doc, pages, outOfSequence).score(), OutlineAgreement.of(doc).overall());
+    }
+
+    /** Three decimals, enough to compare runs and short in the step's details. */
+    static double round(double v) {
+        return Math.round(v * 1000) / 1000.0;
     }
 
     /**

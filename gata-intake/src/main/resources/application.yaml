@@ -349,6 +349,14 @@ gata:
       max-repairs: 2
       heading-samples: 150
       max-tokens: ${LLM_LEARNING_MAX_TOKENS:8192}
+    fit:
+      # A document whose run scored below weak-score fits its profile weakly. A learning session is
+      # suggested when more than suggest-share of the last window scored documents fit weakly, and
+      # the window holds at least min-documents.
+      weak-score: 0.5
+      window: 50
+      suggest-share: 0.2
+      min-documents: 10
 
   search:
     # HNSW candidates walked per query; raise for recall, lower for speed. pgvector allows 1-1000.
