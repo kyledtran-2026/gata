@@ -79,6 +79,7 @@ public class JdbcTenantResolver implements TenantResolver {
                     gata_source_syncs y
                     JOIN gata_sources s ON s.id = y.source_id""", "s.project_id", "y.id");
             case RELEASE -> PROJECT_OWNED.formatted("gata_releases x", "x.project_id", "x.id");
+            case LEARNING_SESSION -> PROJECT_OWNED.formatted("gata_learning_sessions x", "x.project_id", "x.id");
             case EXTRACTION_PROFILE -> CUSTOMER_OR_SHARED.formatted("gata_extraction_profiles");
             case QUESTION_PROFILE -> CUSTOMER_OR_SHARED.formatted("gata_question_profiles");
             case API_KEY -> """

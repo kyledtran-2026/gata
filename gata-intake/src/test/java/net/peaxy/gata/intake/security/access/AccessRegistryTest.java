@@ -14,6 +14,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -37,8 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>exactly one of {@link Access}, {@link PlatformOnly}, {@link Unscoped};</li>
  *   <li>{@code @Access.param} is a path variable of every path the handler maps;</li>
- *   <li>the path segment before that variable names the resource type ({@code /runs/{runId}},
- *       {@code /releases/{id}}), which catches an annotation copied with the wrong type;</li>
+ *   <li>the path segment before that variable is the type's {@link ResourceType#collection()}
+ *       ({@code /runs/{runId}}, {@code /releases/{id}}), which catches an annotation copied with the
+ *       wrong type;</li>
  *   <li>{@code @Unscoped.reason} is not blank.</li>
  * </ul>
  */
@@ -48,6 +50,8 @@ class AccessRegistryTest {
     private static final String SYNC_API = "/api/v1/sync/";
     /** {name} or {name:regex}. */
     private static final Pattern VARIABLE = Pattern.compile("\\{([^}:]+)(?::[^}]*)?}");
+    /** A path segment as the API writes collections: lower case words joined by hyphens. */
+    private static final Pattern COLLECTION = Pattern.compile("[a-z]+(?:-[a-z]+)*");
 
     /** Guards against a scan that silently finds nothing (a moved package, a changed annotation). */
     private static final int MIN_CONTROLLERS = 25;
@@ -85,6 +89,17 @@ class AccessRegistryTest {
             }
         }
         assertTrue(problems.isEmpty(), () -> String.join("\n", problems));
+    }
+
+    @Test
+    void everyResourceTypeHasItsOwnWellFormedCollection() {
+        // Two types sharing a collection would let an annotation with either type pass for both.
+        Set<String> seen = new HashSet<>();
+        for (ResourceType type : ResourceType.values()) {
+            assertTrue(COLLECTION.matcher(type.collection()).matches(),
+                    () -> type + " has collection '" + type.collection() + "'; use lower case words joined by hyphens");
+            assertTrue(seen.add(type.collection()), () -> type + " repeats the collection '" + type.collection() + "'");
+        }
     }
 
     /** Handlers with every kind of mistake. Not a @RestController, so the scan above never sees it. */
@@ -166,7 +181,7 @@ class AccessRegistryTest {
                     continue;
                 }
                 String before = segmentBefore(path, access.param());
-                String expected = collection(access.type());
+                String expected = access.type().collection();
                 if (!expected.equals(before)) {
                     problems.add(h.name() + ": @Access type " + access.type() + " expects {" + access.param()
                             + "} after /" + expected + "/, but it follows /" + before + "/ in " + path);
@@ -174,24 +189,6 @@ class AccessRegistryTest {
             }
         }
         return problems;
-    }
-
-    /** The path segment that names each type's collection. Exhaustive, so a new type needs an entry. */
-    static String collection(ResourceType type) {
-        return switch (type) {
-            case CUSTOMER -> "customers";
-            case PROJECT -> "projects";
-            case DOCUMENT -> "documents";
-            case RUN -> "runs";
-            case CHUNK -> "chunks";
-            case IMAGE -> "images";
-            case SOURCE -> "sources";
-            case SYNC -> "syncs";
-            case RELEASE -> "releases";
-            case EXTRACTION_PROFILE -> "extraction-profiles";
-            case QUESTION_PROFILE -> "question-profiles";
-            case API_KEY -> "api-keys";
-        };
     }
 
     private static int ruleCount(Method m) {

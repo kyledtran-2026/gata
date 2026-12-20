@@ -9,7 +9,7 @@
 
 DROP VIEW IF EXISTS gata_llm_failure_facts, gata_step_result_facts, gata_item_facts, gata_attempt_facts, gata_run_facts, gata_chunk_images,
     gata_chunk_reference_targets, gata_run_status, gata_step_progress, gata_run_times, gata_run_step_times,
-    v_gata_ingestion_details CASCADE;
+    v_gata_ingestion_details, v_gata_learning_sessions CASCADE;
 DROP FUNCTION IF EXISTS gata_error_signature(TEXT) CASCADE;
 
 -- ---------------------------------------------------------------------------
@@ -822,3 +822,73 @@ COMMENT ON COLUMN gata_llm_failure_facts.kind IS
     'TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, or TIMED_OUT.';
 COMMENT ON COLUMN gata_llm_failure_facts.completion_tokens IS
     'Tokens the server reported for the failed call; NULL when nothing came back.';
+
+-- ---------------------------------------------------------------------------
+-- Learning sessions
+-- ---------------------------------------------------------------------------
+
+-- A sample's state follows the same rule as LearningSessionRepository.samples, which the session API
+-- returns: EXCLUDED with a reason; FAILED when its run is gone or failed before parsing finished;
+-- PARSED once a parsing step is done (the run waits at the hold point or has gone further); WAITING
+-- otherwise. The parsing steps are found by code, so no step id is written here.
+CREATE VIEW v_gata_learning_sessions AS
+WITH parsing AS (
+    SELECT array_agg(id) AS steps, max(id) AS last_step
+    FROM gata_ingestion_steps
+    WHERE code IN ('parse_mineru', 'parse_authored')
+)
+SELECT ls.id                                                    AS session_id,
+       c.id                                                     AS customer_id,
+       c.name                                                   AS customer,
+       p.id                                                     AS project_id,
+       p.name                                                   AS project,
+       ls.kind,
+       ls.status,
+       ls.status IN ('COLLECTING', 'ANALYZING', 'PROPOSED')     AS is_open,
+       ls.method,
+       count(x.document_id)                                     AS samples,
+       count(*) FILTER (WHERE x.state = 'WAITING')              AS waiting,
+       count(*) FILTER (WHERE x.state = 'PARSED')               AS parsed,
+       count(*) FILTER (WHERE x.state = 'FAILED')               AS failed,
+       count(*) FILTER (WHERE x.state = 'EXCLUDED')             AS excluded,
+       ls.error,
+       ls.created,
+       ls.analyzed_at,
+       ls.closed_at
+FROM gata_learning_sessions ls
+JOIN gata_projects p ON p.id = ls.project_id
+JOIN gata_customers c ON c.id = p.customer_id
+CROSS JOIN parsing
+LEFT JOIN LATERAL (
+    SELECT s.document_id,
+           CASE
+               WHEN s.excluded_reason IS NOT NULL THEN 'EXCLUDED'
+               WHEN r.id IS NULL THEN 'FAILED'
+               WHEN r.current_step > parsing.last_step
+                    OR (r.current_step = ANY (parsing.steps) AND r.step_status = 'DONE') THEN 'PARSED'
+               WHEN r.step_status = 'FAILED' THEN 'FAILED'
+               ELSE 'WAITING'
+           END AS state
+    FROM gata_learning_samples s
+    LEFT JOIN gata_ingestion_runs r ON r.id = s.run_id
+    WHERE s.session_id = ls.id
+) x ON true
+WHERE c.deleted_at IS NULL
+  AND p.deleted_at IS NULL
+GROUP BY ls.id, c.id, c.name, p.id, p.name, ls.kind, ls.status, ls.method, ls.error, ls.created, ls.analyzed_at,
+         ls.closed_at;
+
+COMMENT ON VIEW v_gata_learning_sessions IS
+    'One row per learning session of a live customer and project, with how many of its samples are waiting for parsing, parsed, failed, or excluded. Read open sessions with WHERE is_open.';
+COMMENT ON COLUMN v_gata_learning_sessions.is_open IS
+    'True while the session owns the project''s hold point (COLLECTING, ANALYZING, PROPOSED): the project is in LEARNING mode.';
+COMMENT ON COLUMN v_gata_learning_sessions.samples IS
+    'Documents in the session, excluded ones included.';
+COMMENT ON COLUMN v_gata_learning_sessions.waiting IS
+    'Samples whose run has not finished parsing.';
+COMMENT ON COLUMN v_gata_learning_sessions.parsed IS
+    'Samples whose parsing step is done; these can be analyzed.';
+COMMENT ON COLUMN v_gata_learning_sessions.failed IS
+    'Samples whose run failed before parsing finished, or whose run was deleted.';
+COMMENT ON COLUMN v_gata_learning_sessions.excluded IS
+    'Samples left out of analysis: images, documents without structure, parse failures found by analysis, and those excluded by a person.';

@@ -15,6 +15,7 @@ import net.peaxy.gata.intake.ingestion.model.UploadResult;
 import net.peaxy.gata.intake.ingestion.model.VersionRow;
 import net.peaxy.gata.intake.ingestion.step.Step;
 import net.peaxy.gata.intake.ingestion.worker.RunQueue;
+import net.peaxy.gata.intake.learning.LearningSessionRepository;
 import net.peaxy.gata.intake.objectstore.ObjectKeys;
 import net.peaxy.gata.intake.objectstore.ObjectStoreProperties;
 import net.peaxy.gata.intake.objectstore.ObjectStoreService;
@@ -66,15 +67,18 @@ public class IngestionService {
     private final TransactionTemplate tx;
     private final JsonMapper json;
     private final RunQueue queue;
+    private final LearningSessionRepository learning;
 
     public IngestionService(IngestionRepository repository, ObjectStoreService store, ObjectStoreProperties storeProps,
-                            PlatformTransactionManager transactionManager, JsonMapper json, RunQueue queue) {
+                            PlatformTransactionManager transactionManager, JsonMapper json, RunQueue queue,
+                            LearningSessionRepository learning) {
         this.repository = repository;
         this.store = store;
         this.storeProps = storeProps;
         this.tx = new TransactionTemplate(transactionManager);
         this.json = json;
         this.queue = queue;
+        this.learning = learning;
     }
 
     /**
@@ -113,7 +117,9 @@ public class IngestionService {
      *   <li>Open the content, check its detected type, and stream it to a staging key, computing
      *       SHA-256 on the way.</li>
      *   <li>In one transaction: find or create the document and lock it, apply the rules, copy the
-     *       staged file to its version key, insert the version and run, and record the source fields.</li>
+     *       staged file to its version key, insert the version and run, make the document a sample
+     *       of the project's open learning session when a run was created, and record the source
+     *       fields.</li>
      *   <li>Delete the staged file.</li>
      * </ol>
      *
@@ -292,11 +298,20 @@ public class IngestionService {
         return restored ? withRestored(result) : result;
     }
 
+    /**
+     * Inserts the run, and makes the document a sample of the project's open learning session. The
+     * run copied the session's hold point, so it stops after parsing; a document that already was a
+     * sample is pointed at this run, keeping a person's exclusion.
+     */
     private UploadResult newRun(ProjectRef project, DocumentRow document, VersionRow version, int runNo, String ext,
                                 UploadAction action) {
         String prefix = ObjectKeys.runPrefix(project.customerObjectName(), project.projectObjectName(),
                 document.objectName(), version.versionNo(), runNo);
         RunRow run = repository.insertRun(version.id(), runNo, ext, prefix);
+        learning.findOpen(project.projectId()).ifPresent(session -> {
+            learning.addSample(session.id(), document.id(), false);
+            LOG.info("Document {} is a sample of learning session {}", document.id(), session.id());
+        });
         return result(action, document, version, run.id(), run.runNo(), run.currentStep(), run.stepStatus(), false);
     }
 
