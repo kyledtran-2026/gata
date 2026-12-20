@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -141,7 +142,8 @@ public class LearningSessionService {
         if (requested.isEmpty()) {
             throw new LearningException.Invalid("documentIds must name at least one document");
         }
-        if (requested.contains(null)) {
+        // Not requested.contains(null): immutable lists throw on a null query.
+        if (requested.stream().anyMatch(Objects::isNull)) {
             throw new LearningException.Invalid("documentIds must not contain null");
         }
         List<UUID> ids = List.copyOf(new LinkedHashSet<>(requested));

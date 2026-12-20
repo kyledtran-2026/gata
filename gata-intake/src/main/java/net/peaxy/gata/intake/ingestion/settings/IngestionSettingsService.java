@@ -208,7 +208,8 @@ public class IngestionSettingsService {
      */
     public List<UUID> checkedCandidates(UUID customerId, @Nullable List<UUID> requested) {
         List<UUID> ids = requested == null ? List.of() : requested;
-        if (ids.contains(null)) { // List.copyOf below would throw a NullPointerException, a 500
+        // Not ids.contains(null): List.of(), used for a missing list, throws on a null query.
+        if (ids.stream().anyMatch(Objects::isNull)) { // List.copyOf below would throw a NullPointerException, a 500
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "candidateProfileIds must not contain null");
         }
         List<UUID> candidates = List.copyOf(new LinkedHashSet<>(ids));
