@@ -18,7 +18,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
 
 /**
@@ -26,11 +28,12 @@ import java.util.function.ToDoubleFunction;
  * profile makes of one document.
  *
  * <p>Every profile the customer may use (built-in and the customer's own, newest versions) is run
- * on every sample and scored with {@link ProfileScore}, whether or not it is among the project's
- * candidates, because the ranking is how a person decides which profiles to make candidates. Samples count equally, because the question
- * is which family the documents belong to, not which document is longest. The score ranks
- * candidates; the outlines in the preview are what a person checks before choosing, because a
- * score cannot see every structural mistake.
+ * on every sample and scored with {@link ProfileEvaluation}, whether or not it is among the project's
+ * candidates, because the ranking is how a person decides which profiles to make candidates. Samples
+ * count equally, because the question is which family the documents belong to, not which document
+ * is longest. The score ranks candidates; the outline agreement beside it shows whether the top
+ * levels match the documents' own page labels and contents, which the score cannot see; the
+ * outlines in the preview are what a person checks before choosing.
  *
  * <p>Work is CPU-bound and runs in the request: about half a second per document and profile, so
  * a sample of 10 documents and 3 profiles takes some 15 seconds.
@@ -60,24 +63,33 @@ public class ProfileRecommendationService {
     /**
      * A profile's mean measures over the sample, and its score per document.
      *
-     * @param projectCandidate the profile is one of the project's candidates
+     * @param projectCandidate   the profile is one of the project's candidates
+     * @param pageLabelAgreement mean over the samples with chapter-page labels; null when none has them
+     * @param contentsAgreement  mean over the samples with a table of contents; null when none has one
      */
     public record RankedProfile(ProfileSummary profile, boolean projectCandidate, double score, double numberedShare,
                                 double sequenceShare, double largestShare, double emptyShare,
+                                @Nullable Double pageLabelAgreement, @Nullable Double contentsAgreement,
                                 List<DocumentScore> documents) {
     }
 
-    public record DocumentScore(UUID documentId, String filename, double score, int sections, int numberedSections) {
+    /**
+     * @param pageLabelAgreement labelled pages whose chapter matches; null when the document has too few labels
+     * @param contentsAgreement  contents entries found as headings; null when the document has too few
+     */
+    public record DocumentScore(UUID documentId, String filename, double score, int sections, int numberedSections,
+                                @Nullable Double pageLabelAgreement, @Nullable Double contentsAgreement) {
     }
 
     /**
-     * What a profile makes of one document: its score, its section outline, and diagnostics.
+     * What a profile makes of one document: its score, its outline agreement, its section outline,
+     * and diagnostics.
      *
      * @param source which rule chose the profile, as for the document's next run; null when the request named it
      */
     public record Preview(UUID documentId, String filename, ProfileSummary profile,
-                          ExtractionProfileResolver.@Nullable Source source, ProfileScore score, List<String> outline,
-                          List<String> diagnostics) {
+                          ExtractionProfileResolver.@Nullable Source source, ProfileScore score,
+                          OutlineAgreement agreement, List<String> outline, List<String> diagnostics) {
     }
 
     private final ExtractionProfileRepository repository;
@@ -118,10 +130,12 @@ public class ProfileRecommendationService {
             }
             sample.add(new SampleDocument(doc.documentId(), doc.filename()));
             for (ProfileRow c : candidates) {
-                ProfileScore s = ProfileEvaluation.of(list, profiles.conventions(c)).score();
+                ProfileEvaluation eval = ProfileEvaluation.of(list, profiles.conventions(c));
+                ProfileScore s = eval.score();
                 scores.get(c.id()).add(s);
                 perProfile.get(c.id()).add(new DocumentScore(doc.documentId(), doc.filename(), s.score(), s.sections(),
-                        s.numberedSections()));
+                        s.numberedSections(), share(eval.agreement().pageLabels()),
+                        share(eval.agreement().contents())));
             }
         }
         if (sample.isEmpty()) {
@@ -158,7 +172,7 @@ public class ProfileRecommendationService {
             source = resolved.source();
         }
         ProfileEvaluation eval = ProfileEvaluation.of(list, profiles.conventions(row));
-        return new Preview(documentId, doc.filename(), ProfileSummary.of(row), source, eval.score(),
+        return new Preview(documentId, doc.filename(), ProfileSummary.of(row), source, eval.score(), eval.agreement(),
                 outline(eval.document()),
                 eval.document().diagnostics().stream().map(d -> describe(eval.document(), d)).toList());
     }
@@ -170,11 +184,23 @@ public class ProfileRecommendationService {
         return new RankedProfile(profile, projectCandidate,
                 mean(scores, ProfileScore::score), mean(scores, ProfileScore::numberedShare),
                 mean(scores, ProfileScore::sequenceShare), mean(scores, ProfileScore::largestShare),
-                mean(scores, ProfileScore::emptyShare), List.copyOf(docs));
+                mean(scores, ProfileScore::emptyShare),
+                meanPresent(docs, DocumentScore::pageLabelAgreement), meanPresent(docs, DocumentScore::contentsAgreement),
+                List.copyOf(docs));
     }
 
     private static double mean(List<ProfileScore> scores, ToDoubleFunction<ProfileScore> f) {
         return scores.stream().mapToDouble(f).average().orElse(0);
+    }
+
+    /** Mean of the values present; null when no document has one, so "not measurable" is not shown as 0. */
+    private static @Nullable Double meanPresent(List<DocumentScore> docs, Function<DocumentScore, @Nullable Double> f) {
+        var values = docs.stream().map(f).filter(Objects::nonNull).mapToDouble(Double::doubleValue).summaryStatistics();
+        return values.getCount() == 0 ? null : values.getAverage();
+    }
+
+    private static @Nullable Double share(OutlineAgreement.@Nullable Measure measure) {
+        return measure == null ? null : measure.share();
     }
 
     private static List<String> notes(List<RankedProfile> ranked, boolean projectHasCandidates) {
