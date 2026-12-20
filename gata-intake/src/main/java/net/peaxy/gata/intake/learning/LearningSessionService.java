@@ -6,12 +6,17 @@ import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.Settings;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsService;
 import net.peaxy.gata.intake.ingestion.step.Step;
+import net.peaxy.gata.intake.learning.LearningSessionRepository.Placement;
+import net.peaxy.gata.intake.learning.LearningSessionRepository.ProposalRow;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -19,16 +24,18 @@ import java.util.UUID;
 
 /**
  * Learning sessions: a project's attempt to choose its extraction profiles from sample documents
- * (claude/extraction-learning-plan.md, stage 4).
+ * (claude/extraction-learning-plan.md, stages 4 and 5).
  *
  * <p>A session owns the project's hold point while it is open. Starting one sets the hold to
  * {@link Step#PARSE_MINERU}, so documents uploaded from then on stop after parsing; those uploads
  * become samples ({@code IngestionService} adds them), and parsed documents already in the project
- * can be added. Applying sets the chosen profiles as the project's candidates, clears the hold and
- * releases the held runs, which continue at their next step without parsing again. Cancelling
- * clears the hold and, unless asked not to, releases the runs too. Both happen in one transaction,
- * so the hold and the session cannot disagree. While a session is open,
- * {@link IngestionSettingsService} refuses to change the hold.
+ * can be added. Analyzing moves the session to ANALYZING, where {@link LearningJobRunner} picks it
+ * up, groups the samples and makes proposals; the session is then PROPOSED, and may be analyzed
+ * again after samples are added, excluded or moved between groups. Applying sets the chosen profiles
+ * as the project's candidates, clears the hold and releases the held runs, which continue at their
+ * next step without parsing again. Cancelling clears the hold and, unless asked not to, releases the
+ * runs too. Both happen in one transaction, so the hold and the session cannot disagree. While a
+ * session is open, {@link IngestionSettingsService} refuses to change the hold.
  *
  * <p>Session-changing calls lock the session row first, so two requests on one session run one
  * after the other and each sees the status the other left.
@@ -38,15 +45,26 @@ public class LearningSessionService {
 
     private static final Logger LOG = LoggerFactory.getLogger(LearningSessionService.class);
 
-    /** Used when a start names no method; the deterministic generator needs no model server. */
-    static final ProposalMethod DEFAULT_METHOD = ProposalMethod.DETERMINISTIC;
+    /** Analysis needs two parsed samples: one sample is a family of one, with nothing to compare. */
+    static final int MIN_PARSED_TO_ANALYZE = 2;
 
-    /** @param method how proposals are made; null for {@link #DEFAULT_METHOD} */
+    /** @param method how proposals are made; null for gata.learning.default-method */
     public record StartRequest(@Nullable ProposalMethod method) {
+    }
+
+    /** @param method how proposals are made this time; null for the session's method */
+    public record AnalyzeRequest(@Nullable ProposalMethod method) {
     }
 
     /** @param documentIds documents of the session's project */
     public record SamplesRequest(@Nullable List<UUID> documentIds) {
+    }
+
+    /**
+     * @param groupNo a group of the last analysis to join, or a number no group has to start one of
+     *                the sample's own; null to let analysis decide again
+     */
+    public record MoveRequest(@Nullable Integer groupNo) {
     }
 
     /** @param candidateProfileIds profile versions visible to the project's customer */
@@ -81,17 +99,44 @@ public class LearningSessionService {
     public record CloseResult(SessionView session, int runsReleased) {
     }
 
+    /**
+     * A proposal with its evidence.
+     *
+     * @param holdoutScore null when the group has no holdout (flag UNVALIDATED)
+     */
+    public record ProposalView(UUID id, int analysisNo, int groupNo, ProposalGenerator generator, ProposalStatus status,
+                               UUID baselineProfileId, double trainScore, @Nullable Double holdoutScore,
+                               double baselineTrainScore, @Nullable Double baselineHoldoutScore,
+                               @Nullable Double agreement, @Nullable Double baselineAgreement, List<ProposalFlag> flags,
+                               LearningReport.Evidence evidence, String generatorVersion, long durationMs,
+                               @Nullable UUID acceptedProfileId, Instant created) {
+    }
+
+    /**
+     * The last finished analysis: its report and proposals.
+     *
+     * @param report    null before the first analysis has finished
+     * @param proposals of the analysis the report describes
+     */
+    public record ReportView(LearningSession session, @Nullable LearningReport report, List<ProposalView> proposals) {
+    }
+
     private final LearningSessionRepository sessions;
     private final IngestionRepository ingestion;
     private final IngestionSettingsRepository settings;
     private final IngestionSettingsService settingsService;
+    private final LearningProperties props;
+    private final JsonMapper json;
 
     public LearningSessionService(LearningSessionRepository sessions, IngestionRepository ingestion,
-                                  IngestionSettingsRepository settings, IngestionSettingsService settingsService) {
+                                  IngestionSettingsRepository settings, IngestionSettingsService settingsService,
+                                  LearningProperties props, JsonMapper json) {
         this.sessions = sessions;
         this.ingestion = ingestion;
         this.settings = settings;
         this.settingsService = settingsService;
+        this.props = props;
+        this.json = json;
     }
 
     /**
@@ -103,7 +148,7 @@ public class LearningSessionService {
     @Transactional
     public SessionView start(UUID projectId, @Nullable StartRequest request) {
         project(projectId);
-        ProposalMethod method = request == null || request.method() == null ? DEFAULT_METHOD : request.method();
+        ProposalMethod method = request == null || request.method() == null ? props.defaultMethod() : request.method();
         UUID sessionId = sessions.insertOpen(projectId, LearningSessionKind.EXTRACTION_PROFILE, method)
                 .orElseThrow(() -> new LearningException.Conflict("Project " + projectId
                         + " already has an open learning session"
@@ -159,7 +204,8 @@ public class LearningSessionService {
 
     /**
      * Leaves a sample out of analysis. It stays in the session's record with the reason
-     * {@code EXCLUDED_BY_USER}; adding it again includes it.
+     * {@code EXCLUDED_BY_USER}; adding it again includes it. An analysis running meanwhile leaves the
+     * exclusion as it is.
      *
      * @throws LearningException.NotFound the document is not a sample of the session
      * @throws LearningException.Conflict the session is closed
@@ -176,9 +222,99 @@ public class LearningSessionService {
     }
 
     /**
+     * Starts an analysis: the session moves to ANALYZING and the job picks it up. Samples still
+     * parsing are left out and listed in the report.
+     *
+     * @throws LearningException.NotReady fewer than two samples are parsed
+     * @throws LearningException.Conflict the session is closed, or an analysis is running
+     */
+    @Transactional
+    public SessionView analyze(UUID sessionId, @Nullable AnalyzeRequest request) {
+        LearningSession session = requireOpen(lock(sessionId));
+        if (session.status() == LearningStatus.ANALYZING) {
+            throw new LearningException.Conflict("Learning session " + sessionId + " is already being analyzed");
+        }
+        SampleCounts counts = SampleCounts.of(sessions.samples(sessionId));
+        if (counts.parsed() < MIN_PARSED_TO_ANALYZE) {
+            throw new LearningException.NotReady("Learning session " + sessionId + " needs at least "
+                    + MIN_PARSED_TO_ANALYZE + " parsed samples to analyze; " + counts.parsed() + " parsed, "
+                    + counts.waiting() + " still parsing");
+        }
+        ProposalMethod method = request == null || request.method() == null ? session.method() : request.method();
+        int analysisNo = sessions.requestAnalysis(sessionId, session.status(), method)
+                .orElseThrow(() -> new IllegalStateException("Learning session " + sessionId + " left "
+                        + session.status() + " while locked"));
+        LOG.info("Learning session {}: analysis {} requested ({}, {} parsed samples)", sessionId, analysisNo, method,
+                counts.parsed());
+        return view(sessionId);
+    }
+
+    /**
+     * Fixes a sample's group for the next analysis, by pinning it. Groups are numbered again by
+     * every analysis, so a pin is a label of its own: the sample joins the group it is moved to by
+     * taking that group's pin, or a new pin that the group's samples take too. A number no group of
+     * the last analysis has starts a group of the sample's own; null removes the pin.
+     *
+     * @throws LearningException.Invalid  a group number below 1
+     * @throws LearningException.NotFound the document is not a sample of the session
+     * @throws LearningException.NotReady an analysis is running; move samples once it has finished
+     * @throws LearningException.Conflict the session is closed
+     */
+    @Transactional
+    public SessionView moveSample(UUID sessionId, UUID documentId, MoveRequest request) {
+        @Nullable Integer groupNo = request == null ? null : request.groupNo();
+        if (groupNo != null && groupNo < 1) {
+            throw new LearningException.Invalid("groupNo must be at least 1, or null to let analysis decide");
+        }
+        LearningSession session = requireOpen(lock(sessionId));
+        if (session.status() == LearningStatus.ANALYZING) {
+            throw new LearningException.NotReady("Learning session " + sessionId
+                    + " is being analyzed; move samples once the analysis has finished");
+        }
+        List<Placement> placements = sessions.placements(sessionId);
+        if (placements.stream().noneMatch(p -> p.documentId().equals(documentId))) {
+            throw new LearningException.NotFound("Document " + documentId + " is not a sample of learning session "
+                    + sessionId);
+        }
+        if (groupNo == null) {
+            sessions.pin(sessionId, List.of(documentId), null);
+            LOG.info("Learning session {}: sample {} unpinned", sessionId, documentId);
+            return view(sessionId);
+        }
+        List<Placement> members = placements.stream()
+                .filter(p -> groupNo.equals(p.groupNo()) && !p.documentId().equals(documentId))
+                .toList();
+        int pin = members.stream().map(Placement::pinNo).filter(Objects::nonNull).findFirst()
+                .orElseGet(() -> placements.stream().map(Placement::pinNo).filter(Objects::nonNull)
+                        .mapToInt(Integer::intValue).max().orElse(0) + 1);
+        List<UUID> pinned = new ArrayList<>();
+        pinned.add(documentId);
+        // The group's unpinned samples take the pin too, so the group holds together around the sample.
+        members.stream().filter(p -> p.pinNo() == null).map(Placement::documentId).forEach(pinned::add);
+        sessions.pin(sessionId, pinned, pin);
+        LOG.info("Learning session {}: sample {} moved to group {} (pin {}, {} samples pinned)", sessionId, documentId,
+                groupNo, pin, pinned.size());
+        return view(sessionId);
+    }
+
+    /** The report and proposals of the session's last finished analysis. */
+    @Transactional(readOnly = true)
+    public ReportView report(UUID sessionId) {
+        LearningSession session = sessions.find(sessionId)
+                .orElseThrow(() -> LearningException.NotFound.session(sessionId));
+        LearningReport report = sessions.report(sessionId)
+                .map(text -> json.readValue(text, LearningReport.class))
+                .orElse(null);
+        List<ProposalView> proposals = report == null ? List.of()
+                : sessions.proposals(sessionId, report.analysisNo()).stream().map(this::view).toList();
+        return new ReportView(session, report, proposals);
+    }
+
+    /**
      * Ends the session without choosing profiles and clears the hold. With {@code release} the held
      * runs continue with the candidates the project already has; without it they stay held until
      * released by hand ({@code POST /projects/{id}/ingestion/release}), while new uploads no longer stop.
+     * An analysis running meanwhile stops at its next heartbeat and writes nothing.
      *
      * @throws LearningException.Conflict the session is closed
      */
@@ -196,7 +332,7 @@ public class LearningSessionService {
      * Sets the given profiles as the project's candidates, clears the hold, releases every held run,
      * and closes the session as APPLIED. The candidates are checked as the settings PUT checks them:
      * visible to the customer, at most {@link IngestionSettingsService#MAX_CANDIDATES}, duplicates
-     * ignored.
+     * ignored. The session's report stays as the record of what the choice was made from.
      *
      * @throws LearningException.Invalid  no candidate profiles
      * @throws LearningException.NotReady an analysis is running
@@ -255,5 +391,12 @@ public class LearningSessionService {
                 .orElseThrow(() -> LearningException.NotFound.session(sessionId));
         List<LearningSample> samples = sessions.samples(sessionId);
         return new SessionView(session, SampleCounts.of(samples), samples);
+    }
+
+    private ProposalView view(ProposalRow p) {
+        return new ProposalView(p.id(), p.analysisNo(), p.groupNo(), p.generator(), p.status(), p.baselineProfileId(),
+                p.trainScore(), p.holdoutScore(), p.baselineTrainScore(), p.baselineHoldoutScore(), p.agreement(),
+                p.baselineAgreement(), p.flags(), json.readValue(p.evidence(), LearningReport.Evidence.class),
+                p.generatorVersion(), p.durationMs(), p.acceptedProfileId(), p.created());
     }
 }

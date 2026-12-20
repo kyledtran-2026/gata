@@ -118,6 +118,33 @@ class SampleGrouperTest {
     }
 
     @Test
+    void aSmallGroupOfAnotherFamilyIsKeptEvenWhenNear() {
+        // Two profiles only: a lone appendix comes within the small-group distance of the main
+        // volumes, but its best profile is another, so it is another family.
+        Map<UUID, Double> mainScores = new LinkedHashMap<>();
+        mainScores.put(GENERIC, 0.45);
+        mainScores.put(MIL_STD, 0.80);
+        Map<UUID, Double> appendixScores = new LinkedHashMap<>();
+        appendixScores.put(GENERIC, 0.78);
+        appendixScores.put(MIL_STD, 0.40);
+        List<Candidate> mains = List.of(
+                SampleFeatures.candidate(id(), mainScores, true, true, 3, null),
+                SampleFeatures.candidate(id(), mainScores, true, true, 3, null),
+                SampleFeatures.candidate(id(), mainScores, true, true, 3, null));
+        Candidate appendix = SampleFeatures.candidate(id(), appendixScores, true, true, 2, null);
+        List<Candidate> all = new ArrayList<>(mains);
+        all.add(appendix);
+        assertTrue(SampleGrouper.distance(mains.getFirst().features(), appendix.features()) < SETTINGS.smallGroupDistance(),
+                "near enough by distance alone");
+
+        Grouping grouping = SampleGrouper.group(all, SETTINGS);
+
+        assertEquals(2, grouping.groups().size());
+        assertEquals(List.of(appendix.documentId()), grouping.groups().get(1).documents());
+        assertTrue(grouping.groups().get(1).small());
+    }
+
+    @Test
     void aSmallGroupFarFromEveryOtherIsKeptAndFlagged() {
         Candidate alone = sample(0.05, 0.05, 0.90, 4.0, null);
         Grouping grouping = SampleGrouper.group(List.of(main(), main(), main(), alone), SETTINGS);

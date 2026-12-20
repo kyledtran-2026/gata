@@ -6,16 +6,23 @@ import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsRepository.Settings;
 import net.peaxy.gata.intake.ingestion.settings.IngestionSettingsService;
 import net.peaxy.gata.intake.ingestion.step.Step;
+import net.peaxy.gata.intake.learning.LearningSessionRepository.Placement;
+import net.peaxy.gata.intake.learning.LearningSessionRepository.ProposalRow;
+import net.peaxy.gata.intake.learning.LearningSessionService.AnalyzeRequest;
 import net.peaxy.gata.intake.learning.LearningSessionService.ApplyRequest;
 import net.peaxy.gata.intake.learning.LearningSessionService.CloseResult;
+import net.peaxy.gata.intake.learning.LearningSessionService.MoveRequest;
+import net.peaxy.gata.intake.learning.LearningSessionService.ReportView;
 import net.peaxy.gata.intake.learning.LearningSessionService.SampleCounts;
 import net.peaxy.gata.intake.learning.LearningSessionService.SamplesRequest;
 import net.peaxy.gata.intake.learning.LearningSessionService.SessionView;
 import net.peaxy.gata.intake.learning.LearningSessionService.StartRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -34,8 +41,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * The session owns the hold: set at start, cleared at apply and cancel, and a closed session
- * refuses changes. The SQL behind the repository (the open-session index, sample states) was run
- * against Postgres when V1_12 was written.
+ * refuses changes. An analysis needs two parsed samples; moving a sample pins it with its new group.
+ * The SQL behind the repository was run against Postgres when V1_12 and V1_13 were written.
  */
 class LearningSessionServiceTest {
 
@@ -43,6 +50,7 @@ class LearningSessionServiceTest {
     private static final UUID CUSTOMER = UUID.randomUUID();
     private static final UUID SESSION = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-19T12:00:00Z");
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private LearningSessionRepository sessions;
     private IngestionRepository ingestion;
@@ -56,7 +64,8 @@ class LearningSessionServiceTest {
         ingestion = mock(IngestionRepository.class);
         settings = mock(IngestionSettingsRepository.class);
         settingsService = mock(IngestionSettingsService.class);
-        service = new LearningSessionService(sessions, ingestion, settings, settingsService);
+        service = new LearningSessionService(sessions, ingestion, settings, settingsService,
+                LearningTestProperties.defaults(), JSON);
         when(ingestion.findActiveProject(PROJECT))
                 .thenReturn(Optional.of(new ProjectRef(PROJECT, CUSTOMER, "customer", "project")));
         when(sessions.samples(SESSION)).thenReturn(List.of());
@@ -254,8 +263,172 @@ class LearningSessionServiceTest {
         assertThatThrownBy(() -> service.cancel(unknown, true)).isInstanceOf(LearningException.NotFound.class);
     }
 
+    // ---------------------------------------------------------------- analysis
+
+    private void parsedSamples(int parsed, int waiting) {
+        List<LearningSample> samples = new ArrayList<>();
+        for (int i = 0; i < parsed; i++) {
+            samples.add(sample(SampleState.PARSED));
+        }
+        for (int i = 0; i < waiting; i++) {
+            samples.add(sample(SampleState.WAITING));
+        }
+        when(sessions.samples(SESSION)).thenReturn(samples);
+    }
+
+    @Test
+    void anAnalysisNeedsTwoParsedSamples() {
+        sessionIs(LearningStatus.COLLECTING);
+        parsedSamples(1, 3);
+
+        assertThatThrownBy(() -> service.analyze(SESSION, null))
+                .isInstanceOf(LearningException.NotReady.class)
+                .hasMessageContaining("1 parsed, 3 still parsing");
+        verify(sessions, never()).requestAnalysis(any(), any(), any());
+    }
+
+    @Test
+    void anAnalysisUsesTheSessionsMethodUnlessTheRequestNamesOne() {
+        sessionIs(LearningStatus.COLLECTING);
+        parsedSamples(2, 0);
+        when(sessions.requestAnalysis(eq(SESSION), eq(LearningStatus.COLLECTING), any())).thenReturn(Optional.of(1));
+
+        service.analyze(SESSION, null);
+        service.analyze(SESSION, new AnalyzeRequest(ProposalMethod.LLM));
+
+        verify(sessions).requestAnalysis(SESSION, LearningStatus.COLLECTING, ProposalMethod.DETERMINISTIC);
+        verify(sessions).requestAnalysis(SESSION, LearningStatus.COLLECTING, ProposalMethod.LLM);
+    }
+
+    @Test
+    void aProposedSessionMayBeAnalyzedAgain() {
+        sessionIs(LearningStatus.PROPOSED);
+        parsedSamples(3, 0);
+        when(sessions.requestAnalysis(SESSION, LearningStatus.PROPOSED, ProposalMethod.DETERMINISTIC))
+                .thenReturn(Optional.of(2));
+
+        service.analyze(SESSION, null);
+
+        verify(sessions).requestAnalysis(SESSION, LearningStatus.PROPOSED, ProposalMethod.DETERMINISTIC);
+    }
+
+    @Test
+    void aSecondAnalysisWhileOneRunsIsAConflict() {
+        sessionIs(LearningStatus.ANALYZING);
+        parsedSamples(5, 0);
+
+        assertThatThrownBy(() -> service.analyze(SESSION, null)).isInstanceOf(LearningException.Conflict.class);
+        verify(sessions, never()).requestAnalysis(any(), any(), any());
+    }
+
+    // ---------------------------------------------------------------- moving samples
+
+    private static final UUID MOVED = UUID.nameUUIDFromBytes("moved".getBytes());
+    private static final UUID A = UUID.nameUUIDFromBytes("a".getBytes());
+    private static final UUID B = UUID.nameUUIDFromBytes("b".getBytes());
+    private static final UUID C = UUID.nameUUIDFromBytes("c".getBytes());
+
+    @Test
+    void aMovedSampleTakesItsNewGroupsPinAndTheGroupHoldsTogether() {
+        sessionIs(LearningStatus.PROPOSED);
+        when(sessions.placements(SESSION)).thenReturn(List.of(new Placement(MOVED, 2, null),
+                new Placement(A, 1, null), new Placement(B, 1, 3), new Placement(C, 1, null)));
+
+        service.moveSample(SESSION, MOVED, new MoveRequest(1));
+
+        verify(sessions).pin(SESSION, List.of(MOVED, A, C), 3);
+    }
+
+    @Test
+    void aGroupWithoutAPinGetsAFreshOne() {
+        sessionIs(LearningStatus.PROPOSED);
+        when(sessions.placements(SESSION)).thenReturn(List.of(new Placement(MOVED, 1, null),
+                new Placement(A, 2, null), new Placement(B, 3, 4)));
+
+        service.moveSample(SESSION, MOVED, new MoveRequest(2));
+
+        verify(sessions).pin(SESSION, List.of(MOVED, A), 5);
+    }
+
+    @Test
+    void aNumberNoGroupHasStartsTheSamplesOwnGroup() {
+        sessionIs(LearningStatus.PROPOSED);
+        when(sessions.placements(SESSION)).thenReturn(List.of(new Placement(MOVED, 1, null), new Placement(A, 1, 2)));
+
+        service.moveSample(SESSION, MOVED, new MoveRequest(9));
+
+        verify(sessions).pin(SESSION, List.of(MOVED), 3);
+    }
+
+    @Test
+    void nullLetsAnalysisDecideAgain() {
+        sessionIs(LearningStatus.COLLECTING);
+        when(sessions.placements(SESSION)).thenReturn(List.of(new Placement(MOVED, 1, 2)));
+
+        service.moveSample(SESSION, MOVED, new MoveRequest(null));
+
+        verify(sessions).pin(SESSION, List.of(MOVED), null);
+    }
+
+    @Test
+    void movesAreRefusedWhenTheyCannotApply() {
+        sessionIs(LearningStatus.PROPOSED);
+        when(sessions.placements(SESSION)).thenReturn(List.of(new Placement(A, 1, null)));
+
+        assertThatThrownBy(() -> service.moveSample(SESSION, MOVED, new MoveRequest(1)))
+                .isInstanceOf(LearningException.NotFound.class);
+        assertThatThrownBy(() -> service.moveSample(SESSION, A, new MoveRequest(0)))
+                .isInstanceOf(LearningException.Invalid.class);
+
+        sessionIs(LearningStatus.ANALYZING);
+        assertThatThrownBy(() -> service.moveSample(SESSION, A, new MoveRequest(1)))
+                .isInstanceOf(LearningException.NotReady.class);
+        verify(sessions, never()).pin(any(), anyList(), any());
+    }
+
+    // ---------------------------------------------------------------- report
+
+    @Test
+    void beforeTheFirstAnalysisTheReportIsEmpty() {
+        sessionIs(LearningStatus.COLLECTING);
+        when(sessions.report(SESSION)).thenReturn(Optional.empty());
+
+        ReportView view = service.report(SESSION);
+
+        assertThat(view.report()).isNull();
+        assertThat(view.proposals()).isEmpty();
+    }
+
+    @Test
+    void theReportAndItsProposalsReadBackFromStoredJson() {
+        sessionIs(LearningStatus.PROPOSED);
+        UUID profile = UUID.randomUUID();
+        LearningReport report = new LearningReport(3, ProposalMethod.BOTH, 4, List.of("a warning"),
+                List.of(new LearningReport.SampleRef(B, "late.pdf")),
+                List.of(new LearningReport.Excluded(C, "foldout.pdf", SampleExclusion.NO_STRUCTURE)),
+                List.of(new LearningReport.Group(1, false,
+                        List.of(new LearningReport.Member(A, "main.pdf", SampleRole.TRAIN, null)), profile)),
+                List.of(new LearningReport.ProfileRef(profile, "mil-std", 2, true)), 900);
+        LearningReport.Evidence evidence = new LearningReport.Evidence(
+                List.of(new LearningReport.DocumentScore(A, "main.pdf", SampleRole.TRAIN, 0.8, null)),
+                List.of(new LearningReport.RankedProfile(profile, "mil-std", 2, 0.8, null, 0.9)));
+        when(sessions.report(SESSION)).thenReturn(Optional.of(JSON.writeValueAsString(report)));
+        when(sessions.proposals(SESSION, 3)).thenReturn(List.of(new ProposalRow(UUID.randomUUID(), 3, 1,
+                ProposalGenerator.EXISTING, ProposalStatus.PROPOSED, profile, 0.8, null, 0.8, null, 0.9, 0.9,
+                List.of(ProposalFlag.UNVALIDATED), JSON.writeValueAsString(evidence), "existing-1", 400, null, NOW)));
+
+        ReportView view = service.report(SESSION);
+
+        assertThat(view.report()).isEqualTo(report);
+        assertThat(view.proposals()).singleElement().satisfies(p -> {
+            assertThat(p.evidence()).isEqualTo(evidence);
+            assertThat(p.flags()).containsExactly(ProposalFlag.UNVALIDATED);
+            assertThat(p.holdoutScore()).isNull();
+        });
+    }
+
     private static LearningSample sample(SampleState state) {
         return new LearningSample(UUID.randomUUID(), "a.pdf", UUID.randomUUID(), state, null, null,
-                state == SampleState.EXCLUDED ? SampleExclusion.IMAGE : null, NOW);
+                state == SampleState.EXCLUDED ? SampleExclusion.IMAGE : null, null, NOW);
     }
 }

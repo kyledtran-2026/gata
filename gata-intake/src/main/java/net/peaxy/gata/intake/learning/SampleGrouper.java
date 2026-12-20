@@ -5,6 +5,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,8 +24,11 @@ import java.util.UUID;
  * <li><b>Clustering.</b> The two closest groups are joined, again and again, while they are closer
  *     than {@code groupDistance}. A group's distance to another is the mean distance between their
  *     samples (average linkage), so one odd sample does not pull two families together.</li>
- * <li><b>Small groups.</b> A group smaller than {@code minGroupSize} joins its nearest group when
- *     that is closer than {@code smallGroupDistance}; otherwise it stays, flagged small.</li>
+ * <li><b>Small groups.</b> A group smaller than {@code minGroupSize} joins its nearest group of
+ *     the same family, when that is closer than {@code smallGroupDistance}; otherwise it stays,
+ *     flagged small. The same family means the same usual best profile (the one most of a group's
+ *     samples score best with): distances alone cannot tell a stray of one family from a lone
+ *     sample of another, since both sit some 0.6 to 0.75 from the nearest group.</li>
  * </ol>
  *
  * <p>Samples are compared by their features, a map of names to non-negative weights, with the
@@ -152,9 +156,11 @@ public final class SampleGrouper {
             }
             Cluster nearest = null;
             double best = Double.MAX_VALUE;
+            UUID family = usualBest(small, candidates);
             for (Cluster other : clusters) {
-                if (other == small || !compatible(small, other) || small.pin != null) {
-                    continue; // a group a person pinned stays as they made it
+                if (other == small || !compatible(small, other) || small.pin != null
+                        || family == null || !family.equals(usualBest(other, candidates))) {
+                    continue; // a group a person pinned stays as they made it, and families stay apart
                 }
                 double d = linkage(small, other, distance);
                 if (d < best) {
@@ -221,6 +227,29 @@ public final class SampleGrouper {
             profile = c.bestProfileId();
         }
         return profile;
+    }
+
+    /**
+     * The best profile most of the group's samples share; on a tie, the one of the earliest sample.
+     * Null when no sample has a best profile.
+     */
+    private static @Nullable UUID usualBest(Cluster cluster, List<Candidate> candidates) {
+        Map<UUID, Integer> counts = new LinkedHashMap<>();
+        for (int m : cluster.members) {
+            UUID best = candidates.get(m).bestProfileId();
+            if (best != null) {
+                counts.merge(best, 1, Integer::sum);
+            }
+        }
+        UUID usual = null;
+        int most = 0;
+        for (Map.Entry<UUID, Integer> e : counts.entrySet()) {
+            if (e.getValue() > most) { // strictly: a tie keeps the earlier sample's profile
+                usual = e.getKey();
+                most = e.getValue();
+            }
+        }
+        return usual;
     }
 
     /** Two groups may be joined unless they carry different pins. */

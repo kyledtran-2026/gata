@@ -180,9 +180,10 @@ public class ExtractionProfileResolver {
 
     /**
      * Built-in profiles first, in {@link BuiltinProfiles#NAMES} order, then the customer's by name, so
-     * ties go to generic, which assumes the least about a document.
+     * ties go to generic, which assumes the least about a document. Public because a learning
+     * analysis ranks profiles in the same order, so its ties fall the way the resolver's do.
      */
-    static List<ProfileRow> ordered(List<ProfileRow> rows) {
+    public static List<ProfileRow> ordered(List<ProfileRow> rows) {
         return rows.stream()
                 .sorted(Comparator.comparing((ProfileRow r) -> !r.builtin())
                         .thenComparing(r -> {

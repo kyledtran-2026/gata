@@ -12,8 +12,10 @@ import java.util.UUID;
  * @param role           set by analysis; null before it and for excluded samples
  * @param groupNo        set by analysis; null before it and for excluded samples
  * @param excludedReason why the sample is left out; null when it is used
+ * @param pinNo          set when a person moved the sample to a group: samples with the same pin are
+ *                       grouped together; null when analysis decides
  */
 public record LearningSample(UUID documentId, String filename, @Nullable UUID runId, SampleState state,
                              @Nullable SampleRole role, @Nullable Integer groupNo,
-                             @Nullable SampleExclusion excludedReason, Instant added) {
+                             @Nullable SampleExclusion excludedReason, @Nullable Integer pinNo, Instant added) {
 }
