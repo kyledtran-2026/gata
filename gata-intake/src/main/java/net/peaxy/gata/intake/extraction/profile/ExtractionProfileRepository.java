@@ -1,18 +1,21 @@
 package net.peaxy.gata.intake.extraction.profile;
 
+import net.peaxy.gata.intake.ingestion.model.DocumentStatus;
+import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import net.peaxy.gata.intake.ingestion.step.Step;
 
 /**
  * SQL for gata_extraction_profiles and the profile lookups of runs, documents and projects. JdbcClient, like
@@ -31,6 +34,21 @@ public class ExtractionProfileRepository {
 
     /** A document with MinerU output, for recommendations and previews. */
     public record ParsedDocument(UUID documentId, String filename, UUID runId, String runPrefix) {
+    }
+
+    /**
+     * A document with a completed run, for re-run suggestions.
+     *
+     * @param documentProfileId the document's own profile; null when it has none
+     * @param runProfileId      the profile the run recorded; null when no step built its structure
+     * @param steps             the run's step list
+     */
+    public record CompletedDocument(UUID documentId, String filename, @Nullable UUID documentProfileId, UUID runId,
+                                    String runPrefix, @Nullable UUID runProfileId, List<Step> steps) {
+
+        public CompletedDocument {
+            steps = List.copyOf(steps);
+        }
     }
 
     /**
@@ -232,6 +250,31 @@ public class ExtractionProfileRepository {
                 .optional();
     }
 
+    /**
+     * The project's active documents that have a completed run (the run retrieval uses), by file
+     * name, one page at a time: {@code limit} from {@code offset}.
+     */
+    public List<CompletedDocument> completedDocuments(UUID projectId, int offset, int limit) {
+        return jdbc.sql("""
+                        SELECT d.id AS document_id, d.original_filename, d.extraction_profile_id AS document_profile,
+                               r.id AS run_id, r.object_prefix, r.extraction_profile_id AS run_profile, r.steps
+                        FROM gata_documents d
+                        JOIN gata_ingestion_runs r ON r.id = d.active_run_id
+                        WHERE d.project_id = :projectId AND d.status = :active
+                        ORDER BY lower(d.original_filename), d.id
+                        OFFSET :offset LIMIT :limit
+                        """)
+                .param("projectId", projectId)
+                .param("active", DocumentStatus.ACTIVE.code())
+                .param("offset", offset)
+                .param("limit", limit)
+                .query((rs, n) -> new CompletedDocument(rs.getObject("document_id", UUID.class),
+                        rs.getString("original_filename"), rs.getObject("document_profile", UUID.class),
+                        rs.getObject("run_id", UUID.class), rs.getString("object_prefix"),
+                        rs.getObject("run_profile", UUID.class), steps(rs.getArray("steps"))))
+                .list();
+    }
+
     public Optional<UUID> documentProject(UUID documentId) {
         return jdbc.sql("SELECT project_id FROM gata_documents WHERE id = :documentId")
                 .param("documentId", documentId)
@@ -253,6 +296,11 @@ public class ExtractionProfileRepository {
         return new DocumentProfileContext(rs.getObject("document_id", UUID.class),
                 rs.getObject("document_profile", UUID.class), rs.getObject("project_id", UUID.class),
                 rs.getObject("customer_id", UUID.class));
+    }
+
+    /** A step list as the run stores it; ids outside the enum stop at startup ({@code StepCatalogVerifier}). */
+    private static List<Step> steps(Array array) throws SQLException {
+        return Arrays.stream((Integer[]) array.getArray()).map(Step::of).toList();
     }
 
     private static Instant instant(Timestamp t) {

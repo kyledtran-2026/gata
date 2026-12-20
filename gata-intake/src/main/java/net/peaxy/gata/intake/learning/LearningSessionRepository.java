@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.learning;
 
 import net.peaxy.gata.intake.ingestion.step.Step;
+import net.peaxy.gata.intake.ingestion.model.DocumentStatus;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -586,6 +587,42 @@ public class LearningSessionRepository {
                         WHERE id = :proposalId AND status IN ('PROPOSED', 'ACCEPTED', 'REJECTED')
                         """)
                 .param("proposalId", proposalId).update() == 1;
+    }
+
+    /**
+     * The profiles of the session's accepted proposals, each once, by group and generator: the
+     * candidates an apply without a list sets. Accepted proposals of earlier analyses count too,
+     * since a later analysis supersedes only undecided ones.
+     */
+    public List<UUID> acceptedProfiles(UUID sessionId) {
+        return jdbc.sql("""
+                        SELECT accepted_profile_id
+                        FROM gata_learning_proposals
+                        WHERE session_id = :sessionId AND status = 'ACCEPTED'
+                        GROUP BY accepted_profile_id
+                        ORDER BY min(group_no), min(generator), accepted_profile_id
+                        """)
+                .param("sessionId", sessionId).query(UUID.class).list();
+    }
+
+    /**
+     * Active documents of the project whose completed run recorded a profile that is not among
+     * {@code candidates}, and that have no profile of their own: these get another profile on their
+     * next run, whatever the scores. Documents whose recorded profile is a candidate may change too,
+     * when another candidate scores better; finding those means building each document.
+     */
+    public int documentsOutsideCandidates(UUID projectId, List<UUID> candidates) {
+        return jdbc.sql("""
+                        SELECT count(*)
+                        FROM gata_documents d
+                        JOIN gata_ingestion_runs r ON r.id = d.active_run_id
+                        WHERE d.project_id = :projectId AND d.status = :active AND d.extraction_profile_id IS NULL
+                          AND r.extraction_profile_id IS NOT NULL
+                          AND NOT (r.extraction_profile_id = ANY (CAST(:candidates AS uuid[])))
+                        """)
+                .param("projectId", projectId).param("active", DocumentStatus.ACTIVE.code())
+                .param("candidates", candidates.stream().map(UUID::toString).toArray(String[]::new))
+                .query(Integer.class).single();
     }
 
     /** The proposals of one analysis of the session, by group and generator. */

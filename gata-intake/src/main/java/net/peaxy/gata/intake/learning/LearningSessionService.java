@@ -67,8 +67,24 @@ public class LearningSessionService {
     public record MoveRequest(@Nullable Integer groupNo) {
     }
 
-    /** @param candidateProfileIds profile versions visible to the project's customer */
+    /**
+     * @param candidateProfileIds profile versions visible to the project's customer; left out or
+     *                            empty, the profiles of the session's accepted proposals
+     */
     public record ApplyRequest(@Nullable List<UUID> candidateProfileIds) {
+    }
+
+    /**
+     * Completed documents that the new candidates change.
+     *
+     * @param documents   completed documents whose recorded profile is not a candidate and that have
+     *                    no profile of their own: their next run gets another profile. Documents
+     *                    whose profile is a candidate may change too, if another scores better; the
+     *                    suggestions say which.
+     * @param suggestions where to find, page by page, every document that would change, with scores
+     *                    and the step to refresh from
+     */
+    public record Rerun(int documents, String suggestions) {
     }
 
     /** How many samples are in each state. */
@@ -95,8 +111,17 @@ public class LearningSessionService {
     public record SessionView(LearningSession session, SampleCounts counts, List<LearningSample> samples) {
     }
 
-    /** @param runsReleased runs of the project that lost their hold point; 0 when not released */
-    public record CloseResult(SessionView session, int runsReleased) {
+    /**
+     * @param runsReleased runs of the project that lost their hold point; 0 when not released
+     * @param rerun        after an apply, the completed documents the new candidates change; null
+     *                     after a cancel, which changes no candidates
+     */
+    public record CloseResult(SessionView session, int runsReleased, @Nullable Rerun rerun) {
+
+        /** A close that changed no candidates. */
+        public CloseResult(SessionView session, int runsReleased) {
+            this(session, runsReleased, null);
+        }
     }
 
     /**
@@ -333,35 +358,44 @@ public class LearningSessionService {
     }
 
     /**
-     * Sets the given profiles as the project's candidates, clears the hold, releases every held run,
-     * and closes the session as APPLIED. The candidates are checked as the settings PUT checks them:
-     * visible to the customer, at most {@link IngestionSettingsService#MAX_CANDIDATES}, duplicates
-     * ignored. The session's report stays as the record of what the choice was made from.
+     * Sets the project's candidates, clears the hold, releases every held run, and closes the session
+     * as APPLIED. The candidates are the given profiles or, when none are given, the profiles of the
+     * session's accepted proposals. They are checked as the settings PUT checks them: visible to the
+     * customer, at most {@link IngestionSettingsService#MAX_CANDIDATES}, duplicates ignored. The
+     * session's report stays as the record of what the choice was made from.
      *
-     * @throws LearningException.Invalid  no candidate profiles
+     * <p>Completed documents keep the profile their runs recorded until they are refreshed; the
+     * result counts those that certainly change and says where the full list is.
+     *
+     * @throws LearningException.Invalid  no profiles given and no proposal accepted
      * @throws LearningException.NotReady an analysis is running
      * @throws LearningException.Conflict the session is closed
      */
     @Transactional
-    public CloseResult apply(UUID sessionId, ApplyRequest request) {
-        List<UUID> requested = request == null || request.candidateProfileIds() == null ? List.of()
+    public CloseResult apply(UUID sessionId, @Nullable ApplyRequest request) {
+        List<UUID> given = request == null || request.candidateProfileIds() == null ? List.of()
                 : request.candidateProfileIds();
-        if (requested.isEmpty()) {
-            throw new LearningException.Invalid("candidateProfileIds must name at least one profile");
-        }
         LearningSession session = requireOpen(lock(sessionId));
         if (session.status() == LearningStatus.ANALYZING) {
             throw new LearningException.NotReady("Learning session " + sessionId
                     + " is being analyzed; apply once the analysis has finished");
+        }
+        List<UUID> requested = given.isEmpty() ? sessions.acceptedProfiles(sessionId) : given;
+        if (requested.isEmpty()) {
+            throw new LearningException.Invalid("No proposal of learning session " + sessionId
+                    + " is accepted; accept proposals, or name candidateProfileIds");
         }
         ProjectRef project = project(session.projectId());
         List<UUID> candidates = settingsService.checkedCandidates(project.customerId(), requested);
         close(session, LearningStatus.APPLIED);
         settings.save(session.projectId(), new Settings(null, candidates));
         int released = ingestion.releaseProject(session.projectId());
-        LOG.info("Learning session {} applied: candidate profiles {}, hold cleared, {} runs released", sessionId,
-                candidates, released);
-        return new CloseResult(view(sessionId), released);
+        int changed = sessions.documentsOutsideCandidates(session.projectId(), candidates);
+        LOG.info("Learning session {} applied: candidate profiles {}{}, hold cleared, {} runs released, "
+                        + "{} completed documents recorded another profile", sessionId, candidates,
+                given.isEmpty() ? " (the accepted proposals')" : "", released, changed);
+        return new CloseResult(view(sessionId), released, new Rerun(changed,
+                "/api/v1/projects/" + session.projectId() + "/extraction-profiles/rerun-suggestions"));
     }
 
     // ---------------------------------------------------------------- helpers

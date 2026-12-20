@@ -119,10 +119,14 @@ public class LearningSessionController {
         return service.cancel(sessionId, release);
     }
 
-    /** Sets the candidates, clears the hold, and releases the held runs. */
+    /**
+     * Sets the candidates (the given profiles, or without a body those of the accepted proposals),
+     * clears the hold, and releases the held runs. The result counts the completed documents the new
+     * candidates change, with the path of the re-run suggestions.
+     */
     @Access(type = ResourceType.LEARNING_SESSION, param = "sessionId", level = Level.WRITE)
     @PostMapping("/learning-sessions/{sessionId}/apply")
-    public CloseResult apply(@PathVariable UUID sessionId, @RequestBody ApplyRequest request) {
+    public CloseResult apply(@PathVariable UUID sessionId, @RequestBody(required = false) ApplyRequest request) {
         return service.apply(sessionId, request);
     }
 

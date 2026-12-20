@@ -14,10 +14,23 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** The refresh columns of gata_ingestion_runs, and the documents a project refresh covers. */
 @Repository
 public class RunRefreshRepository {
+
+    /**
+     * The steps that build the document's structure from the run's extraction profile: table page
+     * re-reading (310), table extraction (320) and chunking (400). The first of them in a run's step
+     * list resolves the profile and records it on the run, and the others use the recorded one, so
+     * the tables and the chunks of a run come from one structure.
+     */
+    public static final List<Step> STRUCTURE_STEPS = List.of(Step.REREAD_TABLE_PAGES, Step.EXTRACT_TABLES, Step.CHUNK);
+
+    /** {@link #STRUCTURE_STEPS} as an SQL array of step ids. */
+    private static final String STRUCTURE_STEP_IDS = STRUCTURE_STEPS.stream().map(s -> String.valueOf(s.id()))
+            .collect(Collectors.joining(", ", "ARRAY[", "]"));
 
     /**
      * What a refresh request is checked against.
@@ -76,6 +89,14 @@ public class RunRefreshRepository {
         this.jdbc = jdbc;
     }
 
+    /**
+     * The step a run must be refreshed from for its extraction profile to be resolved again: the
+     * first of {@link #STRUCTURE_STEPS} in its step list. Null when the list has none of them.
+     */
+    public static @Nullable Step profileStep(List<Step> steps) {
+        return steps.stream().filter(STRUCTURE_STEPS::contains).min(Step::compareTo).orElse(null);
+    }
+
     /** The run's refresh, or {@link Refresh#NONE} when it was never refreshed or does not exist. */
     public Refresh forRun(UUID runId) {
         return jdbc.sql("SELECT refresh_mode, refresh_requested_at FROM gata_ingestion_runs WHERE id = :runId")
@@ -112,6 +133,13 @@ public class RunRefreshRepository {
      * lane gives up its slot: it goes back through admission when it reaches a lane step again, so
      * a run refreshed back to parsing does not keep the model steps' lane full while it parses.
      *
+     * <p><b>Extraction profile.</b> The run's recorded profile is cleared when no step of
+     * {@link #STRUCTURE_STEPS} in the new step list comes before {@code fromStep}: every step that
+     * builds the structure then runs again, and the first resolves the profile anew, so a project
+     * that changed its candidates gets them. A refresh from a later step keeps the recorded profile,
+     * because the steps before it built their tables or chunks with that profile, and a different
+     * one would give the rest of the run another structure.
+     *
      * @return false when the run was not in a state to refresh, or {@code fromStep} is not in the
      *         current step list
      */
@@ -123,7 +151,13 @@ public class RunRefreshRepository {
                                 step_status = 'PENDING', attempts = 0,
                                 next_attempt_at = now(), completed_at = NULL, error = NULL, locked_by = NULL,
                                 lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now(),
-                                lane = NULL, lane_entered_at = NULL
+                                lane = NULL, lane_entered_at = NULL,
+                                extraction_profile_id = CASE
+                                    WHEN EXISTS (SELECT 1 FROM unnest(c.current_steps) AS s(step)
+                                                 WHERE s.step = ANY (%s) AND s.step < :fromStep)
+                                        THEN r.extraction_profile_id
+                                    ELSE NULL
+                                END
                             FROM pipeline c
                             WHERE r.id = c.id
                               AND r.step_status IN ('DONE', 'FAILED')
@@ -135,7 +169,7 @@ public class RunRefreshRepository {
                             WHERE s.ingestion_run_id = run.id AND s.step >= :fromStep
                         )
                         SELECT count(*) FROM run
-                        """)
+                        """.formatted(STRUCTURE_STEP_IDS))
                 .param("runId", runId)
                 .param("fromStep", fromStep.id())
                 .param("mode", mode.code())

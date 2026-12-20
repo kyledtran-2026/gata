@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -195,6 +196,54 @@ class LearningSessionServiceTest {
         verify(sessions).transition(SESSION, LearningStatus.PROPOSED, LearningStatus.APPLIED, null);
         verify(settings).save(PROJECT, new Settings(null, profiles));
         assertThat(result.runsReleased()).isEqualTo(12);
+    }
+
+    @Test
+    void applyingCountsTheCompletedDocumentsTheCandidatesChange() {
+        sessionIs(LearningStatus.PROPOSED);
+        List<UUID> profiles = List.of(UUID.randomUUID());
+        when(settingsService.checkedCandidates(CUSTOMER, profiles)).thenReturn(profiles);
+        when(sessions.documentsOutsideCandidates(PROJECT, profiles)).thenReturn(37);
+
+        CloseResult result = service.apply(SESSION, new ApplyRequest(profiles));
+
+        assertThat(result.rerun()).isNotNull();
+        assertThat(result.rerun().documents()).isEqualTo(37);
+        assertThat(result.rerun().suggestions())
+                .isEqualTo("/api/v1/projects/" + PROJECT + "/extraction-profiles/rerun-suggestions");
+    }
+
+    @Test
+    void applyingWithoutAListUsesTheAcceptedProposals() {
+        sessionIs(LearningStatus.PROPOSED);
+        List<UUID> accepted = List.of(UUID.randomUUID(), UUID.randomUUID());
+        when(sessions.acceptedProfiles(SESSION)).thenReturn(accepted);
+        when(settingsService.checkedCandidates(CUSTOMER, accepted)).thenReturn(accepted);
+
+        service.apply(SESSION, null);
+        service.apply(SESSION, new ApplyRequest(null));
+
+        verify(settings, times(2)).save(PROJECT, new Settings(null, accepted));
+    }
+
+    @Test
+    void aGivenListWinsOverTheAcceptedProposals() {
+        sessionIs(LearningStatus.PROPOSED);
+        List<UUID> given = List.of(UUID.randomUUID());
+        when(sessions.acceptedProfiles(SESSION)).thenReturn(List.of(UUID.randomUUID()));
+        when(settingsService.checkedCandidates(CUSTOMER, given)).thenReturn(given);
+
+        service.apply(SESSION, new ApplyRequest(given));
+
+        verify(settings).save(PROJECT, new Settings(null, given));
+        verify(sessions, never()).acceptedProfiles(SESSION);
+    }
+
+    @Test
+    void aCancelChangesNoCandidatesAndHasNoRerun() {
+        sessionIs(LearningStatus.COLLECTING);
+
+        assertThat(service.cancel(SESSION, false).rerun()).isNull();
     }
 
     @Test
