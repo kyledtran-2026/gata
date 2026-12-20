@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.metrics;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 
@@ -25,6 +27,9 @@ import java.util.UUID;
  * project. Which timestamp falls in the period depends on what is counted and is stated on each
  * record: runs by when they were created, finished runs by when they ended, attempts by when they
  * started, model items by when their result was written.
+ *
+ * <p>The request parameters' values ({@link Bucket}, {@link FailureSource}, {@link SlowSort},
+ * {@link RunOutcome}) are catalogued, so a dashboard builds its filters from {@code /api/v1/enums}.
  */
 public final class Metrics {
 
@@ -79,18 +84,39 @@ public final class Metrics {
      * Width of a throughput point. The name is what PostgreSQL's {@code date_trunc} takes, so the
      * repository passes it through without a mapping that could drift.
      */
-    public enum Bucket {
-        HOUR(Duration.ofHours(1)),
-        DAY(Duration.ofDays(1)),
-        WEEK(Duration.ofDays(7));
+    @Catalogued(name = "metricsBucket", description = "Width of a throughput point in the metrics.")
+    public enum Bucket implements CodedValue {
+
+        HOUR(Duration.ofHours(1), "Hour", "One point per hour."),
+        DAY(Duration.ofDays(1), "Day", "One point per day (UTC)."),
+        WEEK(Duration.ofDays(7), "Week", "One point per week, starting Monday (UTC).");
 
         /** Most points one request returns: a week of hours is 168, a year of days 366. */
         public static final int MAX_POINTS = 1_000;
 
         private final Duration width;
+        private final String label;
+        private final String description;
 
-        Bucket(Duration width) {
+        Bucket(Duration width, String label, String description) {
             this.width = width;
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
         }
 
         public Duration width() {
@@ -109,28 +135,111 @@ public final class Metrics {
     }
 
     /** Where a failure was recorded. */
-    public enum FailureSource {
+    @Catalogued(name = "failureSource", description = "Where a failure in the metrics was recorded.")
+    public enum FailureSource implements CodedValue {
+
         /** A step attempt that failed (gata_attempt_facts). */
-        ATTEMPT,
+        ATTEMPT("Step attempt",
+                "A step attempt that failed."),
         /** One item of a model step that is still failed (gata_item_facts). */
-        ITEM
+        ITEM("Item",
+                "One item of a model step that is still failed.");
+
+        private final String label;
+        private final String description;
+
+        FailureSource(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /** Order of {@code GET /metrics/slowest}. */
-    public enum SlowSort {
+    @Catalogued(name = "slowSort", description = "How the slowest runs are ordered.")
+    public enum SlowSort implements CodedValue {
+
         /** Creation to end: what a person waiting for the document saw. */
-        WALL_CLOCK,
+        WALL_CLOCK("Wall clock",
+                "Creation to end: what a person waiting for the document saw."),
         /** Time in step attempts: what workers spent, queues and holds left out. */
-        PROCESSING,
+        PROCESSING("Processing",
+                "Time in step attempts: what workers spent, queues and holds left out."),
         /** Processing per page: long documents are not slow just for being long. */
-        PER_PAGE
+        PER_PAGE("Per page",
+                "Processing time per page: long documents are not slow just for being long.");
+
+        private final String label;
+        private final String description;
+
+        SlowSort(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /** Run outcomes as gata_run_facts derives them. */
-    public enum RunOutcome {
-        COMPLETED,
-        FAILED,
-        OPEN
+    @Catalogued(name = "runOutcome", description = "Where a run stands in the metrics.")
+    public enum RunOutcome implements CodedValue {
+
+        COMPLETED("Completed",
+                "The run reached its last step."),
+        FAILED("Failed",
+                "The run stopped on a failed step."),
+        OPEN("Open",
+                "The run is still waiting or being processed.");
+
+        private final String label;
+        private final String description;
+
+        RunOutcome(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     // ---------------------------------------------------------------- overview

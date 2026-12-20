@@ -18,7 +18,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * Stops startup when a column's {@code CHECK} list and the enum that claims the column disagree.
+ * Stops startup when the schema's {@code CHECK} lists and the catalogued enums disagree.
  *
  * <p>A coded value lives in two places: the {@code CHECK} that keeps the column clean, and the enum
  * the code and the UI use. A value added to one and forgotten in the other fails only when a row
@@ -29,14 +29,15 @@ import java.util.TreeMap;
  * constraint may repeat a subset in a condition, as the step log's outcome check does with
  * {@code outcome IN ('DONE', 'SKIPPED')}, and the subset is not a second definition.
  *
- * <p>Checked:
+ * <p>Every one of these is a failure:
  * <ul>
- * <li>a claimed column's set equals its enum's codes: always a failure when not;</li>
- * <li>a list of strings on a column no enum claims, and a claimed column without a list: warnings
- *     while {@link #STRICT} is false, failures once it is true.</li>
+ * <li>a claimed column whose set differs from its enum's codes;</li>
+ * <li>a claimed column without a list, so nothing in the database holds it to the enum;</li>
+ * <li>a list of strings on a column no enum claims, so the UI has no labels for its values.</li>
  * </ul>
- * Lists of numbers on unclaimed columns are left alone: those are ranges of quantities more often
- * than codes.
+ * A new coded column therefore needs its {@code CHECK} and its {@code @Catalogued} enum in the same
+ * change (claude/enums.md). Lists of numbers on unclaimed columns are left alone: those are ranges
+ * of quantities more often than codes.
  *
  * <p>Runs after {@code StepCatalogVerifier}, for the same reason it is an {@link ApplicationRunner}:
  * after Flyway, before the worker starts.
@@ -47,18 +48,8 @@ public class CodedValueVerifier implements ApplicationRunner {
 
     private static final Logger LOG = LoggerFactory.getLogger(CodedValueVerifier.class);
 
-    /**
-     * Whether unclaimed lists and claimed columns without a list fail startup. False until every
-     * coded column has its enum and its {@code CHECK}; then true, and this constant goes.
-     */
-    static final boolean STRICT = false;
-
     /** One check constraint of the schema, as {@code pg_get_constraintdef} gives it. */
     record Constraint(String table, String name, String definition) {
-    }
-
-    /** What the comparison found; the run fails on any failure. */
-    record Report(List<String> failures, List<String> warnings) {
     }
 
     private final JdbcClient jdbc;
@@ -82,24 +73,19 @@ public class CodedValueVerifier implements ApplicationRunner {
                 .query((rs, n) -> new Constraint(rs.getString("table_name"), rs.getString("conname"),
                         rs.getString("definition")))
                 .list();
-        Report report = check(catalog, constraints, STRICT);
-        report.warnings().forEach(w -> LOG.warn("Coded values: {}", w));
-        if (!report.failures().isEmpty()) {
+        List<String> failures = check(catalog, constraints);
+        if (!failures.isEmpty()) {
             throw new IllegalStateException("CHECK constraints and catalogued enums disagree:\n  - "
-                    + String.join("\n  - ", report.failures())
+                    + String.join("\n  - ", failures)
                     + "\nChange the enum and the CHECK together (claude/enums.md), or reset a dev database "
                     + "migrated by another build (GATA_DEV_RESET=true).");
         }
-        LOG.info("Coded values match their CHECK constraints: {} enums, {} columns, {} warnings",
-                catalog.entries().size(), catalog.columns().size(), report.warnings().size());
+        LOG.info("Coded values match their CHECK constraints: {} enums, {} columns",
+                catalog.entries().size(), catalog.columns().size());
     }
 
-    /**
-     * Compares every claimed column with the lists found on it.
-     *
-     * @param strict whether unclaimed lists and claimed columns without a list are failures
-     */
-    static Report check(EnumCatalog catalog, List<Constraint> constraints, boolean strict) {
+    /** Every disagreement between the claimed columns and the lists found on the schema, in a stable order. */
+    static List<String> check(EnumCatalog catalog, List<Constraint> constraints) {
         // Sorted, so the messages come in a stable order.
         Map<String, Set<String>> sets = new TreeMap<>();
         Map<String, Boolean> stringLists = new TreeMap<>();
@@ -111,12 +97,11 @@ public class CodedValueVerifier implements ApplicationRunner {
             }
         }
         List<String> failures = new ArrayList<>();
-        List<String> lenient = new ArrayList<>();
         for (String column : catalog.columns().stream().sorted().toList()) {
             CatalogEntry entry = catalog.forColumn(column).orElseThrow();
             Set<String> allowed = sets.get(column);
             if (allowed == null) {
-                lenient.add(column + ": enum " + entry.name() + " names this column, which has no CHECK list");
+                failures.add(column + ": enum " + entry.name() + " names this column, which has no CHECK list");
                 continue;
             }
             List<String> codes = entry.codes();
@@ -133,18 +118,10 @@ public class CodedValueVerifier implements ApplicationRunner {
         }
         sets.forEach((column, values) -> {
             if (stringLists.get(column) && catalog.forColumn(column).isEmpty()) {
-                lenient.add(column + ": the CHECK lists " + String.join(", ", values)
+                failures.add(column + ": the CHECK lists " + String.join(", ", values)
                         + ", but no catalogued enum names this column");
             }
         });
-        return strict
-                ? new Report(concat(failures, lenient), List.of())
-                : new Report(failures, lenient);
-    }
-
-    private static List<String> concat(List<String> a, List<String> b) {
-        List<String> out = new ArrayList<>(a);
-        out.addAll(b);
-        return out;
+        return failures;
     }
 }

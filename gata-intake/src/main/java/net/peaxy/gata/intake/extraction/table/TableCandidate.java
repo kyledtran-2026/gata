@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
+import net.peaxy.gata.core.catalog.Catalogued;
+import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.mineru.content.BBox;
 import org.jspecify.annotations.Nullable;
 
@@ -30,21 +32,77 @@ public record TableCandidate(TableCategory category, Source source, int elementI
     }
 
     /** Which MinerU block type the candidate came from. */
-    public enum Source {
-        TABLE_BLOCK,
-        IMAGE_BLOCK
+    @Catalogued(name = "tableCandidateSource", description = "Which MinerU block a table candidate came from.")
+    public enum Source implements CodedValue {
+
+        TABLE_BLOCK("Table block",
+                "A block MinerU recognized as a table."),
+        IMAGE_BLOCK("Image block",
+                "An image block that holds a table.");
+
+        private final String label;
+        private final String description;
+
+        Source(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /** What MinerU delivered for one page of the candidate. */
-    public enum PartStatus {
+    @Catalogued(name = "tablePartStatus", description = "What MinerU delivered for one page of a table.")
+    public enum PartStatus implements CodedValue {
+
         /** HTML with rows. */
-        EXTRACTED,
+        EXTRACTED("Extracted",
+                "MinerU delivered HTML with rows."),
         /** No HTML because MinerU moved these rows into the first page's HTML. */
-        MERGED_INTO_FIRST,
+        MERGED_INTO_FIRST("Merged into first page",
+                "No HTML, because MinerU moved these rows into the first page's HTML."),
         /** No HTML and the rows are nowhere else; only the table image exists. */
-        NOT_EXTRACTED,
+        NOT_EXTRACTED("Not extracted",
+                "No HTML and the rows are nowhere else; only the table image exists."),
         /** An image block: there never was HTML. */
-        IMAGE_ONLY
+        IMAGE_ONLY("Image only",
+                "An image block: there never was HTML.");
+
+        private final String label;
+        private final String description;
+
+        PartStatus(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        @Override
+        public String code() {
+            return name();
+        }
+
+        @Override
+        public String label() {
+            return label;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
     }
 
     /**

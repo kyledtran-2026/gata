@@ -1,7 +1,6 @@
 package net.peaxy.gata.intake.catalog;
 
 import net.peaxy.gata.intake.catalog.CodedValueVerifier.Constraint;
-import net.peaxy.gata.intake.catalog.CodedValueVerifier.Report;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -26,25 +25,18 @@ class CodedValueVerifierTest {
 
     @Test
     void matchingListsPass() {
-        Report report = CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE")), true);
-
-        assertThat(report.failures()).isEmpty();
-        assertThat(report.warnings()).isEmpty();
+        assertThat(CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE")))).isEmpty();
     }
 
     @Test
     void aValueTheEnumLacksFails() {
-        Report report = CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE", "PINK")), false);
-
-        assertThat(report.failures())
+        assertThat(CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE", "PINK"))))
                 .containsExactly("paint.color: the CHECK allows PINK, which enum paintColor does not have");
     }
 
     @Test
     void aValueTheCheckLacksFails() {
-        Report report = CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN")), false);
-
-        assertThat(report.failures())
+        assertThat(CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN"))))
                 .containsExactly("paint.color: enum paintColor has BLUE, which the CHECK does not allow");
     }
 
@@ -53,27 +45,22 @@ class CodedValueVerifierTest {
         Constraint subset = new Constraint("paint", "paint_color_dry_ck",
                 "CHECK (((dry = true) = COALESCE(((color)::text = ANY ((ARRAY['RED'::character varying])::text[])), false)))");
 
-        Report report = CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE"), subset), true);
-
-        assertThat(report.failures()).isEmpty();
+        assertThat(CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE"), subset))).isEmpty();
     }
 
     @Test
-    void anUnclaimedListAndAClaimedColumnWithoutOneAreWarningsUntilStrict() {
+    void aClaimedColumnWithoutAListFails() {
+        assertThat(CodedValueVerifier.check(CATALOG, List.of()))
+                .containsExactly("paint.color: enum paintColor names this column, which has no CHECK list");
+    }
+
+    @Test
+    void anUnclaimedListOfStringsFailsAndOneOfNumbersDoesNot() {
         Constraint unclaimed = new Constraint("paint", "paint_finish_ck",
                 "CHECK ((finish = ANY (ARRAY['matte'::text, 'gloss'::text])))");
         Constraint numbers = new Constraint("paint", "paint_coats_ck", "CHECK ((coats = ANY (ARRAY[1, 2, 3])))");
 
-        Report lenient = CodedValueVerifier.check(CATALOG, List.of(unclaimed, numbers), false);
-
-        assertThat(lenient.failures()).isEmpty();
-        assertThat(lenient.warnings()).containsExactly(
-                "paint.color: enum paintColor names this column, which has no CHECK list",
-                "paint.finish: the CHECK lists matte, gloss, but no catalogued enum names this column");
-
-        Report strict = CodedValueVerifier.check(CATALOG, List.of(unclaimed, numbers), true);
-
-        assertThat(strict.failures()).hasSize(2);
-        assertThat(strict.warnings()).isEmpty();
+        assertThat(CodedValueVerifier.check(CATALOG, List.of(color("RED", "GREEN", "BLUE"), unclaimed, numbers)))
+                .containsExactly("paint.finish: the CHECK lists matte, gloss, but no catalogued enum names this column");
     }
 }
