@@ -27,7 +27,7 @@ import java.util.Map;
  * so the box is widened only a little: enough for MinerU's rounding and boxes that hug the ink, not
  * enough to reach the next block's first baseline (at least a line's ascent below this box).
  */
-public final class TextLayerReader implements Closeable {
+public final class TextLayerReader implements PageReader, Closeable {
 
     /** Widening across: MinerU's boxes can start a hair right of a line's first glyph. */
     static final float X_TOLERANCE = 0.005f;
@@ -53,6 +53,7 @@ public final class TextLayerReader implements Closeable {
      * with one space, as MinerU joins them, so a line-end hyphen reads "STA- TOR" in both and the
      * hyphen repair treats them alike. A page outside the document gives an empty map.
      */
+    @Override
     public Map<Integer, String> read(int pageIdx, Map<Integer, BBox> boxes) throws IOException {
         if (pageIdx < 0 || pageIdx >= document.getNumberOfPages() || boxes.isEmpty()) {
             return Map.of();

@@ -6,12 +6,7 @@ import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.Pars
 import net.peaxy.gata.intake.extraction.table.TableClassificationRepository;
 import net.peaxy.gata.intake.extraction.table.TableClassificationRepository.SourceFile;
 import net.peaxy.gata.intake.extraction.textlayer.TextSourceComparison.Verdict;
-import net.peaxy.gata.intake.mineru.content.BBox;
-import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ContentList;
-import net.peaxy.gata.intake.mineru.content.ElementRef;
-import net.peaxy.gata.intake.mineru.content.RichText;
-import net.peaxy.gata.intake.mineru.content.Span;
 import net.peaxy.gata.intake.objectstore.ObjectNotFoundException;
 import net.peaxy.gata.intake.objectstore.ObjectStoreService;
 import org.jspecify.annotations.Nullable;
@@ -25,25 +20,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Compares MinerU's text of each block with PDFBox's reading of the source PDF inside the same box,
- * for a person to judge whether the text layer is a better source before any step uses it.
+ * for a person to judge the text layer as a source before or after step {@code reread_text} (205).
  *
  * <p>Read-only: it reads the document's latest parsed run and its source file, and stores nothing.
- * Like table classification's probe, it downloads the source PDF once per request.
- *
- * <p>Blocks read: paragraphs, titles, index entries, and page furniture (headers, footers, page
- * numbers). A list has one box for several items, and tables, images, equations and code have their
- * own readers, so they are not read here. A block with an inline formula is counted, not compared:
- * MinerU wrote the formula as LaTeX, which no text layer holds.
+ * Like table classification's probe, it downloads the source PDF once per request. MinerU's text is
+ * read as MinerU delivered it ({@link ContentLists#loadOriginal}), so the check shows the same
+ * comparison whether or not step 205 has run. Blocks are read and decided by {@link BlockReadings},
+ * the code the step uses, so {@code replace} is exactly what the step does.
  */
 @Service
 public class TextLayerCheckService {
@@ -54,12 +43,12 @@ public class TextLayerCheckService {
     static final int MAX_LIMIT = 500;
 
     /**
-     * @param blocks           blocks compared
-     * @param settled          SAME or SPACING with PDFBox's text not letter-spaced: what a re-read would take
-     * @param mineruSpaced     blocks letter-spaced in MinerU's text
-     * @param pdfboxSpaced     blocks letter-spaced in PDFBox's text
-     * @param withFormulas     blocks not compared because MinerU read an inline formula
-     * @param withoutBox       blocks not compared because MinerU gave no box
+     * @param blocks       blocks compared
+     * @param settled      blocks whose text step reread_text (205) replaces with PDFBox's
+     * @param mineruSpaced blocks letter-spaced in MinerU's text
+     * @param pdfboxSpaced blocks letter-spaced in PDFBox's text
+     * @param withFormulas blocks not compared because MinerU read an inline formula
+     * @param withoutBox   blocks not compared because MinerU gave no box
      */
     public record Summary(int blocks, Map<Verdict, Integer> verdicts, int settled, int mineruSpaced,
                           int pdfboxSpaced, int withFormulas, int withoutBox) {
@@ -68,10 +57,11 @@ public class TextLayerCheckService {
     /**
      * One block.
      *
-     * @param page 1-based, as a PDF viewer counts
+     * @param page    1-based, as a PDF viewer counts
+     * @param replace step reread_text (205) puts PDFBox's text in place of MinerU's
      */
     public record BlockCheck(int elementIndex, int page, String kind, Verdict verdict, String mineru,
-                             String pdfbox, boolean mineruSpaced, boolean pdfboxSpaced) {
+                             String pdfbox, boolean mineruSpaced, boolean pdfboxSpaced, boolean replace) {
     }
 
     /**
@@ -81,10 +71,6 @@ public class TextLayerCheckService {
      */
     public record TextLayerCheck(UUID documentId, String filename, UUID runId, int pageCount, int fromPage,
                                  int toPage, Summary summary, List<BlockCheck> blocks, boolean truncated) {
-    }
-
-    /** A block worth reading, with MinerU's text. */
-    record Candidate(ElementRef ref, String kind, String text, boolean formula) {
     }
 
     private final ExtractionProfileRepository documents;
@@ -119,7 +105,7 @@ public class TextLayerCheckService {
                 .orElseThrow(() -> conflict("Document " + documentId + " has not been parsed yet"));
         SourceFile source = sources.source(doc.runId()).filter(SourceFile::isPdf)
                 .orElseThrow(() -> conflict("Document " + documentId + " is not a PDF; only a PDF has a text layer"));
-        ContentList list = contentLists.load(doc.runPrefix())
+        ContentList list = contentLists.loadOriginal(doc.runPrefix())
                 .filter(l -> !l.authored())
                 .orElseThrow(() -> conflict("MinerU output of document " + documentId + " is no longer stored"));
 
@@ -142,89 +128,24 @@ public class TextLayerCheckService {
 
     private TextLayerCheck compare(ParsedDocument doc, ContentList list, TextLayerReader reader, int first, int last,
                                    @Nullable Verdict filter, int max) throws IOException {
-        Map<Verdict, Integer> verdicts = new LinkedHashMap<>();
-        for (Verdict v : Verdict.values()) {
-            verdicts.put(v, 0);
-        }
-        int blocks = 0;
-        int settled = 0;
-        int mineruSpaced = 0;
-        int pdfboxSpaced = 0;
-        int formulas = 0;
-        int withoutBox = 0;
         List<BlockCheck> shown = new ArrayList<>();
-        boolean truncated = false;
-
-        for (ContentList.Page page : list.pages()) {
-            if (page.pageIdx() + 1 < first || page.pageIdx() + 1 > last) {
-                continue;
+        boolean[] truncated = {false};
+        BlockReadings.Counts counts = BlockReadings.read(list, reader, first - 1, last - 1, () -> true, r -> {
+            if (filter != null && filter != r.verdict()) {
+                return;
             }
-            Map<Integer, Candidate> candidates = new LinkedHashMap<>();
-            for (Block block : page.blocks()) {
-                Optional<Candidate> c = candidate(block);
-                if (c.isEmpty()) {
-                    continue;
-                }
-                if (c.get().formula()) {
-                    formulas++;
-                } else if (c.get().ref().bbox().equals(BBox.NONE)) {
-                    withoutBox++;
-                } else {
-                    candidates.put(c.get().ref().elementIndex(), c.get());
-                }
+            if (shown.size() < max) {
+                shown.add(new BlockCheck(r.elementIndex(), r.pageIdx() + 1, r.candidate().kind(), r.verdict(),
+                        r.candidate().text(), r.second(), r.mineruSpaced(), r.secondSpaced(), r.replace()));
+            } else {
+                truncated[0] = true;
             }
-            Map<Integer, String> read = reader.read(page.pageIdx(), candidates.values().stream()
-                    .collect(Collectors.toMap(c -> c.ref().elementIndex(), c -> c.ref().bbox(), (a, b) -> a, LinkedHashMap::new)));
-            for (Candidate c : candidates.values()) {
-                String pdfbox = read.getOrDefault(c.ref().elementIndex(), "");
-                Verdict verdict = TextSourceComparison.compare(c.text(), pdfbox);
-                boolean before = TextSourceComparison.letterSpaced(c.text());
-                boolean after = TextSourceComparison.letterSpaced(pdfbox);
-                blocks++;
-                verdicts.merge(verdict, 1, Integer::sum);
-                mineruSpaced += before ? 1 : 0;
-                pdfboxSpaced += after ? 1 : 0;
-                if ((verdict == Verdict.SAME || verdict == Verdict.SPACING) && !after) {
-                    settled++;
-                }
-                if (filter == null || filter == verdict) {
-                    if (shown.size() < max) {
-                        shown.add(new BlockCheck(c.ref().elementIndex(), page.pageIdx() + 1, c.kind(), verdict, c.text(),
-                                pdfbox, before, after));
-                    } else {
-                        truncated = true;
-                    }
-                }
-            }
-        }
-        Summary summary = new Summary(blocks, verdicts, settled, mineruSpaced, pdfboxSpaced, formulas, withoutBox);
+        });
+        Summary summary = new Summary(counts.blocks(), counts.verdicts(), counts.replaced(), counts.mineruSpaced(),
+                counts.secondSpaced(), counts.withFormulas(), counts.withoutBox());
         LOG.info("Text-layer check of document {} pages {}-{}: {}", doc.documentId(), first, last, summary);
         return new TextLayerCheck(doc.documentId(), doc.filename(), doc.runId(), reader.pageCount(), first, last,
-                summary, List.copyOf(shown), truncated);
-    }
-
-    /** The blocks this check reads, with their kind as MinerU names it; others are left out. */
-    static Optional<Candidate> candidate(Block block) {
-        return switch (block) {
-            case Block.Paragraph p -> of(p.ref(), "paragraph", List.of(p.text()));
-            case Block.Title t -> of(t.ref(), "title", List.of(t.text()));
-            case Block.IndexBlock i -> of(i.ref(), "index", i.entries());
-            case Block.PageFurniture f -> of(f.ref(), f.kind().name().toLowerCase(Locale.ROOT), List.of(f.text()));
-            case Block.ListBlock l -> Optional.empty();
-            case Block.Table t -> Optional.empty();
-            case Block.Image i -> Optional.empty();
-            case Block.Chart c -> Optional.empty();
-            case Block.Equation e -> Optional.empty();
-            case Block.Code c -> Optional.empty();
-            case Block.Seal s -> Optional.empty();
-            case Block.Unknown u -> Optional.empty();
-        };
-    }
-
-    private static Optional<Candidate> of(ElementRef ref, String kind, List<RichText> texts) {
-        boolean formula = texts.stream().flatMap(t -> t.spans().stream()).anyMatch(s -> s instanceof Span.InlineMath);
-        String text = texts.stream().map(RichText::plain).filter(s -> !s.isBlank()).collect(Collectors.joining(" "));
-        return text.isBlank() ? Optional.empty() : Optional.of(new Candidate(ref, kind, text, formula));
+                summary, List.copyOf(shown), truncated[0]);
     }
 
     private static @Nullable Verdict parseVerdict(@Nullable String verdict) {

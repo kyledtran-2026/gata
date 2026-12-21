@@ -4,6 +4,8 @@ import net.peaxy.gata.core.catalog.Catalogued;
 import net.peaxy.gata.core.catalog.CodedValue;
 import net.peaxy.gata.intake.common.util.StringCleaner;
 
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -24,6 +26,12 @@ public final class TextSourceComparison {
     private static final Pattern SINGLE_LETTER = Pattern.compile("(?<![\\p{L}\\p{N}_])[b-hj-zB-HJ-Z](?![\\p{L}\\p{N}_])");
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}_]+");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern EDGE_PUNCTUATION = Pattern.compile("^\\p{P}+|\\p{P}+$");
+    private static final Pattern LETTERS = Pattern.compile("\\p{L}+");
+    /** One- and two-letter words that are words, not pieces: the short-word list of the word test. */
+    static final Set<String> SHORT_WORDS = Set.of(
+            "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "if", "in", "is",
+            "it", "me", "my", "no", "of", "on", "or", "so", "to", "up", "us", "we");
     /** A block shorter than this many words is too short to call letter-spaced. */
     static final int MIN_WORDS = 4;
 
@@ -89,6 +97,24 @@ public final class TextSourceComparison {
     public static boolean letterSpaced(String text) {
         int words = count(WORD.matcher(text));
         return words >= MIN_WORDS && count(SINGLE_LETTER.matcher(text)) * 100 > 3 * words;
+    }
+
+    /**
+     * Pieces of broken words: tokens of one or two letters that are not a common short word ("ng",
+     * "el", "n", "en" of "en gine"). The measure that decides between two readings with the same
+     * letters, so a reading that splits a word in a new place is never preferred. Tokens with digits
+     * do not count, so "4 -6" and "4-6" tie and the text layer's reading is taken.
+     */
+    public static int fragments(String text) {
+        int n = 0;
+        for (String token : WHITESPACE.split(text.strip())) {
+            String bare = EDGE_PUNCTUATION.matcher(token).replaceAll("");
+            if (bare.length() >= 1 && bare.length() <= 2 && LETTERS.matcher(bare).matches()
+                    && !SHORT_WORDS.contains(bare.toLowerCase(Locale.ROOT))) {
+                n++;
+            }
+        }
+        return n;
     }
 
     static String normalized(String text) {

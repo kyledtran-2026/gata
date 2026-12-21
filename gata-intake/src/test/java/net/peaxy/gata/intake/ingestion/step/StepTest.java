@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -23,12 +24,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class StepTest {
 
     private static final String SEED = "db/migration/V1_10__seed_data.sql";
+    /** Steps added after the frozen baseline, each with its INSERT INTO gata_ingestion_steps. */
+    private static final List<String> STEP_MIGRATIONS = List.of("db/migration/V1_19__reread_text_step.sql");
     private static final String FUNCTIONS = "db/migration/V1_01__extensions_and_functions.sql";
     private static final String VIEWS = "db/migration/R__views.sql";
     private static final Pattern STEP_FUNCTION = Pattern.compile(
             "CREATE FUNCTION (gata_(?:first|last)_step)\\(\\).*?SELECT (\\d+)", Pattern.DOTALL);
     /** A step id written into a view's select list: {@code SELECT ingestion_run_id AS run_id, 300 AS step}. */
     private static final Pattern VIEW_STEP = Pattern.compile("SELECT ingestion_run_id(?: AS run_id)?, (\\d+)");
+    private static final Pattern CATALOG_ROW = Pattern.compile("\\(\\s*(\\d+)\\s*,\\s*'([a-z_]+)'");
+    private static final Pattern STEP_LIST = Pattern.compile("'\\{([0-9,]+)}'");
 
     @Test
     void constantsAreInIdOrder() {
@@ -66,6 +71,7 @@ class StepTest {
         assertThat(Step.parse("Parse_MinerU")).isSameAs(Step.PARSE_MINERU);
         assertThat(Step.parse("parse-mineru")).isSameAs(Step.PARSE_MINERU);
         assertThat(Step.parse("0400")).isSameAs(Step.CHUNK);
+        assertThat(Step.parse("reread-text")).isSameAs(Step.REREAD_TEXT);
     }
 
     @ParameterizedTest
@@ -88,6 +94,9 @@ class StepTest {
         assertThat(Step.CHUNK.isAfter(Step.EXTRACT_TABLES)).isTrue();
         assertThat(Step.CHUNK.isBefore(Step.CONTEXT_LINES)).isTrue();
         assertThat(Step.CHUNK.isBefore(Step.CHUNK)).isFalse();
+        // Before the last parsing step, so a run held at parse_authored has its text read again.
+        assertThat(Step.REREAD_TEXT.isAfter(Step.PARSE_MINERU)).isTrue();
+        assertThat(Step.REREAD_TEXT.isBefore(Step.PARSE_AUTHORED)).isTrue();
     }
 
     @Test
@@ -97,6 +106,7 @@ class StepTest {
         assertThat(ModelService.CHAT.steps()).containsExactly(Step.EXTRACT_TABLES, Step.CONTEXT_LINES, Step.QUESTIONS);
         assertThat(ModelService.EMBEDDING.steps()).containsExactly(Step.EMBED);
         assertThat(Step.CHUNK.service()).isNull();
+        assertThat(Step.REREAD_TEXT.service()).isNull();
     }
 
     @Test
@@ -118,12 +128,15 @@ class StepTest {
         assertThatThrownBy(() -> json.readValue("450", Step.class)).hasMessageContaining("450");
     }
 
+    /** The baseline seed and every later step migration together hold exactly the enum's ids and codes. */
     @Test
     void matchesTheSeededCatalog() throws IOException {
-        Map<Integer, String> seeded = new LinkedHashMap<>();
-        Matcher row = Pattern.compile("\\(\\s*(\\d+)\\s*,\\s*'([a-z_]+)'").matcher(insertBlock("gata_ingestion_steps"));
-        while (row.find()) {
-            seeded.put(Integer.parseInt(row.group(1)), row.group(2));
+        Map<Integer, String> seeded = new TreeMap<>();
+        for (String migration : catalogMigrations()) {
+            Matcher row = CATALOG_ROW.matcher(insertBlock(migration, "gata_ingestion_steps"));
+            while (row.find()) {
+                seeded.put(Integer.parseInt(row.group(1)), row.group(2));
+            }
         }
         Map<Integer, String> declared = Arrays.stream(Step.values())
                 .collect(Collectors.toMap(Step::id, Step::code, (a, b) -> a, LinkedHashMap::new));
@@ -132,17 +145,27 @@ class StepTest {
 
     @Test
     void stepListsUseOnlyKnownSteps() throws IOException {
-        // Arrays have no foreign key, so this is the build's check of the seeded step lists.
-        Matcher list = Pattern.compile("'\\{([0-9,]+)}'").matcher(insertBlock("gata_map_ingestion_steps"));
+        // Arrays have no foreign key, so this is the build's check of the seeded and updated step lists.
         int lists = 0;
-        while (list.find()) {
-            lists++;
-            List<Integer> ids = Arrays.stream(list.group(1).split(",")).map(Integer::parseInt).toList();
-            for (int id : ids) {
-                assertThat(Step.find(id)).as("step %d in a step list", id).isPresent();
+        for (String text : List.of(insertBlock(SEED, "gata_map_ingestion_steps"), resource(STEP_MIGRATIONS.getFirst()))) {
+            Matcher list = STEP_LIST.matcher(text);
+            while (list.find()) {
+                lists++;
+                List<Integer> ids = Arrays.stream(list.group(1).split(",")).map(Integer::parseInt).toList();
+                for (int id : ids) {
+                    assertThat(Step.find(id)).as("step %d in a step list", id).isPresent();
+                }
             }
         }
         assertThat(lists).isPositive();
+    }
+
+    @Test
+    void theTextReReadIsAnOptionalStepOfPdfsOnly() throws IOException {
+        String update = resource(STEP_MIGRATIONS.getFirst());
+        assertThat(update).contains("WHERE ext = 'pdf'")
+                .contains("steps          = '{100,200,205,300,310,320,400,500,600,700,1000}'")
+                .contains("optional_steps = '{205,300,310,320,500,600}'");
     }
 
     @Test
@@ -172,16 +195,20 @@ class StepTest {
         assertThat(found).as("step ids found in " + VIEWS).isPositive();
     }
 
+    private static List<String> catalogMigrations() {
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(SEED), STEP_MIGRATIONS.stream()).toList();
+    }
+
     /**
      * The statement inserting into {@code table}, up to the semicolon that ends it. Descriptions are
      * prose and may hold a semicolon themselves (step 400's does), so only one outside a string
      * literal counts. A quote written twice inside a literal ({@code 'it''s'}) toggles twice and
      * leaves the state as it was, so it needs no special case.
      */
-    private static String insertBlock(String table) throws IOException {
-        String sql = resource(SEED);
+    private static String insertBlock(String migration, String table) throws IOException {
+        String sql = resource(migration);
         int start = sql.indexOf("INSERT INTO " + table + " ");
-        assertThat(start).as("INSERT INTO " + table).isNotNegative();
+        assertThat(start).as("INSERT INTO " + table + " in " + migration).isNotNegative();
         boolean inLiteral = false;
         for (int i = start; i < sql.length(); i++) {
             char c = sql.charAt(i);
@@ -191,7 +218,7 @@ class StepTest {
                 return sql.substring(start, i);
             }
         }
-        throw new AssertionError("INSERT INTO " + table + " has no closing semicolon");
+        throw new AssertionError("INSERT INTO " + table + " in " + migration + " has no closing semicolon");
     }
 
     /** A migration from the classpath, as Flyway reads it. */

@@ -30,10 +30,10 @@ import java.util.stream.Collectors;
  * <li>the <b>constant</b> ({@code CHUNK}) is what Java code uses.</li>
  * </ul>
  *
- * <p>The rows of {@code gata_ingestion_steps} (V1_10__seed_data.sql) must match this enum by id and
- * code: {@code StepTest} checks the seed file in the build, and {@code StepCatalogVerifier} checks
- * the database at startup. Constants are declared in id order, so {@link #compareTo} is pipeline
- * order too.
+ * <p>The rows of {@code gata_ingestion_steps} (V1_10__seed_data.sql, and V1_19 for step 205) must
+ * match this enum by id and code: {@code StepTest} checks those migrations in the build, and
+ * {@code StepCatalogVerifier} checks the database at startup. Constants are declared in id order,
+ * so {@link #compareTo} is pipeline order too.
  *
  * <p>In JSON a step is its id ({@code "currentStep": 400}), so payloads keep the number people
  * match with step lists, and responses name the code beside it where a person reads it. Reading
@@ -51,6 +51,8 @@ public enum Step implements CodedValue {
             "File stored in the object store and registered"),
     PARSE_MINERU(200, "parse_mineru", Phase.PARSING, ModelService.MINERU, "Parsing (MinerU)",
             "Document parsed by MinerU 4 (PDF, image, Word, PowerPoint, OpenDocument, RTF, EPUB, HTML) and its output stored"),
+    REREAD_TEXT(205, "reread_text", Phase.PARSING, null, "Text read again",
+            "Text of MinerU's blocks read again from the PDF's text layer where the letters match and the word breaks are better"),
     PARSE_AUTHORED(210, "parse_authored", Phase.PARSING, null, "Parsing (authored file)",
             "Markdown, text, CSV, or spreadsheet converted to a content list"),
     DESCRIBE_IMAGES(300, "describe_images", Phase.ENRICHMENT, ModelService.VISION, "Image descriptions",

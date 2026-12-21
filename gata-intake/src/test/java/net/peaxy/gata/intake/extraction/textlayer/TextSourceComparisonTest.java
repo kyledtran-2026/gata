@@ -62,6 +62,14 @@ class TextSourceComparisonTest {
     }
 
     @Test
+    void wordPiecesAreShortLetterTokensThatAreNotWords() {
+        assertThat(TextSourceComparison.fragments("e ng i n e sta rti ng")).isEqualTo(5); // e, ng, n, e, ng; "i" is a word
+        assertThat(TextSourceComparison.fragments("en gine")).isEqualTo(1);
+        assertThat(TextSourceComparison.fragments("Do it, or go up to the cab.")).isZero();
+        assertThat(TextSourceComparison.fragments("4 -6 ( 0 3/ 1 7 )")).as("digits are not pieces of words").isZero();
+    }
+
+    @Test
     void verdictsAreReadInAnyCase() {
         assertThat(Verdict.parse("spacing")).isEqualTo(Verdict.SPACING);
         assertThatThrownBy(() -> Verdict.parse("close"))
