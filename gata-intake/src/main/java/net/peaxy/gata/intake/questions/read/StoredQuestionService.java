@@ -117,7 +117,8 @@ public class StoredQuestionService {
 
         PageRows rows = repository.page(run, cursor == null ? QuestionPosition.START : cursor.after(), size);
         String next = rows.more() ? new QuestionCursor(run, rows.questions().getLast().position()).encode() : null;
-        return new QuestionPage(documentId, run, run.equals(document.activeRunId()), rows.questions(), next);
+        return new QuestionPage(documentId, document.projectId(), run, run.equals(document.activeRunId()),
+                rows.questions(), next);
     }
 
     /** What a run of the document holds in questions: {@code runId}, or the active run. */
