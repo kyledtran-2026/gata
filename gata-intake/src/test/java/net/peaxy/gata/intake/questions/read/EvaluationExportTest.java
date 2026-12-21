@@ -58,10 +58,11 @@ class EvaluationExportTest {
         assertThat(comments).hasSize(2);
         assertThat(comments.getFirst()).contains("project " + PROJECT, "seed 42", "n 50 (returned 2)",
                 "maxQuestionNo 3", "one question per chunk", "kinds TEXT,FIGURE", "documents all");
-        assertThat(comments.get(1)).contains("questionWeights: [0]");
+        assertThat(comments.get(1)).startsWith("# excludeOwnQuestion:");
 
         Map<String, Object> set = read(yaml);
-        assertThat(set.keySet()).containsExactly("projects", "questions");
+        assertThat(set.keySet()).containsExactly("projects", "excludeOwnQuestion", "questions");
+        assertThat(set.get("excludeOwnQuestion")).as("generated questions are held out by default").isEqualTo(true);
         assertThat(set.get("projects")).isEqualTo(List.of(PROJECT.toString()));
         assertThat(set.get("questions")).asInstanceOf(InstanceOfAssertFactories.LIST).hasSize(2);
         assertThat(yaml).doesNotContain("null");

@@ -14,6 +14,7 @@ import java.util.UUID;
  * modes: [VECTOR, KEYWORD, HYBRID]   # default all three
  * questionWeights: [0, 0.8, 0.9, 1.0] # default gata.search.question-weight; 0 is content only
  * maxQuestions: [5, 10]              # default 20 (every stored question)
+ * excludeOwnQuestion: true           # default false; see below
  * questions:
  *   - id: torque-1
  *     group: pdf                 # optional: scores are also reported per group
@@ -34,10 +35,30 @@ import java.util.UUID;
  * Groups let one report compare kinds of content (PDF manuals, Markdown, sheets) on the same
  * settings, instead of two reports whose grids and data may differ. The overall summary always
  * covers every question; the per-group summaries are added when at least one question has a group.
+ * <p>
+ * {@code excludeOwnQuestion} is the holdout for sets made of stored questions
+ * ({@code GET …/questions/sample?format=evaluation} writes it as true): each question's search of
+ * the question list leaves out stored questions with exactly its text, which would otherwise be
+ * found at distance 0 and rank their chunk first whatever retrieval is worth. The chunk's other
+ * questions still count. Content and keyword lists are not affected. A project's stored evaluation
+ * set (the release baseline) never uses it, because GATA-CHAT cannot hold questions out of its own
+ * retrieval and its scores are compared with that baseline.
  */
 public record EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
                             @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
-                            @Nullable List<Question> questions) {
+                            @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion) {
+
+    /** A set without the holdout, as the release's stored set and most hand-written sets are. */
+    public EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
+                         @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
+                         @Nullable List<Question> questions) {
+        this(projects, k, modes, questionWeights, maxQuestions, questions, null);
+    }
+
+    /** Whether each question's own stored text is left out of its question search; absent is false. */
+    public boolean holdsOutOwnQuestion() {
+        return Boolean.TRUE.equals(excludeOwnQuestion);
+    }
 
     /**
      * @param group a label such as "pdf", "md", or "sheet"; blank means none

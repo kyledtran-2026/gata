@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.core.search.Rrf;
 import net.peaxy.gata.core.search.SearchMode;
+import net.peaxy.gata.core.util.Hashes;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.ChunkDetail;
 import net.peaxy.gata.intake.search.EvaluationSet.Question;
 import net.peaxy.gata.intake.search.SearchService.ProjectInstruction;
@@ -37,9 +38,12 @@ import java.util.UUID;
  * When questions carry groups, the same ranks are also summarized per group (see {@link #groups}),
  * so PDF and authored content are compared on one grid and one retrieval.
  * <p>
+ * With {@code excludeOwnQuestion}, each question's question lists leave out stored questions with
+ * its exact text ({@link #holdout}); see {@link EvaluationSet}.
+ * <p>
  * The report carries what the numbers depend on (space fingerprint, instruction hashes, chunker
- * versions, k, fusion constant, the grid), so two reports can be compared knowing what changed
- * between them.
+ * versions, k, fusion constant, the grid, the holdout), so two reports can be compared knowing what
+ * changed between them.
  */
 @Service
 public class EvaluationService {
@@ -78,9 +82,12 @@ public class EvaluationService {
         }
     }
 
+    /**
+     * @param excludeOwnQuestion whether each question's own stored text was left out of its question lists
+     */
     public record Context(List<UUID> projects, int k, int rrfK, List<Double> questionWeights,
                           List<Integer> maxQuestions, @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
-                          List<String> chunkerVersions) {
+                          List<String> chunkerVersions, boolean excludeOwnQuestion) {
     }
 
     public record SettingSummary(Setting setting, ModeSummary scores) {
@@ -163,14 +170,16 @@ public class EvaluationService {
                 || modes.contains(SearchMode.VECTOR) && modes.contains(SearchMode.KEYWORD) ? SearchMode.HYBRID
                 : modes.getFirst();
         int candidates = search.candidates(SearchMode.HYBRID, 0, k);
+        boolean holdout = set.holdsOutOwnQuestion();
 
         Map<String, List<Integer>> ranks = new LinkedHashMap<>();
         settings.forEach(s -> ranks.put(s.name(), new ArrayList<>()));
         List<QuestionReport> reports = new ArrayList<>();
         SearchService.Retrievals last = null;
         for (Question q : questions) {
-            SearchService.Retrievals retrievals = search.retrieveAll(q.question().strip(), base.projectIds(),
-                    retrieveMode, candidates, questionCounts);
+            String text = q.question().strip();
+            SearchService.Retrievals retrievals = search.retrieveAll(text, base.projectIds(), retrieveMode,
+                    candidates, questionCounts, holdout ? holdout(text) : null);
             last = retrievals;
             Map<Setting, List<Rrf.Fused>> ranked = new LinkedHashMap<>();
             Map<Setting, Map<UUID, String>> matched = new LinkedHashMap<>();
@@ -207,9 +216,21 @@ public class EvaluationService {
         SearchService.Retrieval lastBase = last == null ? null : last.base();
         Context context = new Context(base.projectIds(), k, search.rrfK(), weights, counts,
                 lastBase == null || lastBase.space() == null ? null : SpaceInfo.of(lastBase.space()),
-                lastBase == null ? List.of() : lastBase.instructions(), repository.chunkerVersions(base.projectIds()));
+                lastBase == null ? List.of() : lastBase.instructions(), repository.chunkerVersions(base.projectIds()),
+                holdout);
         return new EvaluationReport(context, summary, groups(questions, settings, ranks, k), reports,
                 (System.nanoTime() - start) / 1_000_000);
+    }
+
+    /**
+     * The hash a question is held out by: SHA-256 of its text as searched (stripped), in UTF-8,
+     * lowercase hex, which is what {@code gata_chunk_questions.question_sha256} holds for the same
+     * text. Stored questions are stored cleaned, without surrounding whitespace, so a set written by
+     * the question export matches exactly; a question reworded by hand matches nothing and is
+     * searched as any other query.
+     */
+    static String holdout(String questionText) {
+        return Hashes.sha256Hex(questionText);
     }
 
     /**

@@ -202,6 +202,17 @@ public class SearchService {
      */
     Retrievals retrieveAll(String text, List<UUID> projects, SearchMode mode, int candidates,
                            Collection<Integer> questionCounts) {
+        return retrieveAll(text, projects, mode, candidates, questionCounts, null);
+    }
+
+    /**
+     * As {@link #retrieveAll(String, List, SearchMode, int, Collection)}; with {@code excludeSha256},
+     * every question list leaves out stored questions whose text has that hash (the evaluation's
+     * holdout, {@link ChunkSearchRepository#questions(EmbeddingSpace, float[], Collection, int, int, int, String)}).
+     * Content and keyword lists are the same either way.
+     */
+    Retrievals retrieveAll(String text, List<UUID> projects, SearchMode mode, int candidates,
+                           Collection<Integer> questionCounts, @Nullable String excludeSha256) {
         List<String> codes = QueryCodes.of(text);
         if (mode == SearchMode.KEYWORD) {
             return new Retrievals(new Retrieval(null, List.of(), codes, List.of(), List.of(),
@@ -229,7 +240,8 @@ public class SearchService {
             float[] q = embeddings.embedQuery(space.querySpec(instruction), text);
             content.addAll(repository.content(space, q, group, candidates));
             for (int n : counts) {
-                questions.get(n).addAll(repository.questions(space, q, group, candidates, questionRows, n));
+                questions.get(n).addAll(repository.questions(space, q, group, candidates, questionRows, n,
+                        excludeSha256));
             }
         });
         Map<Integer, List<QuestionHit>> merged = new LinkedHashMap<>();

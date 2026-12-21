@@ -119,15 +119,39 @@ public class ChunkSearchRepository {
      */
     public List<QuestionHit> questions(EmbeddingSpace space, float[] query, Collection<UUID> projects, int chunks,
                                        int rows, int maxQuestions) {
-        String sql = vectorSql.computeIfAbsent(space.id() + "/QUESTION", key -> questionSql(space));
+        return questions(space, query, projects, chunks, rows, maxQuestions, null);
+    }
+
+    /**
+     * As {@link #questions(EmbeddingSpace, float[], Collection, int, int, int)}, leaving out every
+     * stored question whose text has the SHA-256 {@code excludeSha256}: the holdout an evaluation
+     * uses when its questions are themselves stored questions, which would otherwise find their own
+     * vectors at distance 0. Null leaves nothing out and runs the search's own SQL.
+     * <p>
+     * The index scan is the same text as the search's ({@link #questionHits}), so its plan is the
+     * same; only the reduction reads each hit's question to compare hashes. That is a primary-key
+     * read per row the scan returned, which ordinary searches do not pay, hence two statements
+     * rather than one with an optional filter. Dropping a handful of the overfetched rows leaves
+     * enough to fill {@code chunks}.
+     */
+    public List<QuestionHit> questions(EmbeddingSpace space, float[] query, Collection<UUID> projects, int chunks,
+                                       int rows, int maxQuestions, @Nullable String excludeSha256) {
+        boolean holdout = excludeSha256 != null;
+        String sql = holdout
+                ? vectorSql.computeIfAbsent(space.id() + "/QUESTION/HOLDOUT", key -> questionHoldoutSql(space))
+                : vectorSql.computeIfAbsent(space.id() + "/QUESTION", key -> questionSql(space));
         return readOnly.execute(status -> {
             tune(rows);
-            return jdbc.sql(sql)
+            JdbcClient.StatementSpec statement = jdbc.sql(sql)
                     .param("query", Vectors.literal(query))
                     .param("projects", ids(projects))
                     .param("maxQuestions", maxQuestions)
                     .param("rows", rows)
-                    .param("chunks", chunks)
+                    .param("chunks", chunks);
+            if (holdout) {
+                statement = statement.param("exclude", excludeSha256);
+            }
+            return statement
                     .query((rs, n) -> new QuestionHit(rs.getObject("chunk_id", UUID.class), rs.getDouble("distance"),
                             rs.getInt("variant_no"), rs.getString("question")))
                     .list();
@@ -164,11 +188,10 @@ public class ChunkSearchRepository {
     }
 
     /**
-     * {@code hits} is the index scan, materialized so the planner cannot push the grouping into
-     * it; {@code best} keeps each chunk's closest question (the lower number on a tie, as the more
-     * likely question); the outer query orders by distance, which relaxed_order does not guarantee.
+     * The index scan of both question statements, materialized so the planner cannot push the
+     * grouping (or the holdout's join) into it.
      */
-    static String questionSql(EmbeddingSpace space) {
+    static String questionHits(EmbeddingSpace space) {
         String cast = space.searchCast();
         return """
                 WITH hits AS MATERIALIZED (
@@ -179,7 +202,16 @@ public class ChunkSearchRepository {
                       AND e.variant_no <= :maxQuestions
                     ORDER BY e.embedding::%1$s <=> CAST(:query AS %1$s)
                     LIMIT :rows
-                ), best AS (
+                )""".formatted(cast, space.id());
+    }
+
+    /**
+     * {@code best} keeps each chunk's closest question (the lower number on a tie, as the more
+     * likely question); the outer query orders by distance, which relaxed_order does not guarantee.
+     */
+    static String questionSql(EmbeddingSpace space) {
+        return questionHits(space) + """
+                , best AS (
                     SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
                     FROM hits
                     ORDER BY chunk_id, distance, variant_no
@@ -189,7 +221,29 @@ public class ChunkSearchRepository {
                 LEFT JOIN gata_chunk_questions q ON q.chunk_id = b.chunk_id AND q.question_no = b.variant_no
                 ORDER BY b.distance, b.chunk_id
                 LIMIT :chunks
-                """.formatted(cast, space.id());
+                """;
+    }
+
+    /**
+     * As {@link #questionSql}, with each hit's question read before the reduction so a question
+     * whose hash is {@code :exclude} cannot be a chunk's closest. {@code IS DISTINCT FROM} keeps a hit
+     * whose question was deleted after the scan, as the search keeps it. The other questions of the
+     * same chunk still count: a chunk found through a different question of its own is a fair hit.
+     */
+    static String questionHoldoutSql(EmbeddingSpace space) {
+        return questionHits(space) + """
+                , best AS (
+                    SELECT DISTINCT ON (h.chunk_id) h.chunk_id, h.variant_no, h.distance, q.question
+                    FROM hits h
+                    LEFT JOIN gata_chunk_questions q ON q.chunk_id = h.chunk_id AND q.question_no = h.variant_no
+                    WHERE q.question_sha256 IS DISTINCT FROM CAST(:exclude AS char(64))
+                    ORDER BY h.chunk_id, h.distance, h.variant_no
+                )
+                SELECT chunk_id, variant_no, distance, question
+                FROM best
+                ORDER BY distance, chunk_id
+                LIMIT :chunks
+                """;
     }
 
     /**

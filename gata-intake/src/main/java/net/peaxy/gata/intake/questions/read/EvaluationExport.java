@@ -27,6 +27,9 @@ import java.util.stream.Collectors;
  *     for authored text before its first heading, the only other chunks without both.</li>
  * </ul>
  *
+ * <p>Every set carries {@code excludeOwnQuestion: true}: its questions are stored questions, so
+ * without the holdout each would find its own vector and rank its chunk first. A comment says so.
+ *
  * <p>The set is written from an ordered map rather than by serializing {@code EvaluationSet}, so no
  * absent field is written as {@code null}, keys keep the order of the documented examples, and this
  * package needs nothing from the search package.
@@ -37,9 +40,9 @@ public final class EvaluationExport {
     public static final int MAX_QUESTIONS = 1000;
 
     /** Written into every set, because the scores it produces depend on it. */
-    static final String CAVEAT = "Each question was written from its chunk and is embedded in the index, so a "
-            + "question search finds it at distance 0: score question settings with that in mind, or use "
-            + "questionWeights: [0]";
+    static final String CAVEAT = "excludeOwnQuestion: each question was written from its chunk and is embedded in "
+            + "the index, so its question search leaves out its own stored text, which it would find at distance 0. "
+            + "The chunk's other questions still count. Remove the line to score without the holdout";
 
     private static final YAMLMapper YAML = new YAMLMapper();
 
@@ -74,6 +77,7 @@ public final class EvaluationExport {
     static String write(List<String> comments, UUID projectId, List<StoredQuestion> questions) {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put("projects", List.of(projectId.toString()));
+        set.put("excludeOwnQuestion", true);
         set.put("questions", questions.stream().map(EvaluationExport::question).toList());
         StringBuilder out = new StringBuilder();
         for (String line : comments) {

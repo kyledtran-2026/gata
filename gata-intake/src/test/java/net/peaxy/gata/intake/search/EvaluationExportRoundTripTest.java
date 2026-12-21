@@ -40,6 +40,7 @@ class EvaluationExportRoundTripTest {
         List<Question> questions = EvaluationService.validate(set);
 
         assertThat(set.projects()).containsExactly(PROJECT);
+        assertThat(set.holdsOutOwnQuestion()).as("the holdout is on in every exported set").isTrue();
         assertThat(questions).extracting(Question::id)
                 .containsExactly(CHUNK_A + ":1", CHUNK_A + ":2", CHUNK_B + ":1");
         assertThat(questions).extracting(Question::group).containsExactly("TEXT", "TEXT", "FIGURE");
