@@ -1,11 +1,14 @@
 package net.peaxy.gata.intake.ingestion.step;
 
+import net.peaxy.gata.intake.ingestion.settings.DocumentParseOptionsRepository;
 import net.peaxy.gata.intake.ingestion.worker.RunRepository;
 import net.peaxy.gata.intake.mineru.MineruException;
 import net.peaxy.gata.intake.mineru.MineruProperties;
+import net.peaxy.gata.intake.mineru.MineruProperties.ParseOptions;
 import net.peaxy.gata.intake.mineru.MineruService;
 import net.peaxy.gata.intake.mineru.MineruService.TaskState;
 import net.peaxy.gata.intake.mineru.MineruTask;
+import net.peaxy.gata.intake.mineru.ParseOverride;
 import net.peaxy.gata.intake.mineru.ParseSource;
 import net.peaxy.gata.intake.mineru.content.StructuredContentReader;
 import net.peaxy.gata.intake.objectstore.ObjectKeys;
@@ -22,6 +25,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 
 /**
  * Step 200: parse the document with MinerU 4 and store its artifacts under the run's
@@ -33,6 +37,11 @@ import java.util.Objects;
  * the ZIP and unpacks it. Later steps read {@code structured_content.json} through
  * {@link net.peaxy.gata.intake.extraction.profile.ContentLists}; a result without it fails the step,
  * since nothing after parsing could use the run.
+ *
+ * <p>The tier and OCR mode are the configured {@code gata.mineru.parse-options} with the document's
+ * own override applied (gata_documents.parse_ocr_mode, .parse_tier). They are read at each
+ * submission, so a run submitted again after a lost task takes the override as it is then, and they
+ * are recorded on the run before the submission, so a run always says how its text was read.
  *
  * <p>The task id is saved on the run as soon as MinerU has the file, so a worker that takes over
  * after a crash resumes polling instead of submitting again.
@@ -46,12 +55,15 @@ public class ParseStepHandler implements StepHandler {
     private final MineruProperties mineruProps;
     private final ObjectStoreService store;
     private final RunRepository runs;
+    private final DocumentParseOptionsRepository parseOptions;
 
-    public ParseStepHandler(MineruService mineru, MineruProperties mineruProps, ObjectStoreService store, RunRepository runs) {
+    public ParseStepHandler(MineruService mineru, MineruProperties mineruProps, ObjectStoreService store, RunRepository runs,
+                            DocumentParseOptionsRepository parseOptions) {
         this.mineru = mineru;
         this.mineruProps = mineruProps;
         this.store = store;
         this.runs = runs;
+        this.parseOptions = parseOptions;
     }
 
     static final Step STEP = Step.PARSE_MINERU;
@@ -87,9 +99,20 @@ public class ParseStepHandler implements StepHandler {
     }
 
     private MineruTask submit(RunContext ctx) {
+        ParseOverride override = parseOptions.override(ctx.documentId());
+        ParseOptions options = mineruProps.parseOptions().withOverride(override);
+        // Recorded first: a run that lost its lease submits nothing, and a submitted task is never
+        // without the options it was sent with.
+        if (!parseOptions.recordOnRun(ctx.runId(), ctx.workerId(), options)) {
+            throw new CancellationException("Run " + ctx.runId() + " lost its lease before submitting to MinerU");
+        }
+        if (!override.isEmpty()) {
+            LOG.info("Run {}: document {} parses with its own options (ocr_mode {}, tier {})", ctx.runId(),
+                    ctx.documentId(), options.ocrMode().value(), options.tier() == null ? "server's choice" : options.tier().value());
+        }
         ParseSource source = new ParseSource(ctx.documentObjectName() + "." + ctx.fileExt(), ctx.sourceContentType(),
                 ctx.sourceSize(), () -> store.open(ctx.sourceKey()));
-        MineruTask task = mineru.submit(source);
+        MineruTask task = mineru.submit(source, options);
         if (!runs.setMineruTask(ctx.runId(), ctx.workerId(), task.taskId(), task.baseUrl())) {
             LOG.warn("Run {} lost its lease after submitting MinerU task {}", ctx.runId(), task.taskId());
         }
@@ -113,9 +136,13 @@ public class ParseStepHandler implements StepHandler {
 
             LOG.info("Run {}: stored MinerU output ({} files, {} images, {} bytes; tier {}, MinerU {})", ctx.runId(),
                     stats.files(), stats.images(), stats.bytes(), state.tier(), state.parserVersion());
+            // Read back rather than carried from submit: a resumed run did not submit in this attempt.
+            ParseOptions sent = parseOptions.recorded(ctx.runId()).orElse(null);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("mineruTaskId", task.taskId());
             details.put("mineruBaseUrl", task.baseUrl().toString());
+            details.put("ocrMode", sent == null ? null : sent.ocrMode().code());
+            details.put("requestedTier", sent == null || sent.tier() == null ? null : sent.tier().code());
             details.put("tier", state.tier());
             details.put("mineruVersion", state.parserVersion());
             details.put("parseMs", state.durationMs());

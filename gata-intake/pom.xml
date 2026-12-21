@@ -104,6 +104,11 @@
 			<groupId>org.apache.commons</groupId>
 			<artifactId>commons-csv</artifactId>
 		</dependency>
+		<dependency>
+			<groupId>org.apache.lucene</groupId>
+			<artifactId>lucene-analysis-common</artifactId>
+			<version>10.5.2</version> <!-- or match your lucene-core version -->
+		</dependency>
 		<!-- Markdown for step 21: CommonMark syntax tree, GFM tables, YAML front matter. No dependencies of its own. -->
 		<dependency>
 			<groupId>org.commonmark</groupId>

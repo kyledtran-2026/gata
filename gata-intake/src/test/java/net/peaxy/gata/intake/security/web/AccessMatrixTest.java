@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.security.web;
 
+import net.peaxy.gata.intake.chunking.ProjectWordController;
+import net.peaxy.gata.intake.chunking.ProjectWordService;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatusController;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatusService;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileController;
@@ -47,7 +49,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 @WebMvcTest(controllers = {ProjectController.class, CustomerController.class, PipelineStatusController.class,
         QuestionProfileController.class, ApiKeyController.class, KeyInfoController.class,
-        StoredQuestionController.class})
+        StoredQuestionController.class, ProjectWordController.class})
 @Import(AccessTestConfig.class)
 class AccessMatrixTest {
 
@@ -71,6 +73,8 @@ class AccessMatrixTest {
     ApiKeyService apiKeys;
     @MockitoBean
     StoredQuestionService storedQuestions;
+    @MockitoBean
+    ProjectWordService projectWords;
 
     private static final String PROJECT = "/api/v1/projects/" + MANUALS;
     private static final String CUSTOMER = "/api/v1/customers/" + ACME;
@@ -80,6 +84,16 @@ class AccessMatrixTest {
         expect(HttpMethod.GET, PROJECT, row(200, 200, 200, 200, 200, 404));
         expect(HttpMethod.PUT, PROJECT, row(200, 200, 403, 200, 403, 404));
         expect(HttpMethod.DELETE, PROJECT, row(204, 204, 403, 403, 403, 404));
+    }
+
+    @Test
+    void projectWordsAreReadWithAProjectAndWrittenWithAWriteKey() throws Exception {
+        // Unlike deleting the project, removing one of its words is project WRITE, not a customer-key operation.
+        expect(HttpMethod.GET, PROJECT + "/words", row(200, 200, 200, 200, 200, 404));
+        expect(HttpMethod.PUT, PROJECT + "/words/peterbilt", row(200, 200, 403, 200, 403, 404));
+        expect(HttpMethod.DELETE, PROJECT + "/words/peterbilt", row(204, 204, 403, 204, 403, 404));
+        expect(HttpMethod.GET, "/api/v1/projects/" + DRAWINGS + "/words", row(200, 200, 200, 404, 404, 404),
+                "a sibling project's words");
     }
 
     @Test

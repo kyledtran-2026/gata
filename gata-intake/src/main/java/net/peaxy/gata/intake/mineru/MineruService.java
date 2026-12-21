@@ -87,22 +87,23 @@ public class MineruService implements AutoCloseable {
 
     // ---------------------------------------------------------------- submit
 
+    /** {@link #submit(ParseSource, MineruProperties.ParseOptions)} with the configured options. */
+    public MineruTask submit(ParseSource source) {
+        return submit(source, props.parseOptions());
+    }
+
     /**
      * Creates a task for the document and uploads its bytes. Returns once MinerU has the file, so
      * a task stored on the run always has its file. If the upload fails, the task is cancelled,
      * since MinerU would otherwise keep it waiting for its file until the upload link expires.
+     *
+     * @param options the tier and OCR mode to send: the parse step passes the configured options
+     *                with the document's own override applied
      */
-    public MineruTask submit(ParseSource source) {
+    public MineruTask submit(ParseSource source, MineruProperties.ParseOptions options) {
         URI base = chooseBaseUrl();
         String name = safeFilename(source.filename());
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("files", List.of(Map.of("file_name", name, "bytes", source.contentLength())));
-        MineruProperties.ParseOptions options = props.parseOptions();
-        if (options.tier() != null) {
-            body.put("tier", options.tier().value());
-        }
-        body.put("ocr_mode", options.ocrMode().value());
-        body.put("output_formats", List.of("default"));
+        Map<String, Object> body = taskRequest(name, source.contentLength(), options);
 
         HttpRequest create = HttpRequest.newBuilder(endpoint(base, "/v1/tasks"))
                 .timeout(props.readTimeout())
@@ -131,8 +132,25 @@ public class MineruService implements AutoCloseable {
             cancelQuietly(task);
             throw e;
         }
-        LOG.info("Submitted {} ({} bytes) to {} as task {}", name, source.contentLength(), base, task.taskId());
+        LOG.info("Submitted {} ({} bytes) to {} as task {} (ocr_mode {}, tier {})", name, source.contentLength(), base,
+                task.taskId(), options.ocrMode().value(), options.tier() == null ? "server's choice" : options.tier().value());
         return task;
+    }
+
+    /**
+     * The JSON manifest of {@code POST /v1/tasks}: one file, the OCR mode, the tier when one is
+     * requested (without it the server picks its best), and the default output formats. Kept apart
+     * so the request MinerU receives can be checked without a server.
+     */
+    static Map<String, Object> taskRequest(String fileName, long bytes, MineruProperties.ParseOptions options) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("files", List.of(Map.of("file_name", fileName, "bytes", bytes)));
+        if (options.tier() != null) {
+            body.put("tier", options.tier().value());
+        }
+        body.put("ocr_mode", options.ocrMode().value());
+        body.put("output_formats", List.of("default"));
+        return body;
     }
 
     private void upload(MineruTask task, CreatedFile file, ParseSource source, String name) {
