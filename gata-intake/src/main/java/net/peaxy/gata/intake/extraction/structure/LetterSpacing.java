@@ -1,0 +1,677 @@
+package net.peaxy.gata.intake.extraction.structure;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * Removes the spaces a PDF's text layer put inside words ("I n cold weathe r, fast e ng i n e sta
+ * rti ng"), one text at a time. {@link LetterSpacingRepair} decides which texts of a document get it.
+ *
+ * <p>The repair only removes spaces between pieces; it never adds a space and never changes a letter.
+ * Every real word break is among the spaces printed, so the right reading is always reachable, and
+ * the only possible mistake is a wrong boundary, never a wrong character. A name cannot turn into a
+ * dictionary word.
+ *
+ * <p><b>Tokens.</b> A text is split at spaces. A token is joinable when, apart from opening
+ * punctuation before it and closing punctuation after it, it is letters only (apostrophes and
+ * single hyphens inside allowed: "a nti-lock" is "anti-lock"). Tokens with digits, slashes or
+ * markup ("1-800", "Y53-6076", "$x$") stand alone and are never joined, so part numbers and values
+ * stay as printed. A hyphenated word is known when the word test knows it whole or every part. Opening punctuation may
+ * only start a joined word and closing punctuation only end one.
+ *
+ * <p><b>Clauses.</b> Tokens are read in clauses: up to and including a token whose closing
+ * punctuation holds one of {@code , . ; : ! ?}, and at most to the end of a line. A clause that
+ * cannot be read stops only itself.
+ *
+ * <p><b>Readings.</b> A reading splits a clause into groups of neighbouring tokens. A group of two
+ * or more tokens is valid when its letters, joined, pass the word test. A single token is valid
+ * when it passes the word test, stands alone (digits and markup), or has at least
+ * {@link Settings#minStandalone()} letters: an unknown long token is a name or a term, and is
+ * counted as unknown. A token of up to three letters that fails the word test ("ng", "rti") is a
+ * fragment and must be joined. Of all valid readings, those with the fewest unknown tokens are kept:
+ * "rel ieve" is a valid reading ("rel" is a dictionary word, "ieve" an unknown token) and
+ * "relieve" has no unknown token, so it wins.
+ *
+ * <p><b>Ambiguity.</b> Among the kept readings, the one with the most words (spaces removed only
+ * where needed) and the one with the fewest are compared. Where they agree, that reading is used.
+ * Where they differ and the reading with the most words leaves the tokens as printed ("a part",
+ * "in to"), they stay as printed, unless the document uses the joined word more often than the
+ * rarest printed one ("ope rate": "operate" over "ope"). Where they differ otherwise ("O pe
+ * rati ng": "Ope rating" or "Operating"; "b e a t": "be at" or "beat"), the document's vocabulary
+ * decides: the reading whose rarest word the document uses more often wins. When the document uses
+ * neither, a reading that makes the whole span one word of {@value #LONG_WORD} letters or more wins
+ * ("fol lowi ng" is "following", not "fol lowing"). Otherwise the span is left as printed and
+ * reported ("b e a t"), because a membership test cannot choose.
+ *
+ * <p><b>Unresolved.</b> A fragment that joins into no known word (often in a name: "Pe te rb il t")
+ * is left as printed together with the words joined next to it, which were joined around a piece
+ * that fits nowhere and are a guess. The rest of the clause is repaired, and the fragments are
+ * reported so a reviewer can add the name to the project's words.
+ *
+ * <p><b>Punctuation.</b> In a repaired clause, a token of closing punctuation only (",", ".") is
+ * attached to the word or closing parenthesis before it, and "(" or "[" alone to the word after it ("( D E F )" becomes
+ * "(DEF)" when DEF is a known word).
+ */
+public final class LetterSpacing {
+
+    /**
+     * @param fragmentShare a text is letter-spaced when at least this share of its words are fragments
+     * @param minWords      ... and it has at least this many words; shorter texts are repaired only
+     *                      in a letter-spaced document
+     * @param maxJoin       most tokens joined into one word
+     * @param minStandalone fewest letters an unknown token needs to stand alone
+     * @param documentShare a document is letter-spaced when at least this share of its texts of
+     *                      {@code minWords} words or more are letter-spaced; then every text with
+     *                      a fragment is repaired, headings and short list items included
+     */
+    public record Settings(double fragmentShare, int minWords, int maxJoin, int minStandalone, double documentShare) {
+
+        public static final Settings DEFAULTS = new Settings(0.25, 8, 10, 4, 0.3);
+
+        public Settings {
+            if (!(fragmentShare > 0 && fragmentShare <= 1)) {
+                throw new IllegalArgumentException("fragment-share must be above 0 and at most 1: " + fragmentShare);
+            }
+            if (minWords < 1) {
+                throw new IllegalArgumentException("min-words must be at least 1: " + minWords);
+            }
+            if (maxJoin < 2 || maxJoin > 32) {
+                throw new IllegalArgumentException("max-join must be 2 to 32: " + maxJoin);
+            }
+            if (minStandalone < 2) {
+                throw new IllegalArgumentException("min-standalone must be at least 2: " + minStandalone);
+            }
+            if (!(documentShare > 0 && documentShare <= 1)) {
+                throw new IllegalArgumentException("document-share must be above 0 and at most 1: " + documentShare);
+            }
+        }
+    }
+
+    /** Words and fragments of one text, for the gate. */
+    public record Counts(int words, int fragments) {
+
+        /** Letter-spaced on its own: enough words, and enough of them fragments. */
+        public boolean spaced(Settings s) {
+            return words >= s.minWords() && fragments >= s.fragmentShare() * words;
+        }
+
+        /** Whether the text is repaired: letter-spaced on its own, or any fragment in a letter-spaced document. */
+        public boolean gated(Settings s, boolean documentSpaced) {
+            return spaced(s) || (documentSpaced && fragments > 0);
+        }
+    }
+
+    /**
+     * The text after the repair, and the clauses that changed or could not be read.
+     *
+     * @param undecided spans whose reading was not settled by the word test alone: left as printed
+     *                  as ambiguous or unread, or read with the document's vocabulary. Their words are
+     *                  no evidence for that vocabulary.
+     */
+    public record Result(String text, List<SpacedClause> clauses, List<String> undecided) {
+
+        public Result {
+            clauses = List.copyOf(clauses);
+            undecided = List.copyOf(undecided);
+        }
+    }
+
+    /** Fragments are this long at most. */
+    static final int MAX_FRAGMENT = 3;
+    /**
+     * An ambiguous span neither reading of which the document uses elsewhere is read as one word
+     * when that word has at least this many letters ("fol lowi ng" as "following", not "fol
+     * lowing"); "a fi re" (afire, a fire) and "b e a t" stay as printed.
+     */
+    static final int LONG_WORD = 6;
+    /** Cost of an unknown token standing alone. */
+    private static final int UNKNOWN = 1;
+    /** Cost of a piece no group holds: more than all unknown tokens a clause can have. */
+    private static final int UNREAD = 1 << 20;
+
+    static final String OPENING = "(\"'“‘*_[";
+    static final String CLOSING = ")\"'”’*_],.;:!?";
+    static final String CLAUSE_END = ",.;:!?";
+    /** A token of only these is attached to the word before it. */
+    static final String ATTACH_BEFORE = ",.;:!?)]";
+    /** A token of only one of these is attached to the word after it. */
+    static final String ATTACH_AFTER = "([";
+
+    private LetterSpacing() {
+    }
+
+    /**
+     * A token: its opening punctuation, its letters, its closing punctuation. Tokens that are not
+     * letters only have an empty core and stand alone.
+     *
+     * @param tail every closing punctuation mark at the end, whether or not the token is joinable;
+     *             decides where a clause ends
+     */
+    record Token(String raw, String lead, String core, String trail, String tail) {
+
+        static Token of(String raw) {
+            int s = 0;
+            int e = raw.length();
+            while (s < e && OPENING.indexOf(raw.charAt(s)) >= 0) {
+                s++;
+            }
+            while (e > s && CLOSING.indexOf(raw.charAt(e - 1)) >= 0) {
+                e--;
+            }
+            int t = raw.length();
+            while (t > 0 && CLOSING.indexOf(raw.charAt(t - 1)) >= 0) {
+                t--;
+            }
+            String tail = raw.substring(t);
+            String core = raw.substring(s, e);
+            return wordLike(core) ? new Token(raw, raw.substring(0, s), core, raw.substring(e), tail)
+                    : new Token(raw, "", "", "", tail);
+        }
+
+        boolean joinable() {
+            return !core.isEmpty();
+        }
+
+        boolean endsClause() {
+            for (int i = 0; i < tail.length(); i++) {
+                if (CLAUSE_END.indexOf(tail.charAt(i)) >= 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        int letters() {
+            return (int) core.codePoints().filter(Character::isLetter).count();
+        }
+
+        boolean fragment(Predicate<String> word) {
+            return joinable() && letters() <= MAX_FRAGMENT && !known(core, word);
+        }
+    }
+
+    /** Letters, with combining marks and apostrophes inside; starts and ends with a letter. */
+    private static boolean wordLike(String s) {
+        if (s.isEmpty()) {
+            return false;
+        }
+        if (!Character.isLetter(s.codePointAt(0)) || !Character.isLetter(s.codePointBefore(s.length()))) {
+            return false;
+        }
+        return s.codePoints().allMatch(c -> Character.isLetter(c) || c == '\'' || c == '’' || c == '-'
+                || Character.getType(c) == Character.NON_SPACING_MARK
+                || Character.getType(c) == Character.COMBINING_SPACING_MARK)
+                && !s.contains("--");
+    }
+
+    /** Joinable tokens and fragments of a text. */
+    public static Counts count(String text, Predicate<String> word) {
+        int words = 0;
+        int fragments = 0;
+        for (String raw : text.split("\\s+")) {
+            if (raw.isEmpty()) {
+                continue;
+            }
+            Token t = Token.of(raw);
+            if (t.joinable()) {
+                words++;
+                if (t.fragment(word)) {
+                    fragments++;
+                }
+            }
+        }
+        return new Counts(words, fragments);
+    }
+
+    /** The letters-only words of a text, as they are printed: what a clean text adds to the document's words. */
+    public static List<String> words(String text) {
+        List<String> out = new ArrayList<>();
+        for (String raw : text.split("\\s+")) {
+            if (!raw.isEmpty()) {
+                Token t = Token.of(raw);
+                if (t.joinable()) {
+                    out.add(t.core());
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Repairs one text. The caller has decided the text is letter-spaced ({@link Counts#gated}).
+     *
+     * @param elementIndex the element the text came from, for the clauses reported; -1 for a title
+     */
+    public static Result repair(String text, int elementIndex, Predicate<String> word, Settings settings) {
+        return repair(text, elementIndex, word, settings, Map.of());
+    }
+
+    /**
+     * @param vocabulary how often each word (lower case) occurs in the document's clean text and in
+     *                   its unambiguous repairs; decides spans that read two ways
+     */
+    public static Result repair(String text, int elementIndex, Predicate<String> word, Settings settings,
+                                Map<String, Integer> vocabulary) {
+        List<SpacedClause> clauses = new ArrayList<>();
+        List<String> undecided = new ArrayList<>();
+        String[] lines = text.split("\n", -1);
+        StringBuilder out = new StringBuilder(text.length());
+        for (int l = 0; l < lines.length; l++) {
+            if (l > 0) {
+                out.append('\n');
+            }
+            out.append(line(lines[l], elementIndex, word, settings, vocabulary, clauses, undecided));
+        }
+        return new Result(out.toString(), clauses, undecided);
+    }
+
+    // ---------------------------------------------------------------- one line
+
+    private static String line(String line, int element, Predicate<String> word, Settings settings,
+                               Map<String, Integer> vocabulary, List<SpacedClause> clauses,
+                               List<String> undecided) {
+        // Tokens and the spaces between them, so spaces not removed are kept exactly as printed.
+        List<String> raws = new ArrayList<>();
+        List<String> gaps = new ArrayList<>();
+        int i = 0;
+        int n = line.length();
+        int start = 0;
+        while (start < n && line.charAt(start) == ' ') {
+            start++;
+        }
+        String prefix = line.substring(0, start);
+        i = start;
+        while (i < n) {
+            int e = i;
+            while (e < n && line.charAt(e) != ' ') {
+                e++;
+            }
+            raws.add(line.substring(i, e));
+            int g = e;
+            while (g < n && line.charAt(g) == ' ') {
+                g++;
+            }
+            gaps.add(line.substring(e, g));
+            i = g;
+        }
+        if (raws.isEmpty()) {
+            return line;
+        }
+        Token[] tokens = raws.stream().map(Token::of).toArray(Token[]::new);
+
+        StringBuilder out = new StringBuilder(line.length()).append(prefix);
+        int a = 0;
+        while (a < tokens.length) {
+            int b = a;
+            while (b < tokens.length - 1 && !tokens[b].endsClause()) {
+                b++;
+            }
+            b++;
+            Clause c = clause(tokens, gaps, a, b, word, settings, vocabulary);
+            out.append(c.text());
+            undecided.addAll(c.undecided());
+            if (c.report() != null) {
+                clauses.add(c.report().at(element));
+            }
+            out.append(gaps.get(b - 1));
+            a = b;
+        }
+        return out.toString();
+    }
+
+    private record Clause(String text, SpacedClause report, List<String> undecided) {
+    }
+
+    // ---------------------------------------------------------------- one clause
+
+    private static Clause clause(Token[] all, List<String> gaps, int a, int b, Predicate<String> word,
+                                 Settings settings, Map<String, Integer> vocabulary) {
+        int n = b - a;
+        String original = join(all, gaps, a, b);
+        int k = settings.maxJoin();
+
+        // cost[i][len]: -1 not a group; 0 a known word or a token that stands alone; UNKNOWN an
+        // unknown token of minStandalone letters or more; UNREAD a piece no group can hold, kept
+        // only so the rest of the clause still has a reading.
+        int[][] cost = new int[n][k + 1];
+        // How much the document uses each known word: the last tie-break between readings with the
+        // same cost and word count ("an d in" read as "and in", not "an din").
+        double[][] score = new double[n][k + 1];
+        for (int[] row : cost) {
+            Arrays.fill(row, -1);
+        }
+        for (int i = 0; i < n; i++) {
+            Token t = all[a + i];
+            if (!t.joinable()) {
+                cost[i][1] = 0;
+                continue;
+            }
+            if (known(t.core(), word)) {
+                cost[i][1] = 0;
+                score[i][1] = score(t.core(), vocabulary);
+            } else if (t.letters() >= settings.minStandalone()) {
+                cost[i][1] = UNKNOWN;
+            } else {
+                cost[i][1] = UNREAD;
+            }
+            if (!t.trail().isEmpty()) {
+                continue;
+            }
+            StringBuilder joined = new StringBuilder(t.core());
+            for (int len = 2; len <= k && i + len <= n; len++) {
+                Token next = all[a + i + len - 1];
+                if (!next.joinable() || !next.lead().isEmpty()) {
+                    break;
+                }
+                joined.append(next.core());
+                if (joined.length() > WordTest.MAX_LENGTH) {
+                    break;
+                }
+                if (known(joined.toString(), word)) {
+                    cost[i][len] = 0;
+                    score[i][len] = score(joined.toString(), vocabulary);
+                }
+                if (!next.trail().isEmpty()) {
+                    break;
+                }
+            }
+        }
+
+        // Two shortest-path passes over the same graph: the lowest cost (fewest unread pieces, then
+        // fewest unknown tokens) first, then the most words (spaces removed only where needed) and
+        // the fewest words.
+        long[] costMost = filled(n + 1);
+        int[] wordsMost = new int[n + 1];
+        double[] scoreMost = new double[n + 1];
+        double[] scoreFewest = new double[n + 1];
+        int[] backMost = new int[n + 1];
+        long[] costFewest = filled(n + 1);
+        int[] wordsFewest = new int[n + 1];
+        int[] backFewest = new int[n + 1];
+        costMost[0] = 0;
+        costFewest[0] = 0;
+        for (int i = 0; i < n; i++) {
+            for (int len = 1; len <= k && i + len <= n; len++) {
+                if (cost[i][len] < 0) {
+                    continue;
+                }
+                int j = i + len;
+                long c = costMost[i] + cost[i][len];
+                int w = wordsMost[i] + 1;
+                double sc = scoreMost[i] + score[i][len];
+                if (c < costMost[j] || (c == costMost[j] && (w > wordsMost[j]
+                        || (w == wordsMost[j] && sc > scoreMost[j])))) {
+                    costMost[j] = c;
+                    wordsMost[j] = w;
+                    scoreMost[j] = sc;
+                    backMost[j] = i;
+                }
+                c = costFewest[i] + cost[i][len];
+                w = wordsFewest[i] + 1;
+                sc = scoreFewest[i] + score[i][len];
+                if (c < costFewest[j] || (c == costFewest[j] && (w < wordsFewest[j]
+                        || (w == wordsFewest[j] && sc > scoreFewest[j])))) {
+                    costFewest[j] = c;
+                    wordsFewest[j] = w;
+                    scoreFewest[j] = sc;
+                    backFewest[j] = i;
+                }
+            }
+        }
+
+        boolean[] cutMost = cuts(backMost, n);
+        boolean[] cutFewest = cuts(backFewest, n);
+        List<String> undecided = new ArrayList<>();
+        List<int[]> groups = new ArrayList<>();
+        // Tokens left as printed: ambiguous spans, and the pieces around an unread one.
+        boolean[] asPrinted = new boolean[n];
+        List<int[]> spanRanges = new ArrayList<>();
+        int p = 0;
+        while (p < n) {
+            int q = p + 1;
+            while (!(cutMost[q] && cutFewest[q])) {
+                q++;
+            }
+            boolean same = true;
+            boolean mostKeepsTokens = true;
+            for (int m = p + 1; m < q; m++) {
+                same &= cutMost[m] == cutFewest[m];
+                mostKeepsTokens &= cutMost[m];
+            }
+            boolean[] chosen;
+            if (same) {
+                chosen = cutMost;
+            } else if (mostKeepsTokens) {
+                // Printed as words already ("a part", "ope rate"): kept, unless the document uses the
+                // joined word more than the rarest printed one ("operate" over "ope").
+                chosen = rarest(all, a, p, q, cutFewest, vocabulary) > rarest(all, a, p, q, cutMost, vocabulary)
+                        ? cutFewest : cutMost;
+                undecided.add(join(all, gaps, a + p, a + q));
+            } else {
+                chosen = choose(all, a, p, q, cutMost, cutFewest, vocabulary);
+                undecided.add(join(all, gaps, a + p, a + q));
+            }
+            if (chosen != null) {
+                int g = p;
+                for (int m = p + 1; m <= q; m++) {
+                    if (chosen[m]) {
+                        groups.add(new int[]{g, m});
+                        g = m;
+                    }
+                }
+            } else {
+                for (int m = p; m < q; m++) {
+                    groups.add(new int[]{m, m + 1});
+                    asPrinted[m] = true;
+                }
+                spanRanges.add(new int[]{p, q});
+            }
+            p = q;
+        }
+
+        // An unread piece takes the joined words next to it with it: they were joined around a
+        // piece that fits nowhere, so they are a guess ("Pe te rb il t" read as "Pete rb il t").
+        Set<String> fragments = new LinkedHashSet<>();
+        boolean unread = false;
+        for (int g = 0; g < groups.size(); g++) {
+            // A piece of an ambiguous span was read in both readings; it is printed as it is already.
+            if (!unreadGroup(groups.get(g), cost) || asPrinted[groups.get(g)[0]]) {
+                continue;
+            }
+            unread = true;
+            int from = g;
+            while (from > 0 && (joinedGroup(groups.get(from - 1)) || unreadGroup(groups.get(from - 1), cost))) {
+                from--;
+            }
+            int to = g;
+            while (to + 1 < groups.size()
+                    && (joinedGroup(groups.get(to + 1)) || unreadGroup(groups.get(to + 1), cost))) {
+                to++;
+            }
+            int first = groups.get(from)[0];
+            int last = groups.get(to)[1];
+            if (!asPrinted[first]) {
+                spanRanges.add(new int[]{first, last});
+                undecided.add(join(all, gaps, a + first, a + last));
+            }
+            for (int m = first; m < last; m++) {
+                asPrinted[m] = true;
+                if (all[a + m].fragment(word)) {
+                    fragments.add(all[a + m].core());
+                }
+            }
+        }
+        List<int[]> kept = new ArrayList<>();
+        for (int[] g : groups) {
+            if (asPrinted[g[0]] && g[1] - g[0] > 1) {
+                for (int m = g[0]; m < g[1]; m++) {
+                    kept.add(new int[]{m, m + 1});
+                }
+            } else {
+                kept.add(g);
+            }
+        }
+        spanRanges.sort((x, y) -> Integer.compare(x[0], y[0]));
+        List<String> spans = new ArrayList<>();
+        for (int[] r : spanRanges) {
+            spans.add(join(all, gaps, a + r[0], a + r[1]));
+        }
+
+        String repaired = assemble(all, gaps, a, kept);
+        if (repaired.equals(original) && spans.isEmpty()) {
+            return new Clause(original, null, undecided);
+        }
+        SpacedClause.Outcome outcome = unread ? SpacedClause.Outcome.UNRESOLVED
+                : spans.isEmpty() ? SpacedClause.Outcome.REPAIRED : SpacedClause.Outcome.AMBIGUOUS;
+        return new Clause(repaired, new SpacedClause(-1, original, repaired, outcome, spans, List.copyOf(fragments)),
+                undecided);
+    }
+
+    /**
+     * The reading of an ambiguous span whose words the document uses more: each reading scores the
+     * count of its rarest word, and the higher score wins. "O pe rati ng" reads "Ope rating" or
+     * "Operating"; a manual that prints "operating" a hundred times and "ope" never takes
+     * "Operating". Without a winner, one long word ({@link #LONG_WORD}) wins over pieces the
+     * document never uses. Null otherwise: the span stays as printed.
+     */
+    private static boolean[] choose(Token[] all, int a, int p, int q, boolean[] cutMost, boolean[] cutFewest,
+                                    Map<String, Integer> vocabulary) {
+        int most = rarest(all, a, p, q, cutMost, vocabulary);
+        int fewest = rarest(all, a, p, q, cutFewest, vocabulary);
+        if (most != fewest) {
+            return most > fewest ? cutMost : cutFewest;
+        }
+        // Neither is seen elsewhere in the document, typically because the word is spaced the same
+        // way wherever it occurs ("fol lowi ng"). One long known word read across the pieces is
+        // then taken: pieces lining up into a word of LONG_WORD letters by chance is rare, while
+        // short words such as "fol" and "ope" are exactly what fragments happen to spell.
+        if (most == 0 && longWord(all, a, p, q, cutFewest)) {
+            return cutFewest;
+        }
+        return null;
+    }
+
+    /**
+     * Whether the word test knows a word; a hyphenated one ("anti-lock", "lock-up") when it knows
+     * it whole or knows every part.
+     */
+    static boolean known(String word, Predicate<String> test) {
+        if (test.test(word)) {
+            return true;
+        }
+        if (word.indexOf('-') < 0) {
+            return false;
+        }
+        for (String part : word.split("-", -1)) {
+            if (part.isEmpty() || !test.test(part)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double score(String word, Map<String, Integer> vocabulary) {
+        return Math.log1p(vocabulary.getOrDefault(word.toLowerCase(Locale.ROOT), 0));
+    }
+
+    /** Whether the span is one word of at least {@link #LONG_WORD} letters in this reading. */
+    private static boolean longWord(Token[] all, int a, int p, int q, boolean[] cut) {
+        for (int m = p + 1; m < q; m++) {
+            if (cut[m]) {
+                return false;
+            }
+        }
+        int letters = 0;
+        for (int m = p; m < q; m++) {
+            letters += all[a + m].letters();
+        }
+        return letters >= LONG_WORD;
+    }
+
+    private static int rarest(Token[] all, int a, int p, int q, boolean[] cut, Map<String, Integer> vocabulary) {
+        int rarest = Integer.MAX_VALUE;
+        StringBuilder w = new StringBuilder();
+        for (int m = p; m < q; m++) {
+            w.append(all[a + m].core());
+            if (cut[m + 1]) {
+                if (!w.isEmpty()) {
+                    rarest = Math.min(rarest, vocabulary.getOrDefault(w.toString().toLowerCase(Locale.ROOT), 0));
+                }
+                w.setLength(0);
+            }
+        }
+        return rarest == Integer.MAX_VALUE ? 0 : rarest;
+    }
+
+    private static boolean unreadGroup(int[] g, int[][] cost) {
+        return g[1] - g[0] == 1 && cost[g[0]][1] == UNREAD;
+    }
+
+    private static boolean joinedGroup(int[] g) {
+        return g[1] - g[0] > 1;
+    }
+
+    private static boolean[] cuts(int[] back, int n) {
+        boolean[] cut = new boolean[n + 1];
+        for (int j = n; j > 0; j = back[j]) {
+            cut[j] = true;
+        }
+        cut[0] = true;
+        return cut;
+    }
+
+    /** The groups joined, the spaces between groups kept, lone punctuation attached. */
+    private static String assemble(Token[] all, List<String> gaps, int a, List<int[]> groups) {
+        List<String> pieces = new ArrayList<>(groups.size());
+        List<String> between = new ArrayList<>(groups.size());
+        for (int[] g : groups) {
+            StringBuilder piece = new StringBuilder();
+            for (int m = g[0]; m < g[1]; m++) {
+                piece.append(all[a + m].raw());
+            }
+            pieces.add(piece.toString());
+            between.add(gaps.get(a + g[1] - 1));
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < pieces.size(); i++) {
+            out.append(pieces.get(i));
+            if (i + 1 < pieces.size() && !attached(pieces.get(i), pieces.get(i + 1))) {
+                out.append(between.get(i));
+            }
+        }
+        return out.toString();
+    }
+
+    /** Whether the space between two pieces goes: "e ng i n e ." and "( DEF" lose it. */
+    private static boolean attached(String left, String right) {
+        int end = left.codePointBefore(left.length());
+        boolean closes = right.chars().allMatch(c -> ATTACH_BEFORE.indexOf(c) >= 0)
+                && (Character.isLetter(end) || end == ')');
+        boolean opens = left.length() == 1 && ATTACH_AFTER.indexOf(left.charAt(0)) >= 0
+                && Character.isLetter(right.codePointAt(0));
+        return closes || opens;
+    }
+
+    private static String join(Token[] all, List<String> gaps, int from, int to) {
+        StringBuilder out = new StringBuilder();
+        for (int m = from; m < to; m++) {
+            out.append(all[m].raw());
+            if (m + 1 < to) {
+                out.append(gaps.get(m));
+            }
+        }
+        return out.toString();
+    }
+
+    private static long[] filled(int size) {
+        long[] a = new long[size];
+        Arrays.fill(a, Long.MAX_VALUE);
+        return a;
+    }
+}

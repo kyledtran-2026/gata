@@ -52,10 +52,12 @@ import java.util.stream.Collectors;
  * <li>A title right after a bare "CHAPTER 6" or "SECTION II" label completes that heading.</li>
  * <li>A chapter or appendix whose heading MinerU missed is opened where the page labels change
  *     prefix ("J-40" to "K-1"), if the new prefix recurs on the next pages and comes later in order.</li>
+ * <li>Spaces a PDF's text layer put inside words ("e ng i n e") are removed when the caller passes a
+ *     word test ({@link LetterSpacingRepair}), in documents that have line breaks.</li>
  * <li>Words a PDF line break split with a hyphen ("STA-TOR") are rejoined when the document spells
  *     them whole elsewhere, or when the project decided so ({@link TextRepair}), in documents that
  *     have line breaks: MinerU's reading of a PDF or image, never an authored file or MinerU's
- *     native reading of Word, HTML, or slides.</li> *
+ *     native reading of Word, HTML, or slides.</li>
  * </ul>
  *
  * <p><b>Authored files.</b> A content list step 210 wrote from a Markdown, text, CSV, or spreadsheet
@@ -127,7 +129,15 @@ public final class StructureBuilder {
      */
     public static StructuredDocument build(ContentList list, DocumentConventions conventions,
                                            Map<String, SplitWord.Decision> splitWordDecisions) {
-        return new Run(list, conventions, PageLabels.extract(list), splitWordDecisions).build();
+        return build(list, conventions, TextRepairInputs.of(splitWordDecisions));
+    }
+
+    /**
+     * @param inputs the project's split-word decisions, and the word test for the letter-spacing
+     *               repair; step 400 passes them ({@code TextRepairInputSource})
+     */
+    public static StructuredDocument build(ContentList list, DocumentConventions conventions, TextRepairInputs inputs) {
+        return new Run(list, conventions, PageLabels.extract(list), inputs).build();
     }
 
     /**
@@ -203,13 +213,13 @@ public final class StructureBuilder {
         private int current;
         private int lastProseX0 = -1;
         private int lastPage = -1;
-        private final Map<String, SplitWord.Decision> splitWordDecisions;
+        private final TextRepairInputs inputs;
 
         Run(ContentList list, DocumentConventions conventions, Map<Integer, String> pageLabels,
-            Map<String, SplitWord.Decision> splitWordDecisions) {
+            TextRepairInputs inputs) {
             this.list = list;
             this.conventions = conventions;
-            this.splitWordDecisions = splitWordDecisions;
+            this.inputs = inputs;
             this.authoredHeadings = list.authored() && list.blocks().anyMatch(Block.Title.class::isInstance);
             this.pageLabels = pageLabels;
             this.chapterStarts = chapterStarts(pageLabels, conventions);
@@ -237,15 +247,26 @@ public final class StructureBuilder {
             }
             Section root = stack.getFirst().freeze();
             List<SplitWord> splitWords = List.of();
+            List<SpacedClause> spacedClauses = List.of();
+            LetterSpacingRepair.Summary letterSpacing = LetterSpacingRepair.Summary.NONE;
             if (hasLineBreaks(list)) {
+                if (inputs.wordTest() != null) {
+                    // Before the hyphen repair: "STA- TOR" is a candidate only between whole words,
+                    // which letter-spaced text does not have.
+                    LetterSpacingRepair.Result spaced = LetterSpacingRepair.repair(root, inputs.wordTest(),
+                            inputs.letterSpacing());
+                    root = spaced.root();
+                    spacedClauses = spaced.clauses();
+                    letterSpacing = spaced.summary();
+                }
                 // After the whole tree exists: a form is decided from the vocabulary of the whole document.
-                TextRepair.Result repaired = TextRepair.repair(root, splitWordDecisions);
+                TextRepair.Result repaired = TextRepair.repair(root, inputs.splitWordDecisions());
                 root = repaired.root();
                 splitWords = repaired.splitWords();
             }
             reportIncompleteTables(root);
             return new StructuredDocument(documentTitle(), documentId(), conventions.name(), root, pageLabels, diagnostics,
-                    paginated(list), splitWords);
+                    paginated(list), splitWords, spacedClauses, letterSpacing);
         }
 
         /**

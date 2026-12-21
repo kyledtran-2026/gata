@@ -12,6 +12,7 @@ import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
 import net.peaxy.gata.intake.extraction.profile.OutlineAgreement;
 import net.peaxy.gata.intake.extraction.profile.ProfileScore;
 import net.peaxy.gata.intake.extraction.structure.Diagnostic;
+import net.peaxy.gata.intake.extraction.structure.LetterSpacingRepair;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
 import net.peaxy.gata.intake.extraction.structure.StructureBuilder;
 import net.peaxy.gata.intake.extraction.structure.StructuredDocument;
@@ -43,6 +44,9 @@ import net.peaxy.gata.intake.ingestion.step.Step;
  * <p>The structure is built with the run's extraction profile, the one steps 310 and 320 recorded, so
  * chunks and stored tables come from the same structure. Building it also:
  * <ul>
+ * <li>removes the spaces a PDF's text layer put inside words ({@code LetterSpacingRepair}), with the
+ *     spelling dictionary and the project's words; the clauses repaired, found ambiguous or left
+ *     unresolved are stored in gata_run_spaced_clauses for review;</li>
  * <li>rejoins words broken by a hyphen at a line end ({@code TextRepair}), with the project's
  *     split-word decisions ahead of the vocabulary rules; the forms found and what was done with
  *     each are stored in gata_run_split_words for review;</li>
@@ -82,7 +86,8 @@ public class ChunkingStepHandler implements StepHandler {
     private final ChunkSourceRepository sources;
     private final ChunkRepository chunks;
     private final SplitWordRepository splitWords;
-    private final SplitWordDecisionRepository splitWordDecisions;
+    private final SpacedClauseRepository spacedClauses;
+    private final TextRepairInputSource repairInputs;
     private final ChunkReferenceRepository references;
     private final SectionRepository sections;
     private final HuggingFaceTokenCounter tokens;
@@ -90,15 +95,17 @@ public class ChunkingStepHandler implements StepHandler {
 
     public ChunkingStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
                                ChunkSourceRepository sources, ChunkRepository chunks, SplitWordRepository splitWords,
-                               SplitWordDecisionRepository splitWordDecisions, ChunkReferenceRepository references,
-                               SectionRepository sections, HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
+                               SpacedClauseRepository spacedClauses, TextRepairInputSource repairInputs,
+                               ChunkReferenceRepository references, SectionRepository sections,
+                               HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
         this.sources = sources;
         this.chunks = chunks;
         this.splitWords = splitWords;
-        this.splitWordDecisions = splitWordDecisions;
+        this.spacedClauses = spacedClauses;
+        this.repairInputs = repairInputs;
         this.references = references;
         this.sections = sections;
         this.tokens = tokens;
@@ -134,7 +141,7 @@ public class ChunkingStepHandler implements StepHandler {
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);
         recordProfile(ctx, resolved);
         StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(),
-                splitWordDecisions.forDocument(ctx.documentId()));
+                repairInputs.forDocument(ctx.documentId()));
         ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
         String documentLine = documentLine(doc, ctx.originalFilename());
 
@@ -147,12 +154,14 @@ public class ChunkingStepHandler implements StepHandler {
         int stored = chunks.replace(ctx.runId(), drafts, tokens.sha256(), Chunker.VERSION);
         int sectionCount = sections.replace(ctx.runId(), SectionRows.of(doc, drafts));
         splitWords.replace(ctx.runId(), doc.splitWords());
+        spacedClauses.replace(ctx.runId(), doc.spacedClauses());
         // Replacing the chunks deleted their references; the new ones join the new chunks by ordinal.
         Map<Integer, List<ReferenceFinder.Reference>> refs = findReferences(doc, drafts);
         references.insert(ctx.runId(), refs);
         references.setPrintedDocumentId(ctx.runId(), doc.documentId());
 
         Map<String, Object> details = sizeDetails(drafts, stored, settings);
+        details.put("letterSpacing", letterSpacingSummary(doc.letterSpacing(), repairInputs.describe()));
         details.put("splitWords", splitWordSummary(doc.splitWords()));
         details.put("sections", sectionCount);
         details.put("references", referenceSummary(refs));
@@ -165,9 +174,10 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("extractionAgreement", fit.agreement() == null ? null : round(fit.agreement()));
         details.put("chunker", Chunker.VERSION);
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), split words {}, profile {} (score {}, agreement {})",
+        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), letter spacing {}, split words {}, profile {} "
+                        + "(score {}, agreement {})",
                 ctx.runId(), stored, details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"),
-                details.get("tokensAvg"), details.get("splitWords"), details.get("profile"),
+                details.get("tokensAvg"), details.get("letterSpacing"), details.get("splitWords"), details.get("profile"),
                 details.get("extractionScore"), details.get("extractionAgreement"));
         return StepResult.done(details);
     }
@@ -293,6 +303,23 @@ public class ChunkingStepHandler implements StepHandler {
             summary.put(kind.name().toLowerCase(), kind == ReferenceFinder.Kind.DOCUMENT ? of.size()
                     : Map.of("found", of.size(), "resolved", of.stream().filter(r -> r.targetSectionNo() != null).count()));
         }
+        return summary;
+    }
+
+    /**
+     * What the letter-spacing repair did: whether the document as a whole is letter-spaced, how many
+     * text fields it repaired, and the clauses per outcome. {@code dictionary} is "off" when the
+     * repair is switched off.
+     */
+    static Map<String, Object> letterSpacingSummary(LetterSpacingRepair.Summary s, String dictionary) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("dictionary", dictionary);
+        summary.put("documentSpaced", s.documentSpaced());
+        summary.put("textsRepaired", s.gated());
+        summary.put("documentWords", s.documentWords());
+        summary.put("repaired", s.repaired());
+        summary.put("ambiguous", s.ambiguous());
+        summary.put("unresolved", s.unresolved());
         return summary;
     }
 

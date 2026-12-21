@@ -1,0 +1,172 @@
+package net.peaxy.gata.intake.extraction.structure;
+
+import net.peaxy.gata.intake.extraction.spelling.SpellingProperties;
+import net.peaxy.gata.intake.extraction.spelling.SpellingVocabulary;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.DefaultResourceLoader;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The letter-spacing repair of one text, with the real dictionary. The texts are MinerU's reading of
+ * the Peterbilt Trucks conventional operator's manual (2017), whose text layer places glyphs one by one.
+ */
+class LetterSpacingTest {
+
+    private static final LetterSpacing.Settings SETTINGS = LetterSpacing.Settings.DEFAULTS;
+    private static WordTest words;
+
+    @BeforeAll
+    static void load() {
+        words = new SpellingVocabulary(new SpellingProperties("classpath:dictionaries/en_US"), new DefaultResourceLoader())
+                .wordTest(Set.of(), Set.of());
+    }
+
+    private static LetterSpacing.Result repair(String text) {
+        return LetterSpacing.repair(text, 12, words, SETTINGS);
+    }
+
+    @Test
+    void thePage46ParagraphIsRepairedInFull() {
+        LetterSpacing.Result r = repair("I n cold weathe r, fast e ng i n e sta rti ng hel ps rel ieve the loads on the "
+                + "el ectri ca l syste m.");
+
+        assertEquals("In cold weather, fast engine starting helps relieve the loads on the electrical system.", r.text());
+        assertEquals(2, r.clauses().size(), "one report per clause");
+        assertTrue(r.clauses().stream().allMatch(c -> c.outcome() == SpacedClause.Outcome.REPAIRED));
+        assertEquals(12, r.clauses().getFirst().elementIndex());
+        assertEquals("I n cold weathe r,", r.clauses().getFirst().original());
+    }
+
+    @Test
+    void aDictionaryWordThatIsOnlyAPieceLosesToTheWholeWord() {
+        // "rel" is a dictionary word, so "rel ieve" is a valid reading with "ieve" unknown;
+        // "relieve" has no unknown word and wins.
+        assertEquals("helps relieve the load on the system.", repair("hel ps rel ieve the load on the syste m.").text());
+    }
+
+    @Test
+    void longSpacedWordsHaveOneReading() {
+        assertEquals("Check the condition of the guidelines before you start the engine.",
+                repair("Check the co n d i ti o n of the g u id el i n es before you start the e ng i n e .").text());
+    }
+
+    @Test
+    void wordsPrintedWholeStayAsPrinted() {
+        // "a part" could be "apart" and "in to" "into", but nothing needed joining there.
+        LetterSpacing.Result r = repair("Pull a part of the cover in to place and the e ng i n e .");
+
+        assertEquals("Pull a part of the cover in to place and the engine.", r.text());
+        assertEquals(SpacedClause.Outcome.REPAIRED, r.clauses().getFirst().outcome());
+    }
+
+    @Test
+    void aSpanThatReadsTwoWaysIsLeftAsPrintedAndReported() {
+        LetterSpacing.Result r = repair("Remove the cover and b e a t the dust off the e ng i n e .");
+
+        assertEquals("Remove the cover and b e a t the dust off the engine.", r.text());
+        SpacedClause c = r.clauses().getFirst();
+        assertEquals(SpacedClause.Outcome.AMBIGUOUS, c.outcome());
+        assertEquals(List.of("b e a t"), c.spans());
+        assertTrue(c.fragments().isEmpty());
+    }
+
+    @Test
+    void theDocumentsVocabularyDecidesASpanThatReadsTwoWays() {
+        String text = "O pe rati ng the e ng i n e , b e a t the dust off .";
+
+        assertEquals("Operating the engine, b e a t the dust off.", LetterSpacing.repair(text, 0, words, SETTINGS,
+                Map.of("operating", 40, "the", 300)).text(), "no vocabulary for beat or be at: left as printed");
+        assertEquals("Operating the engine, beat the dust off.", LetterSpacing.repair(text, 0, words, SETTINGS,
+                Map.of("operating", 40, "beat", 3, "be", 1, "at", 50)).text(), "beat used more than be");
+    }
+
+    @Test
+    void oneLongWordWinsWhenTheVocabularyKnowsNeither() {
+        // "fol lowing" (two dictionary words) or "following"; the document uses neither elsewhere.
+        assertEquals("the following steps", LetterSpacing.repair("the fol lowi ng steps", 0, words, SETTINGS,
+                Map.of("the", 9)).text());
+    }
+
+    @Test
+    void aNameStaysAsPrintedWithThePiecesJoinedAroundItAndTheRestIsRepaired() {
+        LetterSpacing.Result r = repair("The Pe te rb il t truck has an e ng i n e rated for cold weathe r.");
+
+        assertEquals("The Pe te rb il t truck has an engine rated for cold weather.", r.text());
+        SpacedClause c = r.clauses().getFirst();
+        assertEquals(SpacedClause.Outcome.UNRESOLVED, c.outcome());
+        assertEquals(List.of("Pe te rb il t"), c.spans(), "\"Pete\" joined around the pieces is not kept");
+        assertEquals(List.of("Pe", "te", "rb", "il", "t"), c.fragments(), "every piece of the span that is no word");
+    }
+
+    @Test
+    void aProjectWordResolvesTheName() {
+        WordTest withName = words.withDocumentWords(Set.of("peterbilt"));
+
+        assertEquals("The Peterbilt truck has an engine.",
+                LetterSpacing.repair("The Pe te rb il t truck has an e ng i n e .", 0, withName, SETTINGS).text());
+    }
+
+    @Test
+    void valuesAndPartNumbersAreNeverJoined() {
+        LetterSpacing.Result r = repair("Call 1 -800-473-8372 or torque to 5 5 - 7 5 L b. on the bo l t s of the MX-1 3 .");
+
+        assertTrue(r.text().contains("1 -800-473-8372"));
+        assertTrue(r.text().contains("5 5 - 7 5"));
+        assertTrue(r.text().contains("MX-1 3"));
+        assertTrue(r.text().contains("bolts"));
+    }
+
+    @Test
+    void punctuationAndParenthesesJoinTheirWord() {
+        assertEquals("Diesel Exhaust Fluid (DEF) level", repair("D iesel Exhaust F l u id ( D E F ) l eve l").text());
+        assertEquals("the engine, and the hood.", repair("the e ng i n e , a nd the hood .").text());
+    }
+
+    @Test
+    void aHyphenatedWordJoinsWithItsPieces() {
+        assertEquals("an anti-lock braking system", repair("a n a nti-lock b ra ki ng syste m").text());
+    }
+
+    @Test
+    void cleanTextIsReturnedUnchangedWithoutReports() {
+        String clean = "Check the oil level before you start the engine, and add oil if needed.";
+
+        LetterSpacing.Result r = repair(clean);
+
+        assertEquals(clean, r.text());
+        assertTrue(r.clauses().isEmpty());
+    }
+
+    @Test
+    void linesAndTheirSpacesAreKept() {
+        assertEquals("  Check the engine.\nStart  it.", repair("  Check the e ng i n e .\nSta rt  it.").text());
+    }
+
+    @Test
+    void theGateNeedsEnoughWordsAndFragments() {
+        LetterSpacing.Counts spaced = LetterSpacing.count("I n cold weathe r, fast e ng i n e sta rti ng", words);
+        LetterSpacing.Counts heading = LetterSpacing.count("D iesel Exhaust F l u id", words);
+        LetterSpacing.Counts clean = LetterSpacing.count("Set switch A to position B and turn the knob to C.", words);
+
+        assertTrue(spaced.spaced(SETTINGS));
+        assertFalse(heading.spaced(SETTINGS), "too few words on its own");
+        assertTrue(heading.gated(SETTINGS, true), "but repaired in a letter-spaced document");
+        assertFalse(clean.gated(SETTINGS, false), "two stray letters in clean prose");
+    }
+
+    @Test
+    void settingsAreChecked() {
+        assertThrows(IllegalArgumentException.class, () -> new LetterSpacing.Settings(1.5, 8, 10, 4, 0.3));
+        assertThrows(IllegalArgumentException.class, () -> new LetterSpacing.Settings(0.25, 8, 1, 4, 0.3));
+        assertThrows(IllegalArgumentException.class, () -> new LetterSpacing.Settings(0.25, 8, 10, 4, 0));
+    }
+}

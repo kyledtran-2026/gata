@@ -12,24 +12,38 @@ import java.util.stream.Collectors;
  * table extraction (step 320), chunking (step 400), and the context for image descriptions (step 300's
  * section path).
  *
- * @param title       the document's title, from the first title block
- * @param documentId  the identifier printed in the page header on most pages ("SG818-SZ-MMM-030"), if any
- * @param conventions name of the {@link DocumentConventions} that were applied
- * @param pageLabels  printed page label per 0-based page index
- * @param paginated   whether the document has pages: true for MinerU output, false for a Markdown,
- *                    text, CSV, or spreadsheet file, which step 210 puts on page 0 because it has none
- * @param splitWords  hyphenated word forms found by {@link TextRepair} and what was done with each;
- *                    empty for a document without line breaks (authored files, MinerU's native
- *                    reading of Word, HTML, and slide files)
+ * @param title         the document's title, from the first title block
+ * @param documentId    the identifier printed in the page header on most pages ("SG818-SZ-MMM-030"), if any
+ * @param conventions   name of the {@link DocumentConventions} that were applied
+ * @param pageLabels    printed page label per 0-based page index
+ * @param paginated     whether the document has pages: true for MinerU output, false for a Markdown,
+ *                      text, CSV, or spreadsheet file, which step 210 puts on page 0 because it has none
+ * @param splitWords    hyphenated word forms found by {@link TextRepair} and what was done with each;
+ *                      empty for a document without line breaks (authored files, MinerU's native
+ *                      reading of Word, HTML, and slide files)
+ * @param spacedClauses letter-spaced clauses {@link LetterSpacingRepair} repaired, found ambiguous, or
+ *                      could not read; empty when the repair did not run (no line breaks, or no word test)
+ * @param letterSpacing the letter-spacing repair's counts; {@link LetterSpacingRepair.Summary#NONE}
+ *                      when it did not run
  */
 public record StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
                                  Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics,
-                                 boolean paginated, List<SplitWord> splitWords) {
+                                 boolean paginated, List<SplitWord> splitWords, List<SpacedClause> spacedClauses,
+                                 LetterSpacingRepair.Summary letterSpacing) {
 
     public StructuredDocument {
         pageLabels = Map.copyOf(pageLabels);
         diagnostics = List.copyOf(diagnostics);
         splitWords = List.copyOf(splitWords);
+        spacedClauses = List.copyOf(spacedClauses);
+    }
+
+    /** A document the letter-spacing repair did not run on. */
+    public StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
+                              Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics,
+                              boolean paginated, List<SplitWord> splitWords) {
+        this(title, documentId, conventions, root, pageLabels, diagnostics, paginated, splitWords, List.of(),
+                LetterSpacingRepair.Summary.NONE);
     }
 
     /** A document without repaired words. */
