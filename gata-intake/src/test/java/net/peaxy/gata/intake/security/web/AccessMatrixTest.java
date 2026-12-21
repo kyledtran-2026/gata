@@ -4,6 +4,8 @@ import net.peaxy.gata.intake.ingestion.status.PipelineStatusController;
 import net.peaxy.gata.intake.ingestion.status.PipelineStatusService;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileController;
 import net.peaxy.gata.intake.questions.profile.QuestionProfileService;
+import net.peaxy.gata.intake.questions.read.StoredQuestionController;
+import net.peaxy.gata.intake.questions.read.StoredQuestionService;
 import net.peaxy.gata.intake.security.keys.ApiKeyController;
 import net.peaxy.gata.intake.security.keys.ApiKeyService;
 import net.peaxy.gata.intake.security.keys.KeyInfoController;
@@ -36,12 +38,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * shape, called with every kind of key, through the real filter chain, interceptor and exception
  * handlers. Services are mocks, so a 2xx means the request reached the handler and nothing more.
  *
+ * <p>Documents are covered by the stored-question endpoints, which take READ on a project or a
+ * document; a document resolves to its project as a run does.
+ *
  * <p>What each status proves: 404 for another customer's resource and for a sibling project, 403 for
  * a READ key on a WRITE operation, for a project key on a customer-key operation and for a stored key
  * on a platform endpoint, and the configured keys, in both forms, everywhere.
  */
 @WebMvcTest(controllers = {ProjectController.class, CustomerController.class, PipelineStatusController.class,
-        QuestionProfileController.class, ApiKeyController.class, KeyInfoController.class})
+        QuestionProfileController.class, ApiKeyController.class, KeyInfoController.class,
+        StoredQuestionController.class})
 @Import(AccessTestConfig.class)
 class AccessMatrixTest {
 
@@ -63,6 +69,8 @@ class AccessMatrixTest {
     QuestionProfileService questionProfiles;
     @MockitoBean
     ApiKeyService apiKeys;
+    @MockitoBean
+    StoredQuestionService storedQuestions;
 
     private static final String PROJECT = "/api/v1/projects/" + MANUALS;
     private static final String CUSTOMER = "/api/v1/customers/" + ACME;
@@ -85,6 +93,18 @@ class AccessMatrixTest {
     void childResourcesResolveToTheirProject() throws Exception {
         expect(HttpMethod.GET, "/api/v1/pipeline/runs/" + MANUALS_RUN, row(200, 200, 200, 200, 200, 404));
         expect(HttpMethod.GET, "/api/v1/pipeline/runs/" + FOREIGN_RUN, row(200, 404, 404, 404, 404, 200));
+    }
+
+    @Test
+    void documentResourcesFollowTheirProject() throws Exception {
+        String manuals = "/api/v1/documents/" + MANUALS_DOCUMENT;
+        expect(HttpMethod.GET, manuals + "/questions", row(200, 200, 200, 200, 200, 404));
+        expect(HttpMethod.GET, manuals + "/questions/summary", row(200, 200, 200, 200, 200, 404));
+        expect(HttpMethod.GET, "/api/v1/documents/" + DRAWINGS_DOCUMENT + "/questions",
+                row(200, 200, 200, 404, 404, 404), "a sibling project's document");
+        expect(HttpMethod.GET, "/api/v1/documents/" + FOREIGN_DOCUMENT + "/questions/summary",
+                row(200, 404, 404, 404, 404, 200));
+        expect(HttpMethod.GET, PROJECT + "/questions/sample", row(200, 200, 200, 200, 200, 404));
     }
 
     @Test

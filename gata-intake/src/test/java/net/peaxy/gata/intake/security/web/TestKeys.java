@@ -39,6 +39,9 @@ public final class TestKeys implements ApiKeyStore, TenantResolver {
     public static final UUID MANUALS_RUN = UUID.fromString("00000000-0000-0000-0000-000000000a11");
     public static final UUID DRAWINGS_RUN = UUID.fromString("00000000-0000-0000-0000-000000000a21");
     public static final UUID FOREIGN_RUN = UUID.fromString("00000000-0000-0000-0000-000000000b11");
+    public static final UUID MANUALS_DOCUMENT = UUID.fromString("00000000-0000-0000-0000-000000000a1d");
+    public static final UUID DRAWINGS_DOCUMENT = UUID.fromString("00000000-0000-0000-0000-000000000a2d");
+    public static final UUID FOREIGN_DOCUMENT = UUID.fromString("00000000-0000-0000-0000-000000000b1d");
     public static final UUID BUILTIN_PROFILE = UUID.fromString("00000000-0000-0000-0000-00000000f001");
     public static final UUID ACME_API_KEY = UUID.fromString("00000000-0000-0000-0000-0000000ac001");
     public static final UUID OTHER_API_KEY = UUID.fromString("00000000-0000-0000-0000-0000000bc001");
@@ -90,6 +93,9 @@ public final class TestKeys implements ApiKeyStore, TenantResolver {
         own(ResourceType.RUN, MANUALS_RUN, new Owner.OfProject(ACME, MANUALS));
         own(ResourceType.RUN, DRAWINGS_RUN, new Owner.OfProject(ACME, DRAWINGS));
         own(ResourceType.RUN, FOREIGN_RUN, new Owner.OfProject(OTHER, FOREIGN));
+        own(ResourceType.DOCUMENT, MANUALS_DOCUMENT, new Owner.OfProject(ACME, MANUALS));
+        own(ResourceType.DOCUMENT, DRAWINGS_DOCUMENT, new Owner.OfProject(ACME, DRAWINGS));
+        own(ResourceType.DOCUMENT, FOREIGN_DOCUMENT, new Owner.OfProject(OTHER, FOREIGN));
         own(ResourceType.QUESTION_PROFILE, BUILTIN_PROFILE, new Owner.Shared());
         own(ResourceType.API_KEY, ACME_API_KEY, new Owner.OfCustomer(ACME));
         own(ResourceType.API_KEY, OTHER_API_KEY, new Owner.OfCustomer(OTHER));
