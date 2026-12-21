@@ -314,6 +314,24 @@ jq '.questions[] | {id, firstRelevant}' /tmp/eval-report.json               # ra
 
 `gata-in search evaluate --set /tmp/eval.yaml` does the same and saves the report as `<date>-<name>.json` with a Markdown summary of the grid.
 
+### Test sets from stored questions
+
+Step 600's questions can be read back as evaluation sets: a reproducible sample of a project, or every question of a document in pages (`claude/questions.md`, *Reading stored questions*).
+
+```bash
+# 50 questions, one per chunk, the same every time with seed 42; posted unchanged
+curl -s -H "$H" "$GATA/api/v1/projects/$PROJECT_ID/questions/sample?n=50&seed=42&kinds=TEXT,TABLE_DESCRIPTION&format=evaluation" > /tmp/sample.yaml
+curl -s -H "$H" -H "Content-Type: application/yaml" --data-binary @/tmp/sample.yaml $GATA/api/v1/search/evaluate \
+  | jq '.summary[] | {setting: .setting.name, scores}'
+
+# A document: what its active run holds, then its questions 500 at a time
+curl -s -H "$H" $GATA/api/v1/documents/$DOCUMENT_ID/questions/summary | jq '{runId, chunks, questions, failedSets, models}'
+curl -s -H "$H" "$GATA/api/v1/documents/$DOCUMENT_ID/questions?limit=500" | jq '{runId, n: (.questions | length), next}'
+curl -s -H "$H" "$GATA/api/v1/documents/$DOCUMENT_ID/questions?limit=500&after=<next>" | jq '{n: (.questions | length), next}'
+```
+
+The sets carry `excludeOwnQuestion: true`, so a question cannot find its own stored vector. Their scores are an upper bound, since the questions reuse their chunk's wording: compare settings with them, and judge search with hand-written sets.
+
 ### Extraction profile benchmark
 
 `BenchmarkRunner` (test scope) prints how each profile structures a set of parsed documents: score, both outline agreements, sections, the build time, and, for documents with a hand-written reference outline, heading precision and recall of the top two levels. It is what tells whether the score and the agreement rank profiles the way a person would, so run it after changing a built-in profile, the score, or the learning generators.
@@ -650,6 +668,8 @@ gata-in runs retrigger <run-id> --wait
 gata-in runs refresh <run-id> --from-step 320 --mode FAILED --wait
 gata-in pipeline fill-gaps --project "Peterbilt Trucks/Service Manuals" --step 600 --wait
 gata-in questions preview --project "Peterbilt Trucks/Service Manuals" --per-kind 6 --out question-review.md
+gata-in questions sample --project "Peterbilt Trucks/Service Manuals" --n 100 --seed 42      # sample-service-manuals-s42.yaml
+gata-in questions export --document <document-id>                     # every question, one evaluation set per 1,000
 gata-in search evaluate --set eval.yaml --out-dir evaluations
 gata-in llm replay --project "Peterbilt Trucks/Service Manuals" --kind TRUNCATED --server http://localhost:8080/v1 --model qwen3-14b
 gata-in keys new-api-key

@@ -416,6 +416,115 @@ The report has one summary per setting (hit rate at 1, 3, 5, 10 and k, MRR, ques
 
 `gata-in search evaluate --set <file>` posts a set and saves `<date>-<name>.json` with the full report and `<date>-<name>.md` with a table of settings by MRR, each against its mode's weight 0, and the questions whose rank differs between the best question setting and content only, with the question that matched.
 
+A set made of stored questions carries `excludeOwnQuestion: true`, the holdout described in *Reading stored questions*; the report echoes it.
+
+## Reading stored questions
+
+Stored questions are ready-made test material: each was written from one chunk, so the question and that chunk's pages make an evaluation question without anyone writing it. Three read-only calls return them, as JSON or as an evaluation set that `POST /api/v1/search/evaluate` takes unchanged. Package `net.peaxy.gata.intake.questions.read`.
+
+```
+GET /api/v1/projects/{projectId}/questions/sample?n=50&seed=42&kinds=TEXT,TABLE_DESCRIPTION&maxQuestionNo=3&distinctChunks=true&documentIds=...&format=json|evaluation
+GET /api/v1/documents/{documentId}/questions/summary?runId=
+GET /api/v1/documents/{documentId}/questions?limit=500&after=<cursor>&runId=&format=json|evaluation
+```
+
+They are part of the regular API, not the development API, because building an evaluation set belongs to the release workflow and must work with a customer key on a deployment where `/api/v1/dev` is off. The sample needs `READ` on the project, the document calls `READ` on the document's project. `V1_15` adds `gata_chunks_project_active_ix` (`project_id, kind` over active chunks), so the sample reads only the project's chunks.
+
+| Parameter | Rule |
+|---|---|
+| `n` | 1 to 1,000, default 50 |
+| `seed` | Any long; absent, the server picks one below 2^53 and returns it |
+| `kinds` | `ChunkKind` names in any case, comma-separated; absent means all. An unknown kind is a 400 that lists the kinds there are |
+| `maxQuestionNo` | 1 to 20, default 20: only questions numbered up to N, the meaning `maxQuestions` has in search and `maxQuestionsPerChunk` in a release |
+| `distinctChunks` | Default true: at most one question per chunk |
+| `documentIds` | Optional; each must be a document of the project, else 400 |
+| `runId` | A run of the document, else 400; absent means the active run, and a document without one is 404 |
+| `limit` | 1 to 2,000, default 500; at most 1,000 with `format=evaluation` |
+| `after` | The cursor from the previous page |
+| `format` | `json` (default) or `evaluation`; anything else is 400 |
+
+### Sample
+
+A sample is drawn from the project's active chunks, the ones search sees. The order is `md5(seed || ':' || chunk_id || ':' || question_no)`, never `random()`, so a seed always returns the same questions in the same order, and a smaller `n` with the same seed is the start of a larger one: a fixture can be drawn again and checked into a test. A sample taken without a seed returns the seed the server picked, below 2^53 so a JavaScript client reads it back exactly, and can be drawn again with it.
+
+With `distinctChunks`, chunks are ordered by a draw of their own and each brings its question with the lowest draw. Four paraphrases of one chunk are one test counted four times, and ordering chunks by their best question's draw would favour chunks with more questions. With `distinctChunks=false` every question takes part on its own.
+
+The answer is `QuestionSample`: the project, the seed, `n`, the number returned (fewer when the filters leave fewer), and the questions. Each `StoredQuestion` has its chunk, document and file name, ordinal, kind, section path (null when empty), page labels, number, text, model and prompt version.
+
+### Export of a document
+
+The summary tells what an export will hold before it is read: the run, whether it is the active one, chunks, chunks with questions, questions, failed sets, the same per kind, questions per question number, and the models and prompt versions with their set counts. More than one model or prompt version means a refresh rewrote only some sets.
+
+The questions come in pages ordered by `(ordinal, question_no)`. Each page's `next` is an opaque cursor, base64url of `v1:<run>:<ordinal>:<questionNo>`, and is null on the last page. The cursor names a row, not an offset, so a `STALE` refresh rewriting sets during the export neither skips nor repeats questions. It also names the run, so an export stays on one run even if another becomes active meanwhile. With `after`, a `runId` other than the cursor's is 400, and so is a cursor of another document's run. The cursor is not signed: a made-up one can only name a run of the document in the path, which `runId` could name anyway. The page query repeats `c.ordinal >= :afterOrdinal` beside the row comparison, so the read of `gata_chunks_ordinal_uk` starts at the page.
+
+There are no totals on the pages: a count per page would cost a query per page, and the summary gives it once.
+
+### Evaluation output
+
+`format=evaluation` answers `application/yaml` (written by `EvaluationExport`):
+
+```yaml
+# sample of Peterbilt Trucks/Service Manuals, seed 42, n 50, kinds TEXT,TABLE_DESCRIPTION, maxQuestionNo 3
+# excludeOwnQuestion: each question was written from its chunk and is embedded in ...
+projects: [0195f0c2-7a1e-7c3d-9b2a-5e8f1d2c4a6b]
+excludeOwnQuestion: true
+questions:
+  - id: 0195f3a1-2b4c-7d8e-9f01-23456789abcd:2
+    group: TABLE_DESCRIPTION
+    question: What torque is applied to the drain plug on the Peterbilt 579 rear axle?
+    expect:
+      pages: ["6-11"]
+      documents: [Peterbilt-579-Service.pdf]
+```
+
+| Field | Value | Reason |
+|---|---|---|
+| `id` | `<chunkId>:<questionNo>` | Unique and traceable through the API. A chunk id prefix would not do: UUIDv7 ids start with a millisecond timestamp that chunks of one run share |
+| `group` | The chunk's kind | The report's per-group summaries then split the scores by kind |
+| `expect` | `pages` = the chunk's page labels; without labels, `sections` = its section path; with neither, the document alone. Always `documents` = its file name | A chunk answers when it matches any of pages, sections or contains, so adding the section next to the pages would accept the whole section. The document alone is exact for an uploaded image (one `FIGURE` chunk) and lenient only for authored text before its first heading. Pages are lenient too: a neighbouring chunk on the same page counts |
+| `excludeOwnQuestion` | `true` | See *Holdout* |
+
+Comment lines name the project or document, the run, the seed and filters, and on a page the next cursor or that it is the last; newlines in names are replaced, so a file name cannot start a YAML line. YAML has no field for the cursor, so a page also returns it in the response header `Gata-Next-Cursor`. A page holds at most 1,000 questions, the most `/search/evaluate` takes (`EvaluationExport.MAX_QUESTIONS` equals `EvaluationService.MAX_QUESTIONS`), so every page is a set of its own and nothing needs to merge YAML.
+
+### Holdout
+
+A stored question is also a `QUESTION` vector of its chunk. Searched as a query, it finds its own vector at distance about 0, and its chunk ranks first through the question list whatever retrieval is worth. `excludeOwnQuestion: true` holds it out: each question's search of the question list ignores stored questions whose `question_sha256` equals the SHA-256 of the question's UTF-8 text (stripped), the same hash the column holds.
+
+- Every stored question with that exact text is held out, in any chunk: two chunks sharing a question word for word share its vector, found at distance 0 in both.
+- The chunk's other questions still count. A chunk found through another of its own questions is a fair hit.
+- Content and keyword lists are not affected, so `w0` and `KEYWORD` settings score the same with and without it.
+
+The holdout is applied after the HNSW scan, in the reduction to one row per chunk, by a statement of its own (`ChunkSearchRepository.questionHoldoutSql`). `gata_chunk_embeddings` has no `question_sha256`, and joining the questions inside the scan would break the index plan; both statements share the scan text (`questionHits`), so the plan is the same. The holdout reads each scanned hit's question by primary key, a cost ordinary searches do not pay, so `POST /api/v1/search` keeps its own statement:
+
+```sql
+, best AS (
+    SELECT DISTINCT ON (h.chunk_id) h.chunk_id, h.variant_no, h.distance, q.question
+    FROM hits h
+    LEFT JOIN gata_chunk_questions q ON q.chunk_id = h.chunk_id AND q.question_no = h.variant_no
+    WHERE q.question_sha256 IS DISTINCT FROM CAST(:exclude AS char(64))
+    ORDER BY h.chunk_id, h.distance, h.variant_no
+)
+```
+
+`IS DISTINCT FROM` keeps a hit whose question row was deleted after the scan, as search keeps it. Dropping a few of the overfetched rows changes nothing that matters.
+
+A project's stored evaluation set, the release baseline, never uses the holdout: `ReleaseService` stores the set without it, because GATA-CHAT cannot hold questions out of its own retrieval and its scores are compared with that baseline.
+
+### What the scores mean
+
+Scores from generated questions are an upper bound. The prompt tells the model to use the passage's own terms, codes and numbers, so the questions share wording with their chunks far more than a technician's questions do: content vectors and keywords find them easily, and the chunk's other questions are close paraphrases that the holdout leaves in. They are good for comparing settings with each other on the same set, for regression tests (a fixed seed in a fixture), and for finding chunks that nothing retrieves. How well search serves real users is measured by hand-written sets and, later, by GATA-CHAT feedback. A set file can mix generated and hand-written questions, with groups to keep their scores apart.
+
+### gata-in
+
+```powershell
+gata-in questions sample --project "Peterbilt Trucks/Service Manuals" --n 100 --kinds text,table_description --seed 42
+gata-in search evaluate --set sample-service-manuals-s42.yaml
+gata-in questions export --document <document-id>                     # questions-<file name>.yaml, -1, -2 … per 1,000
+gata-in questions export --document <document-id> --format json --run <run-id>
+```
+
+`questions sample` picks a seed when none is given (below 2^53, as the server would) and prints it, so every file can be drawn again; the default file name carries the project's name and the seed. `questions export` prints the summary, reads every page of the summary's run, and writes one evaluation set per page, or one JSON file. When the files hold another count than the summary's (a refresh rewrote the run meanwhile), it warns and exits 1.
+
 ## Releases to GATA-CHAT
 
 A release carries `gata_chunk_questions` and the `QUESTION` vectors with `question_no ≤ maxQuestionsPerChunk`, and its manifest records `maxQuestionsPerChunk`, the model, and the prompt version. GATA-CHAT ignores `question-weight` when the release carries no questions.
