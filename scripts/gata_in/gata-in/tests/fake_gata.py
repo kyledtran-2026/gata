@@ -24,7 +24,8 @@ class Recorded:
     body: bytes
 
 
-Reply = tuple[int, Any] | Callable[["Recorded"], tuple[int, Any]]
+# (status, payload) or (status, payload, headers); headers may set Content-Type for a str payload.
+Reply = tuple | Callable[["Recorded"], tuple]
 
 
 class FakeGata:
@@ -39,16 +40,19 @@ class FakeGata:
                 body = self.rfile.read(length) if length else b""
                 rec = Recorded(self.command, self.path, dict(self.headers), body)
                 fake.requests.append(rec)
-                status, payload = fake._reply(rec)
+                status, payload, *rest = fake._reply(rec)
+                extra = dict(rest[0]) if rest else {}
                 if isinstance(payload, (bytes, str)):
                     data = payload.encode() if isinstance(payload, str) else payload
-                    ctype = "text/plain"
+                    ctype = extra.pop("Content-Type", "text/plain")
                 else:
                     data = json.dumps(payload).encode()
                     ctype = "application/problem+json" if status >= 400 else "application/json"
                 self.send_response(status)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
+                for name, value in extra.items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -62,8 +66,8 @@ class FakeGata:
 
     def route(self, method: str, path: str, *replies: Any, status: int = 200) -> None:
         """
-        Each reply is a payload (answered with `status`), a (status, payload) tuple, or a function
-        of the request. Several replies are answered in turn and the last one repeats, which is how
+        Each reply is a payload (answered with `status`), a (status, payload) or (status, payload,
+        headers) tuple, or a function of the request. Several replies are answered in turn and the last one repeats, which is how
         a polled run moves from RUNNING to DONE.
         """
         self.routes[(method, path)] = [r if callable(r) or isinstance(r, tuple) else (status, r)

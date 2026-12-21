@@ -31,7 +31,7 @@ AREAS: tuple[Area, ...] = (
     Area("documents", "Upload documents"),
     Area("runs", "Look at, retrigger and refresh runs"),
     Area("pipeline", "Watch the pipeline and fill gaps"),
-    Area("questions", "Preview generated questions"),
+    Area("questions", "Preview, sample and export generated questions"),
     Area("search", "Evaluate retrieval"),
     Area("llm", "Replay recorded model failures"),
     Area("keys", "Create API and release signing keys"),

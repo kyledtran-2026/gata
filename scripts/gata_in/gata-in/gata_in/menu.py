@@ -174,8 +174,9 @@ class Menu:
                 return ""
             if answer.isdigit() and 1 <= int(answer) <= len(choices):
                 return choices[int(answer) - 1]
-            if answer.upper() in choices:
-                return answer.upper()
+            typed = next((c for c in choices if c.lower() == answer.lower()), None)
+            if typed is not None:
+                return typed
             warn(f"  pick 1 to {len(choices)}")
 
     def _yes_no(self, question: str) -> bool:

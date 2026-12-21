@@ -12,7 +12,7 @@ import json
 import mimetypes
 import socket
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 from urllib.parse import quote, urlencode, urlsplit
@@ -67,6 +67,11 @@ class UnreachableError(GataError):
 class Response:
     status: int
     body: bytes
+    # Lower-cased names: HTTP header names are case-insensitive, and http.client keeps them as sent.
+    headers: Mapping[str, str] = field(default_factory=dict)
+
+    def header(self, name: str) -> str | None:
+        return self.headers.get(name.lower())
 
     @property
     def text(self) -> str:
@@ -137,6 +142,7 @@ class GataClient:
             conn.request(method, self.prefix + request_path, body=body, headers=all_headers)
             resp = conn.getresponse()
             data = resp.read()
+            response_headers = {name.lower(): value for name, value in resp.getheaders()}
         except socket.timeout as e:
             raise UnreachableError(f"{method} {request_path}: no answer from {self.base_url} "
                                    f"within {timeout:g} s") from e
@@ -147,7 +153,7 @@ class GataClient:
             conn.close()
         if resp.status not in set(ok):
             raise ApiError(method, request_path, resp.status, data.decode("utf-8", errors="replace"))
-        return Response(resp.status, data)
+        return Response(resp.status, data, response_headers)
 
     def get(self, request_path: str, timeout: float = DEFAULT_TIMEOUT) -> Any:
         return self.request("GET", request_path, timeout=timeout).json()
@@ -164,6 +170,13 @@ class GataClient:
         """A non-JSON request body (YAML, for search evaluate), JSON answer."""
         return self.request("POST", request_path, body=body, timeout=timeout,
                             headers={"Content-Type": content_type}).json()
+
+    def get_as(self, request_path: str, accept: str, timeout: float = DEFAULT_TIMEOUT) -> Response:
+        """
+        A non-JSON answer (an evaluation set in YAML), with its headers: a YAML body has no field
+        for paging, so the next cursor comes in a header.
+        """
+        return self.request("GET", request_path, timeout=timeout, headers={"Accept": accept})
 
     def get_raw(self, request_path: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:
         """The body as bytes, untouched: for requests that are forwarded as they are."""

@@ -32,6 +32,35 @@ def non_negative_int(value: str) -> int:
     return number
 
 
+def int_between(low: int, high: int):
+    """argparse type: a whole number from low to high, so a value the server would refuse is a usage error."""
+
+    def parse(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"'{value}' is not a whole number") from None
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{number} is not between {low} and {high}")
+        return number
+
+    parse.__name__ = f"int {low}..{high}"  # argparse names the type in some messages
+    return parse
+
+
+def whole_number(value: str) -> int:
+    """argparse type: any whole number, negative included (a seed)."""
+    try:
+        return int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{value}' is not a whole number") from None
+
+
+def slug(text: str) -> str:
+    """Lower case, runs of anything but letters and digits as one '-': a file name part from a name."""
+    return re.sub(r"[^0-9a-z]+", "-", text.lower()).strip("-") or "x"
+
+
 def project_ref(value: str) -> str:
     """argparse type for --project: a UUID, or Customer/Project by name (checked against the server later)."""
     value = value.strip()
