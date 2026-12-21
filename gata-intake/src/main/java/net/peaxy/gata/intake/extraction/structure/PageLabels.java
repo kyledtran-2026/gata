@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.extraction.structure;
 
+import net.peaxy.gata.intake.mineru.content.BBox;
 import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 
@@ -21,6 +22,16 @@ import java.util.regex.Pattern;
  * back to a footer that looks like a label. "Page 2-302" without "of n" is skipped: it is the
  * page column of a list of warnings, which MinerU sometimes files as a page number.
  *
+ * <p>Two things MinerU files as page numbers are not labels, and are skipped:
+ * <ul>
+ * <li>a chapter thumb tab: a block at the left or right edge of the page, away from the top and
+ *     bottom margins (the grey "4" beside every page of chapter 4);</li>
+ * <li>a revision date printed in the footer ("(03/17)"), which sits lower than the page number on
+ *     some pages and would otherwise win as the lowest block.</li>
+ * </ul>
+ * A label read with spaces inside ("3 -4 1", from a text layer that places glyphs one at a time)
+ * is kept with the spaces removed, when what remains is a label.
+ *
  * <p>Chapter-page labels that break a steady sequence are then corrected from their neighbours,
  * and short unlabelled gaps inside a chapter are numbered ({@link #repairSequence}).
  */
@@ -31,6 +42,9 @@ public final class PageLabels {
     private static final Pattern CROSS_REFERENCE = Pattern.compile("^(?i:page)\\s+\\S+$");
     private static final Pattern LABEL = Pattern.compile("^(?:[A-Z]{1,3}-\\d{1,4}|\\d{1,2}-\\d{1,4}|\\d{1,4}|[ivxlcdm]{1,7})$");
     private static final Pattern CHAPTER_PAGE = Pattern.compile("^([A-Z]{1,3}|\\d{1,2})-(\\d{1,4})$");
+    /** A month and year as a footer prints a revision: "(03/17)", "03/2017", "3/17". */
+    private static final Pattern REVISION_DATE = Pattern.compile("^\\(?\\d{1,2}/(?:\\d{2}|\\d{4})\\)?$");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     /** Pages on each side a label is checked against. */
     static final int REPAIR_WINDOW = 6;
@@ -38,6 +52,13 @@ public final class PageLabels {
     static final int REPAIR_MIN_AGREEING = 3;
     /** Longest run of unlabelled pages that is numbered from the labels around it. */
     static final int MAX_FILLED_GAP = 2;
+    /**
+     * A thumb tab ends within this distance of the left edge, or starts within it of the right edge
+     * (0..1000 scale). In the Peterbilt Trucks manuals the tab spans x 32 to 49; text starts beyond 60.
+     */
+    static final int EDGE_ZONE = 60;
+    /** A thumb tab stays this far from the top and bottom edges, where page numbers are printed. */
+    static final int MARGIN_ZONE = 120;
 
     private PageLabels() {
     }
@@ -49,11 +70,12 @@ public final class PageLabels {
             Optional<String> label = page.blocks().stream()
                     .filter(b -> b instanceof Block.PageFurniture f && f.kind() == Block.FurnitureKind.PAGE_NUMBER)
                     .map(b -> (Block.PageFurniture) b)
+                    .filter(f -> !isThumbTab(f.ref().bbox()))
                     .sorted(Comparator.comparingInt((Block.PageFurniture f) -> f.ref().bbox().y0()).reversed())
                     .map(f -> f.text().plain().strip())
                     .filter(raw -> !CROSS_REFERENCE.matcher(raw).matches())
                     .map(PageLabels::normalize)
-                    .filter(l -> !l.isEmpty())
+                    .filter(l -> !l.isEmpty() && !isRevisionDate(l))
                     .findFirst();
             if (label.isEmpty()) {
                 label = page.blocks().stream()
@@ -68,7 +90,10 @@ public final class PageLabels {
         return labels;
     }
 
-    /** "FP-3 / (FP-4 Blank)" becomes "FP-3", "Page 57 of 106" becomes "57". */
+    /**
+     * "FP-3 / (FP-4 Blank)" becomes "FP-3", "Page 57 of 106" becomes "57", "3 -4 1" becomes "3-41".
+     * Spaces are removed only when what remains is a label, so text that is not one stays as read.
+     */
     static String normalize(String raw) {
         String s = raw.strip();
         Matcher blank = FACING_BLANK.matcher(s);
@@ -79,7 +104,25 @@ public final class PageLabels {
         if (page.matches()) {
             s = page.group(1);
         }
+        String compact = WHITESPACE.matcher(s).replaceAll("");
+        if (!compact.equals(s) && LABEL.matcher(compact).matches()) {
+            s = compact;
+        }
         return s.length() > 20 ? "" : s;
+    }
+
+    /** At the left or right edge and clear of the top and bottom margins. A block without a box is not a tab. */
+    static boolean isThumbTab(BBox box) {
+        if (box.equals(BBox.NONE)) {
+            return false;
+        }
+        boolean atEdge = box.x1() <= EDGE_ZONE || box.x0() >= 1000 - EDGE_ZONE;
+        boolean midPage = box.y0() >= MARGIN_ZONE && box.y1() <= 1000 - MARGIN_ZONE;
+        return atEdge && midPage;
+    }
+
+    static boolean isRevisionDate(String label) {
+        return REVISION_DATE.matcher(WHITESPACE.matcher(label).replaceAll("")).matches();
     }
 
     /**
