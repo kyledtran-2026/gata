@@ -308,7 +308,8 @@ public class ChunkingStepHandler implements StepHandler {
 
     /**
      * What the letter-spacing repair did: whether the document as a whole is letter-spaced, how many
-     * text fields it repaired, and the clauses per outcome. {@code dictionary} is "off" when the
+     * text fields it repaired and how many it left alone as French or Spanish, and the clauses per
+     * outcome. {@code dictionary} is "off" when the
      * repair is switched off.
      */
     static Map<String, Object> letterSpacingSummary(LetterSpacingRepair.Summary s, String dictionary) {
@@ -316,6 +317,7 @@ public class ChunkingStepHandler implements StepHandler {
         summary.put("dictionary", dictionary);
         summary.put("documentSpaced", s.documentSpaced());
         summary.put("textsRepaired", s.gated());
+        summary.put("textsOtherLanguage", s.otherLanguage());
         summary.put("documentWords", s.documentWords());
         summary.put("repaired", s.repaired());
         summary.put("ambiguous", s.ambiguous());

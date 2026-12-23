@@ -1,2 +1,2 @@
 #!/bin/bash
-docker compose up $1 minio-gata
+docker compose up $1 --force-recreate minio-gata

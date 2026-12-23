@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion;
 
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.ingestion.model.Completeness;
 import net.peaxy.gata.intake.ingestion.model.DocType;
 import net.peaxy.gata.intake.ingestion.model.DocumentRow;
@@ -259,13 +260,18 @@ public class IngestionRepository {
     public RunRow insertRun(UUID versionId, int runNo, String ext, String objectPrefix) {
         return jdbc.sql("""
                         INSERT INTO gata_ingestion_runs (version_id, run_no, steps, optional_steps, current_step,
-                                                         step_status, object_prefix, hold_after_step)
+                                                         step_status, object_prefix, hold_after_step, language)
                         SELECT :versionId, :runNo, m.steps, m.optional_steps, gata_first_step(), 'DONE', :objectPrefix,
                                (SELECT s.hold_after_step
                                 FROM gata_document_versions v
                                 JOIN gata_documents d ON d.id = v.document_id
                                 JOIN gata_project_ingestion_settings s ON s.project_id = d.project_id
-                                WHERE v.id = :versionId)
+                                WHERE v.id = :versionId),
+                               coalesce((SELECT s.language
+                                         FROM gata_document_versions v
+                                         JOIN gata_documents d ON d.id = v.document_id
+                                         JOIN gata_project_ingestion_settings s ON s.project_id = d.project_id
+                                         WHERE v.id = :versionId), :defaultLanguage)
                         FROM gata_map_ingestion_steps m
                         WHERE m.ext = :ext
                         RETURNING id, version_id, run_no, current_step, step_status, object_prefix
@@ -274,6 +280,7 @@ public class IngestionRepository {
                 .param("runNo", runNo)
                 .param("ext", ext)
                 .param("objectPrefix", objectPrefix)
+                .param("defaultLanguage", ProjectLanguage.DEFAULT.code())
                 .query(RUN)
                 .single();
     }

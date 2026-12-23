@@ -130,6 +130,27 @@ public final class LetterSpacing {
      * lowing"); "a fi re" (afire, a fire) and "b e a t" stay as printed.
      */
     static final int LONG_WORD = 6;
+    /**
+     * Units of measure printed in manuals, lower case. Each stands alone at no cost and is no
+     * fragment, so "40,000 km" is neither repaired nor reported.
+     */
+    static final Set<String> UNITS = Set.of("km", "mm", "cm", "kg", "lb", "lbs", "psi", "kpa", "rpm", "mph", "kph",
+            "ft", "nm", "hp", "kw", "ml", "qt", "gal", "oz", "vdc", "vac", "amp", "kmh", "bar");
+
+    /**
+     * Function words of French and Spanish that English does not use, lower case: the sign of a text
+     * in another language, which the repair leaves alone (bilingual manuals print French and Spanish
+     * sections, whose short words the English dictionary does not know).
+     */
+    static final Set<String> OTHER_LANGUAGE_WORDS = Set.of("le", "les", "des", "du", "et", "ou", "une", "que", "qui",
+            "ne", "pas", "sur", "pour", "avec", "dans", "est", "sont", "ce", "se", "au", "aux", "par", "à", "de", "la",
+            "en", "el", "los", "las", "del", "y", "una", "por", "para", "con", "es", "lo", "su", "sus", "al");
+
+    /** A text is in another language when at least this many of its words are such function words ... */
+    static final int OTHER_LANGUAGE_MIN_WORDS = 2;
+    /** ... and they are at least this share of its words. */
+    static final double OTHER_LANGUAGE_MIN_SHARE = 0.2;
+
     /** Cost of an unknown token standing alone. */
     private static final int UNKNOWN = 1;
     /** Cost of a piece no group holds: more than all unknown tokens a clause can have. */
@@ -192,7 +213,17 @@ public final class LetterSpacing {
         }
 
         boolean fragment(Predicate<String> word) {
-            return joinable() && letters() <= MAX_FRAGMENT && !known(core, word);
+            return joinable() && letters() <= MAX_FRAGMENT && !known(core, word) && !unit();
+        }
+
+        /** A unit of measure ("km", "psi", "rpm"): a word of its own that the dictionary may lack. */
+        boolean unit() {
+            return UNITS.contains(core.toLowerCase(Locale.ROOT));
+        }
+
+        /** Capitals only, two letters or more ("SAE", "ABS"): an abbreviation, which may stand alone. */
+        boolean abbreviation() {
+            return letters() >= 2 && core.codePoints().noneMatch(Character::isLowerCase);
         }
     }
 
@@ -209,6 +240,39 @@ public final class LetterSpacing {
                 || Character.getType(c) == Character.COMBINING_SPACING_MARK)
                 && !s.contains("--");
     }
+
+    /**
+     * Whether a text is French or Spanish rather than English: at least
+     * {@value #OTHER_LANGUAGE_MIN_WORDS} of its words, and {@value #OTHER_LANGUAGE_MIN_SHARE} of
+     * them, are function words of those languages, or a word carries an accent English does not
+     * use. Letter-spaced English rarely leaves such words: its pieces are parts of English words.
+     */
+    public static boolean otherLanguage(String text) {
+        int words = 0;
+        int foreign = 0;
+        for (String raw : text.split("\\s+")) {
+            if (raw.isEmpty()) {
+                continue;
+            }
+            Token t = Token.of(raw);
+            String core = t.joinable() ? t.core() : raw;
+            if (!t.joinable() && core.codePoints().noneMatch(Character::isLetter)) {
+                continue;
+            }
+            words++;
+            String lower = core.toLowerCase(Locale.ROOT);
+            // "l'essieu", "d'abord", "n'est": the elided article is French too.
+            int apostrophe = Math.max(lower.indexOf('\''), lower.indexOf('’'));
+            if (OTHER_LANGUAGE_WORDS.contains(lower) || ACCENTED.matcher(lower).find()
+                    || (apostrophe == 1 && "ldnjcsqm".indexOf(lower.charAt(0)) >= 0 && lower.length() > 2)) {
+                foreign++;
+            }
+        }
+        return foreign >= OTHER_LANGUAGE_MIN_WORDS && foreign >= OTHER_LANGUAGE_MIN_SHARE * words;
+    }
+
+    /** Letters with accents French and Spanish print and English words do not. */
+    private static final java.util.regex.Pattern ACCENTED = java.util.regex.Pattern.compile("[àâçéèêëîïôûùüÿœñáíóú]");
 
     /** Joinable tokens and fragments of a text. */
     public static Counts count(String text, Predicate<String> word) {
@@ -352,10 +416,10 @@ public final class LetterSpacing {
                 cost[i][1] = 0;
                 continue;
             }
-            if (known(t.core(), word)) {
+            if (known(t.core(), word) || t.unit()) {
                 cost[i][1] = 0;
                 score[i][1] = score(t.core(), vocabulary);
-            } else if (t.letters() >= settings.minStandalone()) {
+            } else if (t.letters() >= settings.minStandalone() || t.abbreviation()) {
                 cost[i][1] = UNKNOWN;
             } else {
                 cost[i][1] = UNREAD;
@@ -373,7 +437,8 @@ public final class LetterSpacing {
                 if (joined.length() > WordTest.MAX_LENGTH) {
                     break;
                 }
-                if (known(joined.toString(), word)) {
+                // A unit spaced apart ("L b", "N m") joins as a unit.
+                if (known(joined.toString(), word) || UNITS.contains(joined.toString().toLowerCase(Locale.ROOT))) {
                     cost[i][len] = 0;
                     score[i][len] = score(joined.toString(), vocabulary);
                 }

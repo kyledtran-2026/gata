@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion;
 
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.ingestion.model.RunStepResult;
 import net.peaxy.gata.intake.ingestion.step.Refresh;
 import net.peaxy.gata.intake.ingestion.step.Step;
@@ -76,11 +77,12 @@ public class RunRefreshRepository {
     private static final String CURRENT_STEPS = """
             SELECT r.id, r.steps AS run_steps, coalesce(m.steps, r.steps) AS current_steps,
                    CASE WHEN m.ext IS NULL THEN r.optional_steps ELSE m.optional_steps END AS current_optional,
-                   r.step_status
+                   r.step_status, r.step_status, s.language AS project_language
             FROM gata_ingestion_runs r
             JOIN gata_document_versions v ON v.id = r.version_id
             JOIN gata_documents d ON d.id = v.document_id
             LEFT JOIN gata_map_ingestion_steps m ON m.ext = d.file_ext
+            LEFT JOIN gata_project_ingestion_settings s ON s.project_id = d.project_id
             WHERE r.id = :runId""";
 
     private final JdbcClient jdbc;
@@ -152,6 +154,9 @@ public class RunRefreshRepository {
                                 next_attempt_at = now(), completed_at = NULL, error = NULL, locked_by = NULL,
                                 lease_expires_at = NULL, refresh_mode = :mode, refresh_requested_at = now(),
                                 lane = NULL, lane_entered_at = NULL,
+                                language = CASE WHEN :fromStep <= :chunkStep
+                                                THEN coalesce(c.project_language, :defaultLanguage)
+                                                ELSE r.language END,
                                 extraction_profile_id = CASE
                                     WHEN EXISTS (SELECT 1 FROM unnest(c.current_steps) AS s(step)
                                                  WHERE s.step = ANY (%s) AND s.step < :fromStep)
@@ -173,6 +178,8 @@ public class RunRefreshRepository {
                 .param("runId", runId)
                 .param("fromStep", fromStep.id())
                 .param("mode", mode.code())
+                .param("chunkStep", Step.CHUNK.id())
+                .param("defaultLanguage", ProjectLanguage.DEFAULT.code())
                 .query(Long.class)
                 .single() == 1;
     }

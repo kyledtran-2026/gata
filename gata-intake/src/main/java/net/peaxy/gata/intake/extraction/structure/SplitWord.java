@@ -75,6 +75,8 @@ public record SplitWord(String form, String joined, Decision decision, Rule rule
                 "The joined word appears in the document at least as often as the hyphenated form: JOIN."),
         HYPHENATED_MORE_COMMON("Hyphen more common",
                 "The joined word appears, but less often than the hyphenated form: the author's spelling, KEEP."),
+        SPELLED("Spelled",
+                "The joined word never appears, but the spelling dictionary or the project knows it and not both parts: JOIN."),
         RECURRING_COMPOUND("Recurring compound",
                 "The joined word never appears and the form recurs three or more times: a compound such as TIE-DOWN, KEEP."),
         PREFIX("Prefix",

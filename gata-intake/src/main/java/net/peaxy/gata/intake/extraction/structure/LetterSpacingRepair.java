@@ -31,6 +31,10 @@ import java.util.regex.Pattern;
  *     reads two ways takes the reading the vocabulary favours ({@link LetterSpacing}).</li>
  * </ol>
  *
+ * <p>Texts in another language ({@link LetterSpacing#otherLanguage}, the French and Spanish
+ * sections of bilingual manuals) are left out of every pass: their short words are no English
+ * fragments.
+ *
  * <p>Runs before {@link TextRepair}: a hyphen split such as "STA- TOR" is a candidate only between
  * whole words, which letter-spaced text does not have.
  */
@@ -48,9 +52,9 @@ public final class LetterSpacingRepair {
      * @param documentWords  words taken from the document's clean texts
      */
     public record Summary(boolean documentSpaced, int texts, int gated, int documentWords, long repaired,
-                          long ambiguous, long unresolved) {
+                          long ambiguous, long unresolved, int otherLanguage) {
 
-        public static final Summary NONE = new Summary(false, 0, 0, 0, 0, 0, 0);
+        public static final Summary NONE = new Summary(false, 0, 0, 0, 0, 0, 0, 0);
     }
 
     /** The repaired tree, the clauses reported in document order, and the counts. */
@@ -66,8 +70,16 @@ public final class LetterSpacingRepair {
 
     public static Result repair(Section root, WordTest test, LetterSpacing.Settings settings) {
         List<String> texts = new ArrayList<>();
+        int[] otherLanguage = {0};
         TextFields.map(root, (text, element) -> {
-            if (!text.isBlank()) {
+            if (text.isBlank()) {
+                return text;
+            }
+            // A French or Spanish section is not English letter-spaced text: it is not repaired, and
+            // it counts neither toward the document gate nor toward the document's words.
+            if (LetterSpacing.otherLanguage(text)) {
+                otherLanguage[0]++;
+            } else {
                 texts.add(text);
             }
             return text;
@@ -94,7 +106,8 @@ public final class LetterSpacingRepair {
         List<SpacedClause> clauses = new ArrayList<>();
         int[] gated = {0};
         Section repaired = TextFields.map(root, (text, element) -> {
-            if (text.isBlank() || !LetterSpacing.count(text, full).gated(settings, documentSpaced)) {
+            if (text.isBlank() || LetterSpacing.otherLanguage(text)
+                    || !LetterSpacing.count(text, full).gated(settings, documentSpaced)) {
                 return text;
             }
             gated[0]++;
@@ -104,7 +117,7 @@ public final class LetterSpacingRepair {
         });
         Summary summary = new Summary(documentSpaced, texts.size(), gated[0], own.size(),
                 count(clauses, SpacedClause.Outcome.REPAIRED), count(clauses, SpacedClause.Outcome.AMBIGUOUS),
-                count(clauses, SpacedClause.Outcome.UNRESOLVED));
+                count(clauses, SpacedClause.Outcome.UNRESOLVED), otherLanguage[0]);
         return new Result(repaired, clauses, summary);
     }
 

@@ -1,16 +1,50 @@
 # Chunk quality
 
-What GATA does to a document's text and structure, beyond packing chunks (`claude/chunking.md`), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Five parts:
+What GATA does to a document's text and structure, beyond packing chunks (`claude/chunking.md`), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Six parts:
 
 | Part | Problem it solves | Where |
 |---|---|---|
+| Letter-spacing repair | Spaces a PDF's text layer put inside words ("e ng i n e sta rti ng") break vectors and the keyword index | Step `reread_text` (205), `LetterSpacingRepair` in `StructureBuilder.build` |
 | Split-word repair | Words broken by a line-end hyphen ("STA-TOR") are missed by vectors and the keyword index | `TextRepair` in `StructureBuilder.build`, model decisions by `SplitWordJudge` |
 | Cross-references | "perform 6-4.2", "see Table 7-8" are plain text, so GATA-CHAT cannot fetch the target | `ReferenceFinder`, step 400 |
 | Section names | Bound-in vendor manuals have headings that are only a label ("APPENDIX K"), so their chunks compete with every other "Removal" | `SectionNamer` in `StructureBuilder.build` |
 | Section tree | A hit can be expanded to its whole procedure or its parent | `SectionRows`, step 400 |
 | Context lines | Chunks deep in a long procedure don't say what they are about | Step 500, off by default |
 
-The repair and the naming run inside `StructureBuilder.build`, so steps 300, 320 and 400 all see the same text and headings.
+The split-word repair and the naming run inside `StructureBuilder.build`, so steps 300, 320 and 400 see the same headings. The letter-spacing repair and the split-word rule `SPELLED` need the spelling dictionary, which step 400 passes; steps 300 and 320 and the extraction preview see the text as step 205 left it.
+
+## Letter-spacing repair
+
+Some PDFs place glyphs one at a time, and MinerU's reading of their text layer breaks words apart ("I n cold weathe r, fast e ng i n e sta rti ng"). Two repairs fix it, in order.
+
+### Step `reread_text` (205)
+
+PDFs only, optional. Each paragraph, title, index entry and page-furniture block is read again with PDFBox inside its MinerU box. PDFBox's text replaces MinerU's when both have the same letters with whitespace removed and PDFBox's has no more word pieces, so a replacement can change spacing but never a character, value or part number. The replacements are stored under the run's prefix (`textlayer/replacements.json`) and applied when the content list is loaded, so every later step reads them; MinerU's output stays as delivered (`claude/mineru4-upgrade.md`, section 2a).
+
+`GET /api/v1/documents/{documentId}/text-layer-check` shows MinerU's and PDFBox's text side by side with what the step would replace, without changing anything.
+
+### `LetterSpacingRepair` (step 400)
+
+What step 205 leaves is repaired in `StructureBuilder.build`, before the split-word repair, in documents with line breaks. Only spaces are removed; letters never change, so a name cannot become another word.
+
+- **Word test.** The spelling dictionary (SCOWL en_US through Lucene's Hunspell, `gata.spelling.dictionary`), the project's words, and the document's own names: words the dictionary lacks, of 5 letters or more, printed cleanly at least twice. Words of one or two letters count only when they are common function words ("a", "in", "to"), because the dictionary lists every letter and fragments such as "ca" and "ti".
+- **Which texts.** A text whose words are at least 25% fragments (up to three letters, not known), with at least 8 words. When at least 30% of a document's longer texts are like that, every text of it with a fragment is repaired, headings and short list items included. Clean documents are not touched.
+- **Tokens and clauses.** A token is letters only, with an apostrophe or a single hyphen inside ("anti-lock"); opening and closing punctuation may only start or end a joined word. Tokens with digits, slashes or markup stand alone, so values and part numbers stay as printed. Text is read clause by clause, up to `, . ; : ! ?`.
+- **Readings.** Neighbouring pieces join only into known words. A piece of three letters or fewer that is no word must join; an unknown token of four letters or more may stand. Of all readings, the one with the fewest unknown tokens wins ("rel ieve": "relieve", although "rel" is a dictionary word).
+- **Ambiguity.** Where the readings with the most and the fewest words differ, the document decides: each reading scores the count of its rarest word in the document's clean text and unambiguous repairs, and the higher wins ("O pe rati ng": "Operating", not "Ope rating"). With no winner, a reading that makes the span one word of 6 letters or more wins ("fol lowi ng"). Otherwise the span is left as printed and reported `AMBIGUOUS` ("b e a t": beat, be at). Words printed whole ("a part") stay, unless the document uses the joined word more than the rarest printed one ("ope rate").
+- **Unresolved.** A piece that fits no known word is left as printed together with the words joined next to it ("Pe te rb il t"), and reported `UNRESOLVED`; the rest of the clause is repaired. Adding the name as a project word fixes it at the next run.
+- **Punctuation.** A lone "," or "." joins the word before it, a lone "(" the word after it.
+
+Step 400 replaces the run's rows in `gata_run_spaced_clauses` (`V1_20__run_spaced_clauses.sql`) on every attempt: one row per clause repaired, ambiguous or unresolved, with the original, the stored text, the spans left as printed and the fragments. Its details carry `letterSpacing`: the dictionary, whether the document is letter-spaced, texts repaired, document words, and clauses per outcome.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/v1/runs/{runId}/spaced-clauses?outcome=&limit=` | A run's clauses, in document order |
+| `GET /api/v1/projects/{projectId}/spaced-clauses?outcome=&limit=` | Clauses of the project's active runs |
+| `GET /api/v1/projects/{projectId}/spaced-fragments?limit=` | Pieces of unresolved clauses, most clauses first, with a sample: the list to turn into project words |
+| `GET`, `PUT`, `DELETE /api/v1/projects/{projectId}/words[/{word}]` | The project's words, for the letter-spacing repair and the `SPELLED` rule |
+
+Settings `gata.text-repair.letter-spacing.*`: `enabled` (true), `fragment-share` (0.25), `min-words` (8), `max-join` (10), `min-standalone` (4), `document-share` (0.3). Project words and a changed setting take effect at the next run of step 400.
 
 ## Split-word repair
 
@@ -25,6 +59,7 @@ The repair and the naming run inside `StructureBuilder.build`, so steps 300, 320
   |---|---|---|
   | `VOCABULARY` | JOIN | The joined word appears in the document at least as often as the hyphenated form |
   | `HYPHENATED_MORE_COMMON` | KEEP | The joined word appears, but less often: the hyphen is the author's spelling |
+  | `SPELLED` | JOIN | The joined word never appears, but the word test (spelling dictionary and project words) knows it and not both parts: "POSI-TION" printed once. Step 400 only; "pull-down" and "in-to" are two words and go to the rules below |
   | `RECURRING_COMPOUND` | KEEP | The joined word never appears and the form recurs 3 or more times |
   | `PREFIX` | UNDECIDED | The first part is a prefix (re, pre, non, co, de, un, anti, sub, self, ...): "re-cover" and "recover" are different words, so the vocabulary proves nothing |
   | `UNSEEN` | UNDECIDED | The form is rare and the joined word never appears |

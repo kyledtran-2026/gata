@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.settings;
 
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.ingestion.step.Step;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -86,6 +87,35 @@ public class IngestionSettingsRepository {
                         """)
                 .param("projectId", projectId)
                 .param("hold", holdAfterStep == null ? null : holdAfterStep.id())
+                .update();
+    }
+
+    /** The project's language; {@link ProjectLanguage#DEFAULT} when it has no row or has chosen none. */
+    public ProjectLanguage language(UUID projectId) {
+        return jdbc.sql("""
+                        SELECT language
+                        FROM gata_project_ingestion_settings
+                        WHERE project_id = :projectId AND language IS NOT NULL
+                        """)
+                .param("projectId", projectId)
+                .query(String.class)
+                .optional()
+                .map(ProjectLanguage::parse)
+                .orElse(ProjectLanguage.DEFAULT);
+    }
+
+    /**
+     * Sets the language alone. Kept out of {@link Settings}, which {@link #save} writes as a whole:
+     * a caller that replaces the candidates cannot reset the language by leaving it out.
+     */
+    public void saveLanguage(UUID projectId, ProjectLanguage language) {
+        jdbc.sql("""
+                        INSERT INTO gata_project_ingestion_settings (project_id, language)
+                        VALUES (:projectId, :language)
+                        ON CONFLICT (project_id) DO UPDATE SET language = EXCLUDED.language
+                        """)
+                .param("projectId", projectId)
+                .param("language", language.code())
                 .update();
     }
 

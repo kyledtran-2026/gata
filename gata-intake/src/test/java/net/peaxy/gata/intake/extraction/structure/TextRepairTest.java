@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -175,5 +176,75 @@ class TextRepairTest {
         assertEquals(1, r.count(Decision.JOIN));
         assertEquals(1, r.count(Decision.KEEP));
         assertEquals(1, r.count(Decision.UNDECIDED));
+    }
+
+    /**
+     * A small word test in place of the dictionary: the words below, compared without case, the
+     * short-word rule of {@link WordTest}, and "stator" as a project word.
+     */
+    private static final WordTest WORDS = new WordTest(
+            w -> Set.of("position", "pull", "down", "hydraulic", "bracket", "cover", "recover", "into", "lock",
+                    "washer", "lockwasher", "tie").contains(w.toLowerCase()),
+            Set.of(), Set.of("stator"));
+
+    @Test
+    void aWordTheDictionaryKnowsIsJoinedWithoutBeingPrintedWhole() {
+        TextRepair.Result r = TextRepair.repair(root(prose(1, "Check the POSI- TION of the HYDRAU-LIC line.")),
+                Map.of(), WORDS);
+
+        assertEquals("Check the POSITION of the HYDRAULIC line.", text(r.root(), 0));
+        assertEquals(Rule.SPELLED, word(r, "posi-tion").rule());
+        assertEquals(Decision.JOIN, word(r, "posi-tion").decision());
+        assertEquals(0, word(r, "posi-tion").joinedCount());
+    }
+
+    @Test
+    void twoWordsAreNotSpelledAndFollowTheOtherRules() {
+        TextRepair.Result r = TextRepair.repair(root(prose(1, "Pull-down the lever and move it in-to place.")),
+                Map.of(), WORDS);
+
+        assertEquals(Rule.UNSEEN, word(r, "pull-down").rule());
+        assertEquals(Rule.UNSEEN, word(r, "in-to").rule(), "\"in\" and \"to\" are short words");
+        assertEquals("Pull-down the lever and move it in-to place.", text(r.root(), 0));
+    }
+
+    @Test
+    void aProjectWordJoinsABrokenWordPrintedOftenBeforeItCountsAsACompound() {
+        TextRepair.Result r = TextRepair.repair(root(
+                prose(1, "Remove the STA-TOR. Clean the STA-TOR. Install the STA-TOR.")), Map.of(), WORDS);
+
+        assertEquals("Remove the STATOR. Clean the STATOR. Install the STATOR.", text(r.root(), 0));
+        assertEquals(Rule.SPELLED, word(r, "sta-tor").rule());
+    }
+
+    @Test
+    void theSpelledRuleComesAfterThePrefixTheVocabularyAndAProjectDecision() {
+        TextRepair.Result r = TextRepair.repair(root(
+                        prose(1, "Re-cover the seat. Use a LOCK-WASHER. Each LOCK-WASHER is new. Fit the TIE-DOWN."),
+                        prose(2, "Lockwasher torque is in Table 2-1.")),
+                Map.of("tie-down", Decision.KEEP), WORDS);
+
+        assertEquals(Rule.PREFIX, word(r, "re-cover").rule());
+        assertEquals(Rule.HYPHENATED_MORE_COMMON, word(r, "lock-washer").rule());
+        assertEquals(Rule.DECIDED, word(r, "tie-down").rule());
+    }
+
+    @Test
+    void withoutAWordTestTheRulesAreAsBefore() {
+        TextRepair.Result r = TextRepair.repair(root(prose(1, "Check the POSI- TION.")), Map.of(), null);
+
+        assertEquals(Rule.UNSEEN, word(r, "posi-tion").rule());
+        assertEquals("Check the POSI- TION.", text(r.root(), 0));
+    }
+
+    @Test
+    void theRuleCheckOfTheLatestMigrationHoldsEveryRule() throws java.io.IOException {
+        try (var in = TextRepairTest.class.getResourceAsStream("/db/migration/V1_21__split_word_spelled_rule.sql")) {
+            String sql = new String(java.util.Objects.requireNonNull(in, "V1_21 on the classpath").readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            for (Rule rule : Rule.values()) {
+                assertTrue(sql.contains("'" + rule.code() + "'"), rule + " in the rule check");
+            }
+        }
     }
 }

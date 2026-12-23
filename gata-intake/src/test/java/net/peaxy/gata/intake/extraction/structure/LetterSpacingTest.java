@@ -169,4 +169,25 @@ class LetterSpacingTest {
         assertThrows(IllegalArgumentException.class, () -> new LetterSpacing.Settings(0.25, 8, 1, 4, 0.3));
         assertThrows(IllegalArgumentException.class, () -> new LetterSpacing.Settings(0.25, 8, 10, 4, 0));
     }
+
+    @Test
+    void unitsAndAbbreviationsStandAloneAndASpacedUnitJoins() {
+        LetterSpacing.Result r = repair("Torque the bo l t s to 5 5 L b . at 1 000 rpm , 40,000 km , SAE oil .");
+
+        assertEquals("Torque the bolts to 5 5 Lb. at 1 000 rpm, 40,000 km, SAE oil.", r.text());
+        assertTrue(r.clauses().stream().allMatch(c -> c.outcome() == SpacedClause.Outcome.REPAIRED),
+                "km, rpm and SAE are no unread pieces: " + r.clauses());
+        assertTrue(LetterSpacing.count("40,000 km and 3,000 rpm", words).fragments() == 0, "units are no fragments");
+    }
+
+    @Test
+    void frenchAndSpanishTextsAreAnotherLanguage() {
+        // The French section of the bilingual steer axle manual: its short words are no English fragments.
+        assertTrue(LetterSpacing.otherLanguage("Graissage sous pression tous les 6 mois ou 40 000 km (25 000 milles)."));
+        assertTrue(LetterSpacing.otherLanguage("Intervalles de graissage pour essieu avant 20 000 PACCAR"));
+        assertTrue(LetterSpacing.otherLanguage("Extrémités de roues de l'essieu directeur"));
+        assertTrue(LetterSpacing.otherLanguage("Utilice una grasa de litio para el eje delantero."));
+        assertFalse(LetterSpacing.otherLanguage("I n cold weathe r, fast e ng i n e sta rti ng hel ps rel ieve the loads."));
+        assertFalse(LetterSpacing.otherLanguage("Pressure lubricate every 6 months or 25,000 miles (40,000 km)."));
+    }
 }

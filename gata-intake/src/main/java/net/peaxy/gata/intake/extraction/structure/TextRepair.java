@@ -4,6 +4,7 @@ import net.peaxy.gata.intake.extraction.structure.SplitWord.Decision;
 import net.peaxy.gata.intake.extraction.structure.SplitWord.Rule;
 import net.peaxy.gata.intake.mineru.content.ElementRef;
 import net.peaxy.gata.intake.mineru.content.HtmlTable;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,6 +36,10 @@ import java.util.regex.Pattern;
  * <li>When the joined word appears in the document at least as often as the hyphenated form, the
  *     form is a broken word and is JOINed.</li>
  * <li>When the joined word appears but less often, the hyphen is the author's spelling (KEEP).</li>
+ * <li>When the joined word never appears, but the word test (spelling dictionary and project words)
+ *     knows it and does not know both parts, the form is a broken word and is JOINed (SPELLED):
+ *     "POSI-TION" printed once is "POSITION". When both parts are words ("pull-down", "in-to"),
+ *     the hyphen may be the author's, and the rules below decide.</li>
  * <li>When the joined word never appears and the hyphenated form recurs
  *     {@value #MIN_RECURRING_COMPOUND} or more times, it is a compound ("TIE-DOWN", KEEP).</li>
  * <li>Otherwise it is UNDECIDED and left as printed.</li>
@@ -113,9 +119,11 @@ public final class TextRepair {
     }
 
     private final Map<String, Decision> decided;
+    private final @Nullable Predicate<String> wordTest;
 
-    private TextRepair(Map<String, Decision> decided) {
+    private TextRepair(Map<String, Decision> decided, @Nullable Predicate<String> wordTest) {
         this.decided = decided;
+        this.wordTest = wordTest;
     }
 
     /** Repairs by the document's vocabulary alone. */
@@ -128,7 +136,16 @@ public final class TextRepair {
      *                any form found, whatever the rules would say; an UNDECIDED value is ignored.
      */
     public static Result repair(Section root, Map<String, Decision> decided) {
-        TextRepair r = new TextRepair(decided);
+        return repair(root, decided, null);
+    }
+
+    /**
+     * @param decided  the project's decisions by {@link #key form key}, as above
+     * @param wordTest the spelling dictionary and the project's words ({@link WordTest}), for the
+     *                 SPELLED rule; null leaves that rule out
+     */
+    public static Result repair(Section root, Map<String, Decision> decided, @Nullable Predicate<String> wordTest) {
+        TextRepair r = new TextRepair(decided, wordTest);
         r.read(root);
         r.decide();
         Section repaired = map(root, r::join);
@@ -199,7 +216,7 @@ public final class TextRepair {
             }
             f.rule = rule(key, f);
             f.decision = switch (f.rule) {
-                case VOCABULARY -> Decision.JOIN;
+                case VOCABULARY, SPELLED -> Decision.JOIN;
                 case HYPHENATED_MORE_COMMON, RECURRING_COMPOUND -> Decision.KEEP;
                 case PREFIX, UNSEEN -> Decision.UNDECIDED;
                 case DECIDED -> throw new IllegalStateException("rule() never returns DECIDED");
@@ -215,7 +232,24 @@ public final class TextRepair {
         if (joined > 0) {
             return joined >= f.occurrences ? Rule.VOCABULARY : Rule.HYPHENATED_MORE_COMMON;
         }
+        // Before the recurring-compound rule: a broken word printed often ("STA-TOR" on every page of
+        // a chapter) is still a broken word when the dictionary or the project knows it.
+        if (spelled(f)) {
+            return Rule.SPELLED;
+        }
         return f.occurrences >= MIN_RECURRING_COMPOUND ? Rule.RECURRING_COMPOUND : Rule.UNSEEN;
+    }
+
+    /**
+     * The joined word is known and at least one part is not. Parts are tested as printed, so the
+     * word test's short-word rule applies: "in-to" has two words and is not SPELLED.
+     */
+    private boolean spelled(Found f) {
+        if (wordTest == null || !wordTest.test(f.joined)) {
+            return false;
+        }
+        int hyphen = f.form.indexOf('-');
+        return !wordTest.test(f.form.substring(0, hyphen)) || !wordTest.test(f.form.substring(hyphen + 1));
     }
 
     private int joinedCount(Found f) {

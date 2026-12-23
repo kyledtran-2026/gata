@@ -1,2 +1,2 @@
 #!/bin/bash
-docker compose up $1 pgvector-gata
+docker compose up $1 --force-recreate pgvector-gata

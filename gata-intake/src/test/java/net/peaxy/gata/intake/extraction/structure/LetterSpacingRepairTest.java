@@ -114,4 +114,21 @@ class LetterSpacingRepairTest {
         assertEquals(1, s.unresolved());
         assertEquals(0, s.ambiguous());
     }
+
+    @Test
+    void aFrenchSectionIsLeftAloneAndDoesNotMakeTheDocumentSpaced() {
+        // Bilingual manuals: "tous les" must not become the English word "tousles".
+        Unit.Prose french = prose(2, "Graissage sous pression tous les 6 mois ou 40 000 km (25 000 milles).");
+        Section root = root("Steer axle",
+                prose(1, "Pressure lubricate every 6 months or 25,000 miles (40,000 km) with a lithium grease."),
+                french,
+                prose(3, "Le présent manuel illustre et décrit le fonctionnement des fonctions et de l’équipement."));
+
+        LetterSpacingRepair.Result r = LetterSpacingRepair.repair(root, words, SETTINGS);
+
+        assertSame(root, r.root(), "nothing changed");
+        assertFalse(r.summary().documentSpaced());
+        assertEquals(2, r.summary().otherLanguage());
+        assertTrue(r.clauses().isEmpty());
+    }
 }

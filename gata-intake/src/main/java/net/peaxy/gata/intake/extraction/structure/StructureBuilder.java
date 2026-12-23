@@ -55,7 +55,8 @@ import java.util.stream.Collectors;
  * <li>Spaces a PDF's text layer put inside words ("e ng i n e") are removed when the caller passes a
  *     word test ({@link LetterSpacingRepair}), in documents that have line breaks.</li>
  * <li>Words a PDF line break split with a hyphen ("STA-TOR") are rejoined when the document spells
- *     them whole elsewhere, or when the project decided so ({@link TextRepair}), in documents that
+ *     them whole elsewhere, when the word test knows the joined word and not both parts, or when
+ *     the project decided so ({@link TextRepair}), in documents that
  *     have line breaks: MinerU's reading of a PDF or image, never an authored file or MinerU's
  *     native reading of Word, HTML, or slides.</li>
  * </ul>
@@ -260,7 +261,7 @@ public final class StructureBuilder {
                     letterSpacing = spaced.summary();
                 }
                 // After the whole tree exists: a form is decided from the vocabulary of the whole document.
-                TextRepair.Result repaired = TextRepair.repair(root, inputs.splitWordDecisions());
+                TextRepair.Result repaired = TextRepair.repair(root, inputs.splitWordDecisions(), inputs.wordTest());
                 root = repaired.root();
                 splitWords = repaired.splitWords();
             }
