@@ -190,4 +190,55 @@ class LetterSpacingTest {
         assertFalse(LetterSpacing.otherLanguage("I n cold weathe r, fast e ng i n e sta rti ng hel ps rel ieve the loads."));
         assertFalse(LetterSpacing.otherLanguage("Pressure lubricate every 6 months or 25,000 miles (40,000 km)."));
     }
+
+    @Test
+    void anUnreadPieceKeepsOnlyTheShortWordNextToItAsPrinted() {
+        // "p" at the end of the line fits no word. "clutch" and "transmission" are no chance joins.
+        LetterSpacing.Result r = repair("Do not coast with the tra nsm ission i n n e u t ra l o r w i t h t h e c l u tc h p");
+
+        assertEquals("Do not coast with the transmission in neutral or with the clutch p", r.text());
+    }
+
+    @Test
+    void slashesAndEdgeHyphensSplitTheTokenTheyArePrintedIn() {
+        assertEquals("in the inboard/outboard direction.", repair("i n the i n boa rd/outboa rd d i rection .").text());
+        assertEquals("a range of low- to high -friction surfaces.",
+                repair("a range of l ow- to high -fri cti o n s u rfa ces .").text());
+        assertEquals(List.of("rd", "/", "outboa"), LetterSpacing.split("rd/outboa"));
+        assertEquals(List.of("3/1/01"), LetterSpacing.split("3/1/01"));
+    }
+
+    @Test
+    void singleLettersAfterNumbersAndSpacedAbbreviationsStand() {
+        LetterSpacing.Result r = repair("Keep above 20 ° F ( - 7 ° C) m i n .");
+        assertEquals("Keep above 20 ° F ( - 7 ° C) min.", r.text());
+        assertTrue(r.clauses().stream().allMatch(c -> c.outcome() == SpacedClause.Outcome.REPAIRED));
+        assertEquals("damage the Diesel Particulate Filter (DPF).",
+                repair("damage the Diesel Pa rticu late Fi lter (D P F).").text());
+    }
+
+    @Test
+    void spacedSpanishIsAnotherLanguage() {
+        // Spacing swells the word count; accents and "para" still show the language.
+        assertTrue(LetterSpacing.otherLanguage(
+                "Arra nq u e a utomáti co activado para q ue operario conozca el estado d e l s i ste m a ."));
+        assertFalse(LetterSpacing.otherLanguage("a i r a n d /o r fu e l fi l te rs p a rt i a l l y clogged es la de"));
+    }
+
+    @Test
+    void aLineEndHyphenPrintedAloneIsCrossedByOneLongWord() {
+        assertEquals("all properly engaged before operating the system.",
+                repair("a l l p ro pe rly e n - gaged before operati ng the syste m .").text());
+        assertEquals("the interaxle differential.", LetterSpacing.repair("the i nte raxl e d iffe re n - ti a l .", 0,
+                new WordTest(words, Set.of(), Set.of("interaxle")), SETTINGS).text());
+        // Two words: a short word across the hyphen is not taken.
+        assertEquals("push it in - to the stop.", repair("push it in - to the stop.").text());
+    }
+
+    @Test
+    void theEndOfAWordSplitAtItsApostropheStands() {
+        LetterSpacing.Result r = repair("See the ope rato r' s m a n u a l fo r fu rth e r i n fo rm ati o n .");
+        assertEquals("See the operator' s manual for further information.", r.text());
+        assertTrue(r.clauses().stream().allMatch(c -> c.outcome() == SpacedClause.Outcome.REPAIRED));
+    }
 }

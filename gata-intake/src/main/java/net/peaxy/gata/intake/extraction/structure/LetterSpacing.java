@@ -130,6 +130,8 @@ public final class LetterSpacing {
      * lowing"); "a fi re" (afire, a fire) and "b e a t" stay as printed.
      */
     static final int LONG_WORD = 6;
+    /** Letters in an abbreviation printed spaced ("D P F"), at most. */
+    static final int MAX_SPACED_ABBREVIATION = 5;
     /**
      * Units of measure printed in manuals, lower case. Each stands alone at no cost and is no
      * fragment, so "40,000 km" is neither repaired nor reported.
@@ -150,6 +152,8 @@ public final class LetterSpacing {
     static final int OTHER_LANGUAGE_MIN_WORDS = 2;
     /** ... and they are at least this share of its words. */
     static final double OTHER_LANGUAGE_MIN_SHARE = 0.2;
+    /** ... or accents, elisions and long function words are this share of its words of three letters or more. */
+    static final double OTHER_LANGUAGE_STRONG_SHARE = 0.1;
 
     /** Cost of an unknown token standing alone. */
     private static final int UNKNOWN = 1;
@@ -250,6 +254,10 @@ public final class LetterSpacing {
     public static boolean otherLanguage(String text) {
         int words = 0;
         int foreign = 0;
+        // Accents, elisions and long function words ("para", "pour"): letter-spaced English
+        // never prints them, so they decide a spaced text whose pieces swell the word count.
+        int strong = 0;
+        int long3 = 0;
         for (String raw : text.split("\\s+")) {
             if (raw.isEmpty()) {
                 continue;
@@ -266,9 +274,16 @@ public final class LetterSpacing {
             if (OTHER_LANGUAGE_WORDS.contains(lower) || ACCENTED.matcher(lower).find()
                     || (apostrophe == 1 && "ldnjcsqm".indexOf(lower.charAt(0)) >= 0 && lower.length() > 2)) {
                 foreign++;
+                if (!OTHER_LANGUAGE_WORDS.contains(lower) || lower.length() >= 4) {
+                    strong++;
+                }
+            }
+            if (t.letters() >= 3) {
+                long3++;
             }
         }
-        return foreign >= OTHER_LANGUAGE_MIN_WORDS && foreign >= OTHER_LANGUAGE_MIN_SHARE * words;
+        return foreign >= OTHER_LANGUAGE_MIN_WORDS && foreign >= OTHER_LANGUAGE_MIN_SHARE * words
+                || strong >= OTHER_LANGUAGE_MIN_WORDS && strong >= OTHER_LANGUAGE_STRONG_SHARE * long3;
     }
 
     /** Letters with accents French and Spanish print and English words do not. */
@@ -356,7 +371,12 @@ public final class LetterSpacing {
             while (e < n && line.charAt(e) != ' ') {
                 e++;
             }
-            raws.add(line.substring(i, e));
+            List<String> parts = split(line.substring(i, e));
+            for (int p = 0; p < parts.size() - 1; p++) {
+                raws.add(parts.get(p));
+                gaps.add("");
+            }
+            raws.add(parts.getLast());
             int g = e;
             while (g < n && line.charAt(g) == ' ') {
                 g++;
@@ -392,6 +412,34 @@ public final class LetterSpacing {
     private record Clause(String text, SpacedClause report, List<String> undecided) {
     }
 
+    /**
+     * A printed token cut at a slash between letters and at a hyphen on a word's edge, each a token
+     * of its own with no space around it: "i n boa rd/outboa rd" joins "inboard" and "outboard",
+     * "l ow- to" joins "low", "high -fri cti o n" joins "friction". The output keeps them unspaced.
+     */
+    static List<String> split(String raw) {
+        List<String> parts = new ArrayList<>();
+        int from = 0;
+        for (int c = 0; c < raw.length(); c++) {
+            char ch = raw.charAt(c);
+            boolean letterBefore = c > 0 && Character.isLetter(raw.charAt(c - 1));
+            boolean letterAfter = c + 1 < raw.length() && Character.isLetter(raw.charAt(c + 1));
+            boolean cut = ch == '/' ? letterBefore || letterAfter
+                    : ch == '-' && letterBefore != letterAfter;
+            if (cut) {
+                if (c > from) {
+                    parts.add(raw.substring(from, c));
+                }
+                parts.add(String.valueOf(ch));
+                from = c + 1;
+            }
+        }
+        if (from < raw.length()) {
+            parts.add(raw.substring(from));
+        }
+        return parts.isEmpty() ? List.of(raw) : parts;
+    }
+
     // ---------------------------------------------------------------- one clause
 
     private static Clause clause(Token[] all, List<String> gaps, int a, int b, Predicate<String> word,
@@ -419,7 +467,7 @@ public final class LetterSpacing {
             if (known(t.core(), word) || t.unit()) {
                 cost[i][1] = 0;
                 score[i][1] = score(t.core(), vocabulary);
-            } else if (t.letters() >= settings.minStandalone() || t.abbreviation()) {
+            } else if (t.letters() >= settings.minStandalone() || t.abbreviation() || label(all, a + i, a, b)) {
                 cost[i][1] = UNKNOWN;
             } else {
                 cost[i][1] = UNREAD;
@@ -428,8 +476,16 @@ public final class LetterSpacing {
                 continue;
             }
             StringBuilder joined = new StringBuilder(t.core());
+            boolean crossed = false;
             for (int len = 2; len <= k && i + len <= n; len++) {
                 Token next = all[a + i + len - 1];
+                // A line-end hyphen printed on its own ("e n - gaged", "d iffe re n - ti a l"): the
+                // group may cross one, once letters stand on both sides; it never ends a group.
+                if (!crossed && lineHyphen(next) && i + len < n && all[a + i + len].joinable()
+                        && all[a + i + len].lead().isEmpty()) {
+                    crossed = true;
+                    continue;
+                }
                 if (!next.joinable() || !next.lead().isEmpty()) {
                     break;
                 }
@@ -438,9 +494,17 @@ public final class LetterSpacing {
                     break;
                 }
                 // A unit spaced apart ("L b", "N m") joins as a unit.
-                if (known(joined.toString(), word) || UNITS.contains(joined.toString().toLowerCase(Locale.ROOT))) {
+                if (crossed) {
+                    // Across a hyphen only a long known word: "in - to" is two words, "en - gaged" one.
+                    if (joined.length() >= LONG_WORD && word.test(joined.toString())) {
+                        cost[i][len] = 0;
+                        score[i][len] = score(joined.toString(), vocabulary);
+                    }
+                } else if (known(joined.toString(), word) || UNITS.contains(joined.toString().toLowerCase(Locale.ROOT))) {
                     cost[i][len] = 0;
                     score[i][len] = score(joined.toString(), vocabulary);
+                } else if (spacedAbbreviation(all, a + i, a + i + len)) {
+                    cost[i][len] = UNKNOWN;
                 }
                 if (!next.trail().isEmpty()) {
                     break;
@@ -550,13 +614,21 @@ public final class LetterSpacing {
                 continue;
             }
             unread = true;
+            // The zone is the run of unread pieces and the one short joined word on each side of
+            // it. A long word ("transmission") is no chance join, and in a fully spaced line every
+            // word is a joined one: taking them all would leave the whole line as printed.
             int from = g;
-            while (from > 0 && (joinedGroup(groups.get(from - 1)) || unreadGroup(groups.get(from - 1), cost))) {
+            while (from > 0 && unreadGroup(groups.get(from - 1), cost)) {
+                from--;
+            }
+            if (from > 0 && shortJoined(groups.get(from - 1), all, a)) {
                 from--;
             }
             int to = g;
-            while (to + 1 < groups.size()
-                    && (joinedGroup(groups.get(to + 1)) || unreadGroup(groups.get(to + 1), cost))) {
+            while (to + 1 < groups.size() && unreadGroup(groups.get(to + 1), cost)) {
+                to++;
+            }
+            if (to + 1 < groups.size() && shortJoined(groups.get(to + 1), all, a)) {
                 to++;
             }
             int first = groups.get(from)[0];
@@ -678,8 +750,59 @@ public final class LetterSpacing {
         return g[1] - g[0] == 1 && cost[g[0]][1] == UNREAD;
     }
 
-    private static boolean joinedGroup(int[] g) {
-        return g[1] - g[0] > 1;
+    /**
+     * A single letter with no word on one side: a unit or a label after a number or a symbol
+     * ("20 ° F", "950 N.", "3432A-0032 R"), or a list marker at the start of a line ("b."). It may
+     * stand alone; a reading that joins it into a word still costs less.
+     */
+    private static boolean label(Token[] all, int i, int a, int b) {
+        if (all[i].letters() != 1) {
+            return false;
+        }
+        if (i > a && endsWithApostrophe(all[i - 1].raw())) {
+            // "operator' s", "don ' t": the end of a word split at its apostrophe.
+            return true;
+        }
+        return i == a || !all[i - 1].joinable() || i + 1 == b || !all[i + 1].joinable();
+    }
+
+    /**
+     * Capitals of one or two letters each, {@value #MAX_SPACED_ABBREVIATION} letters at most in
+     * all: an abbreviation printed spaced ("D P F", "E L ST", "P L C"). It joins at the cost of
+     * one unknown word; known words read across the same pieces still cost less ("A I" stays).
+     */
+    private static boolean spacedAbbreviation(Token[] all, int from, int to) {
+        int letters = 0;
+        for (int m = from; m < to; m++) {
+            Token t = all[m];
+            if (t.letters() > 2 || !t.abbreviation() && t.letters() != 1
+                    || t.core().codePoints().anyMatch(Character::isLowerCase)) {
+                return false;
+            }
+            letters += t.letters();
+        }
+        return letters <= MAX_SPACED_ABBREVIATION;
+    }
+
+    private static boolean endsWithApostrophe(String raw) {
+        return raw.endsWith("'") || raw.endsWith("’");
+    }
+
+    /** A hyphen standing alone, as a line-end hyphen is printed in letter-spaced text. */
+    private static boolean lineHyphen(Token t) {
+        return t.raw().equals("-");
+    }
+
+    /** Joined from pieces into a word shorter than {@link #LONG_WORD} letters ("Pete"). */
+    private static boolean shortJoined(int[] g, Token[] all, int a) {
+        if (g[1] - g[0] < 2) {
+            return false;
+        }
+        int letters = 0;
+        for (int m = g[0]; m < g[1]; m++) {
+            letters += all[a + m].letters();
+        }
+        return letters < LONG_WORD;
     }
 
     private static boolean[] cuts(int[] back, int n) {
@@ -698,6 +821,10 @@ public final class LetterSpacing {
         for (int[] g : groups) {
             StringBuilder piece = new StringBuilder();
             for (int m = g[0]; m < g[1]; m++) {
+                // The line-end hyphen a joined word crossed is dropped with the spaces.
+                if (m > g[0] && m < g[1] - 1 && lineHyphen(all[a + m])) {
+                    continue;
+                }
                 piece.append(all[a + m].raw());
             }
             pieces.add(piece.toString());
