@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.ingestion.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.ProfileSummary;
 import net.peaxy.gata.intake.ingestion.IngestionRepository;
@@ -50,12 +51,15 @@ import java.util.UUID;
  *
  * A learning session ({@code LearningSessionService}) runs the same workflow and records it. While
  * one is open the project is in LEARNING mode and the session owns the hold: a settings change that
- * would move the hold, and a release that would clear it, are refused (409). The candidates may
- * still be changed.
+ * would move the hold, and a release that would clear it, are refused (409). The candidates and the
+ * language may still be changed.
  *
  * <p>A run copies the hold point when it is created, so changing the setting affects new uploads
  * only; releasing is what lets existing runs continue. Profiles are not copied: a run takes its
  * profile when step 400 (chunk) starts, from the document's profile or the project's candidates at that time.
+ *
+ * <p>A run copies the project's language when it is created, so a changed language applies to new
+ * uploads. A document already ingested takes it when it is uploaded again as a new run.
  */
 @Service
 public class IngestionSettingsService {
@@ -90,10 +94,11 @@ public class IngestionSettingsService {
      * @param holdAfterStep     written as its id, with {@code holdAfterStepCode} beside it; null when runs do not stop
      * @param mode              LEARNING while a learning session is open, which then owns the hold
      * @param learningSessionId the open learning session; null in ACTIVE mode
+     * @param language          the language of the project's documents, as its code; {@code en} when none was chosen
      */
     public record SettingsResponse(UUID projectId, @Nullable Step holdAfterStep, ProfileSelection profileSelection,
                                    List<ProfileSummary> candidateProfiles, ProjectMode mode,
-                                   @Nullable UUID learningSessionId) {
+                                   @Nullable UUID learningSessionId, ProjectLanguage language) {
 
         @JsonProperty
         public @Nullable String holdAfterStepCode() {
@@ -127,14 +132,18 @@ public class IngestionSettingsService {
     }
 
     /**
-     * Replaces the settings. Both fields are written as given: a null hold removes the hold, and a
-     * null or empty list removes the candidates, so any visible profile may be chosen.
+     * Replaces the hold and the candidates, which are written as given: a null hold removes the hold,
+     * and a null or empty list removes the candidates, so any visible profile may be chosen. The
+     * language is different: left out or null, it stays as it is. A project always has one, so there
+     * is nothing to remove, and a client that knows only the other two fields cannot reset it.
      *
      * @param holdAfterStep       a step after upload and before completed, as its code or id:
      *                            {@code "parse_mineru"} or {@code 200} stops runs after parsing
      * @param candidateProfileIds profile versions visible to the project's customer; duplicates are ignored
+     * @param language            code of the documents' language, such as {@code "fr"}; null keeps the current one
      */
-    public record UpdateRequest(@Nullable Step holdAfterStep, @Nullable List<UUID> candidateProfileIds) {
+    public record UpdateRequest(@Nullable Step holdAfterStep, @Nullable List<UUID> candidateProfileIds,
+                                @Nullable ProjectLanguage language) {
     }
 
     /** @param profile the document's own profile; null when the project's candidates decide */
@@ -177,7 +186,7 @@ public class IngestionSettingsService {
     @Transactional
     public SettingsResponse update(UUID projectId, UpdateRequest request) {
         ProjectRef project = project(projectId);
-        // An unknown step never gets here: reading the body refuses it (400), naming the known steps.
+        // An unknown step or language never gets here: reading the body refuses it (400).
         @Nullable Step hold = request.holdAfterStep();
         if (hold == Step.first() || hold == Step.last()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "holdAfterStep must be a step after "
@@ -193,8 +202,13 @@ public class IngestionSettingsService {
         }
         Settings saved = new Settings(hold, candidates);
         settings.save(projectId, saved);
-        LOG.info("Project {} ingestion settings: hold after {}, candidate profiles {}", projectId, hold, candidates);
-        return response(projectId, saved);
+        if (request.language() != null) {
+            settings.saveLanguage(projectId, request.language());
+        }
+        SettingsResponse response = response(projectId, saved);
+        LOG.info("Project {} ingestion settings: hold after {}, candidate profiles {}, language {}", projectId, hold,
+                candidates, response.language().code());
+        return response;
     }
 
     /**
@@ -311,7 +325,8 @@ public class IngestionSettingsService {
         List<ProfileSummary> candidates = s.candidateProfileIds().stream().map(id -> profiles.get(id).profile()).toList();
         @Nullable UUID sessionId = learning.findOpen(projectId).map(LearningSession::id).orElse(null);
         return new SettingsResponse(projectId, s.holdAfterStep(), ProfileSelection.of(candidates), candidates,
-                sessionId == null ? ProjectMode.ACTIVE : ProjectMode.LEARNING, sessionId);
+                sessionId == null ? ProjectMode.ACTIVE : ProjectMode.LEARNING, sessionId,
+                settings.language(projectId));
     }
 
     private DocumentProfileResponse response(DocumentRef doc) {

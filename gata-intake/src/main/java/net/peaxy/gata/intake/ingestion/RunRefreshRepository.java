@@ -77,7 +77,7 @@ public class RunRefreshRepository {
     private static final String CURRENT_STEPS = """
             SELECT r.id, r.steps AS run_steps, coalesce(m.steps, r.steps) AS current_steps,
                    CASE WHEN m.ext IS NULL THEN r.optional_steps ELSE m.optional_steps END AS current_optional,
-                   r.step_status, r.step_status, s.language AS project_language
+                   r.step_status, s.language AS project_language
             FROM gata_ingestion_runs r
             JOIN gata_document_versions v ON v.id = r.version_id
             JOIN gata_documents d ON d.id = v.document_id

@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.ingestion.settings;
 
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService;
 import net.peaxy.gata.intake.ingestion.IngestionRepository;
 import net.peaxy.gata.intake.ingestion.IngestionService;
@@ -55,6 +56,7 @@ class IngestionSettingsLearningTest {
         when(ingestion.findActiveProject(PROJECT))
                 .thenReturn(Optional.of(new ProjectRef(PROJECT, UUID.randomUUID(), "customer", "project")));
         when(settings.find(PROJECT)).thenReturn(new Settings(Step.PARSE_MINERU, List.of()));
+        when(settings.language(PROJECT)).thenReturn(ProjectLanguage.DEFAULT); // the repository never answers null
     }
 
     private void learning() {
@@ -78,10 +80,10 @@ class IngestionSettingsLearningTest {
     void theHoldCannotBeChangedWhileASessionIsOpen() {
         learning();
 
-        assertThatThrownBy(() -> service.update(PROJECT, new UpdateRequest(null, List.of())))
+        assertThatThrownBy(() -> service.update(PROJECT, new UpdateRequest(null, List.of(), null)))
                 .isInstanceOf(LearningException.Conflict.class)
                 .hasMessageContaining(SESSION.toString());
-        assertThatThrownBy(() -> service.update(PROJECT, new UpdateRequest(Step.CHUNK, List.of())))
+        assertThatThrownBy(() -> service.update(PROJECT, new UpdateRequest(Step.CHUNK, List.of(), null)))
                 .isInstanceOf(LearningException.Conflict.class);
         verify(settings, never()).save(any(), any());
     }
@@ -90,14 +92,14 @@ class IngestionSettingsLearningTest {
     void theCandidatesMayChangeWhileTheHoldStaysTheSame() {
         learning();
 
-        service.update(PROJECT, new UpdateRequest(Step.PARSE_MINERU, List.of()));
+        service.update(PROJECT, new UpdateRequest(Step.PARSE_MINERU, List.of(), null));
 
         verify(settings).save(PROJECT, new Settings(Step.PARSE_MINERU, List.of()));
     }
 
     @Test
     void withoutASessionTheHoldChangesFreely() {
-        service.update(PROJECT, new UpdateRequest(null, List.of()));
+        service.update(PROJECT, new UpdateRequest(null, List.of(), null));
 
         verify(settings).save(PROJECT, new Settings(null, List.of()));
     }
