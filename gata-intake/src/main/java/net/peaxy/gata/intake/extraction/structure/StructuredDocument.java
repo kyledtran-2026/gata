@@ -25,17 +25,28 @@ import java.util.stream.Collectors;
  *                      could not read; empty when the repair did not run (no line breaks, or no word test)
  * @param letterSpacing the letter-spacing repair's counts; {@link LetterSpacingRepair.Summary#NONE}
  *                      when it did not run
+ * @param language      what {@link LanguageFilter} left out; {@link LanguageFilter.Summary#NONE} when
+ *                      the structure was built without one
  */
 public record StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
                                  Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics,
                                  boolean paginated, List<SplitWord> splitWords, List<SpacedClause> spacedClauses,
-                                 LetterSpacingRepair.Summary letterSpacing) {
+                                 LetterSpacingRepair.Summary letterSpacing, LanguageFilter.Summary language) {
 
     public StructuredDocument {
         pageLabels = Map.copyOf(pageLabels);
         diagnostics = List.copyOf(diagnostics);
         splitWords = List.copyOf(splitWords);
         spacedClauses = List.copyOf(spacedClauses);
+    }
+
+    /** A document no language filter ran on. */
+    public StructuredDocument(@Nullable String title, @Nullable String documentId, String conventions,
+                              Section root, Map<Integer, String> pageLabels, List<Diagnostic> diagnostics,
+                              boolean paginated, List<SplitWord> splitWords, List<SpacedClause> spacedClauses,
+                              LetterSpacingRepair.Summary letterSpacing) {
+        this(title, documentId, conventions, root, pageLabels, diagnostics, paginated, splitWords, spacedClauses,
+                letterSpacing, LanguageFilter.Summary.NONE);
     }
 
     /** A document the letter-spacing repair did not run on. */

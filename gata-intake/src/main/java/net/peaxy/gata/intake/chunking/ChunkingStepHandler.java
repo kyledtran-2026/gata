@@ -7,6 +7,8 @@ import net.peaxy.gata.intake.common.util.StringCleaner;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.core.embedding.EmbeddingSpec;
 import net.peaxy.gata.intake.embedding.token.HuggingFaceTokenCounter;
+import net.peaxy.gata.intake.extraction.language.LanguageFilterSource;
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
 import net.peaxy.gata.intake.extraction.profile.OutlineAgreement;
@@ -44,6 +46,9 @@ import net.peaxy.gata.intake.ingestion.step.Step;
  * <p>The structure is built with the run's extraction profile, the one steps 310 and 320 recorded, so
  * chunks and stored tables come from the same structure. Building it also:
  * <ul>
+ * <li>leaves out what is in another language than the run's ({@link LanguageFilterSource}); what was
+ *     left out is listed in the step's details. A document with nothing in the run's language fails
+ *     the step: it is in the wrong project;</li>
  * <li>removes the spaces a PDF's text layer put inside words ({@code LetterSpacingRepair}), with the
  *     spelling dictionary and the project's words; the clauses repaired, found ambiguous or left
  *     unresolved are stored in gata_run_spaced_clauses for review;</li>
@@ -88,6 +93,7 @@ public class ChunkingStepHandler implements StepHandler {
     private final SplitWordRepository splitWords;
     private final SpacedClauseRepository spacedClauses;
     private final TextRepairInputSource repairInputs;
+    private final LanguageFilterSource languageFilters;
     private final ChunkReferenceRepository references;
     private final SectionRepository sections;
     private final HuggingFaceTokenCounter tokens;
@@ -96,6 +102,7 @@ public class ChunkingStepHandler implements StepHandler {
     public ChunkingStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
                                ChunkSourceRepository sources, ChunkRepository chunks, SplitWordRepository splitWords,
                                SpacedClauseRepository spacedClauses, TextRepairInputSource repairInputs,
+                               LanguageFilterSource languageFilters,
                                ChunkReferenceRepository references, SectionRepository sections,
                                HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
         this.contentLists = contentLists;
@@ -106,6 +113,7 @@ public class ChunkingStepHandler implements StepHandler {
         this.splitWords = splitWords;
         this.spacedClauses = spacedClauses;
         this.repairInputs = repairInputs;
+        this.languageFilters = languageFilters;
         this.references = references;
         this.sections = sections;
         this.tokens = tokens;
@@ -141,7 +149,11 @@ public class ChunkingStepHandler implements StepHandler {
         ExtractionProfileResolver.Resolved resolved = resolver.forRun(ctx.runId(), list);
         recordProfile(ctx, resolved);
         StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(),
-                repairInputs.forDocument(ctx.documentId()));
+                repairInputs.forDocument(ctx.documentId()), languageFilters.forRun(ctx.runId()));
+        ProjectLanguage other = doc.language().documentInOtherLanguage();
+        if (other != null) {
+            return StepResult.fail("Document is " + other.code() + ", project is " + doc.language().project().code());
+        }
         ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
         String documentLine = documentLine(doc, ctx.originalFilename());
 
@@ -161,6 +173,7 @@ public class ChunkingStepHandler implements StepHandler {
         references.setPrintedDocumentId(ctx.runId(), doc.documentId());
 
         Map<String, Object> details = sizeDetails(drafts, stored, settings);
+        details.put("language", doc.language().details());
         details.put("letterSpacing", letterSpacingSummary(doc.letterSpacing(), repairInputs.describe()));
         details.put("splitWords", splitWordSummary(doc.splitWords()));
         details.put("sections", sectionCount);

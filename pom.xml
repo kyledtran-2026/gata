@@ -44,6 +44,7 @@
 		<pdfbox.version>3.0.8</pdfbox.version>
 		<jspecify.version>1.0.0</jspecify.version>
 		<archunit.version>1.5.1</archunit.version>
+		<lingua.version>1.2.2</lingua.version>
 		<!-- Tests that need Postgres, MinIO and the model servers; the integration profile runs them -->
 		<excludedTestGroups>integration</excludedTestGroups>
 	</properties>
@@ -126,6 +127,11 @@
 				<groupId>com.tngtech.archunit</groupId>
 				<artifactId>archunit</artifactId>
 				<version>${archunit.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.github.pemistahl</groupId>
+				<artifactId>lingua</artifactId>
+				<version>${lingua.version}</version>
 			</dependency>
 
 			<dependency>

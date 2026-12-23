@@ -2,11 +2,13 @@ package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.intake.common.util.FileNames;
+import net.peaxy.gata.intake.extraction.language.LanguageFilterSource;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
 import net.peaxy.gata.intake.extraction.structure.Caption;
 import net.peaxy.gata.intake.extraction.structure.StructureBuilder;
 import net.peaxy.gata.intake.extraction.structure.StructuredDocument;
+import net.peaxy.gata.intake.extraction.structure.TextRepairInputs;
 import net.peaxy.gata.intake.extraction.structure.Unit;
 import net.peaxy.gata.intake.extraction.table.TableRepository.DescriptionPlan;
 import net.peaxy.gata.intake.extraction.table.TableRepository.NewTable;
@@ -63,6 +65,8 @@ import java.util.concurrent.Future;
  * before chunking (400), which serializes the stored rows with {@link TableRowSerializer}. The
  * structure is built with the run's extraction profile ({@link ExtractionProfileResolver#forRun}),
  * which step 310 recorded on the run, so steps 310, 320, and 400 build the same structure.
+ * Tables in another language than the run's are left out of it ({@link LanguageFilterSource}), so
+ * they are neither stored nor described.
  *
  * <p><b>Header.</b> MinerU's tables have their header rows found by {@link TableNormalizer}. A table
  * of an authored file (step 210: Markdown, CSV, spreadsheet) has exactly one header row, its first.
@@ -119,13 +123,14 @@ public class TableExtractionStepHandler implements StepHandler {
     private final RunRefreshRepository refreshes;
     private final ItemFailureProperties itemFailures;
     private final JsonMapper json;
+    private final LanguageFilterSource languageFilters;
 
     public TableExtractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                       RunRepository runs, TableClassificationRepository classification,
                                       TableRepository tables, TableExtractionRepository extractions,
                                       TableDescriber describer, StepProgress progress,
                                       RunRefreshRepository refreshes, ItemFailureProperties itemFailures,
-                                      JsonMapper json) {
+                                      JsonMapper json, LanguageFilterSource languageFilters) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
@@ -137,6 +142,7 @@ public class TableExtractionStepHandler implements StepHandler {
         this.refreshes = refreshes;
         this.itemFailures = itemFailures;
         this.json = json;
+        this.languageFilters = languageFilters;
     }
 
     @Override
@@ -174,7 +180,8 @@ public class TableExtractionStepHandler implements StepHandler {
                 && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
             throw new CancellationException("Lease lost");
         }
-        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions());
+        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(), TextRepairInputs.NONE,
+                languageFilters.forRun(ctx.runId()));
         TableClassification classified = TableClassifier.classify(list, doc, classification.imageHints(ctx.runId()),
                 classification.imagesDescribed(ctx.runId()));
         Map<Integer, Unit.Table> units = tablesByElement(doc);

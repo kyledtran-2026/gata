@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.extraction.structure;
 
 import net.peaxy.gata.intake.common.util.StringCleaner;
+import net.peaxy.gata.intake.extraction.language.ProjectLanguage;
 import net.peaxy.gata.intake.mineru.content.BBox;
 import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ContentList;
@@ -138,7 +139,13 @@ public final class StructureBuilder {
      *               repair; step 400 passes them ({@code TextRepairInputSource})
      */
     public static StructuredDocument build(ContentList list, DocumentConventions conventions, TextRepairInputs inputs) {
-        return new Run(list, conventions, PageLabels.extract(list), inputs).build();
+        return build(list, conventions, inputs, LanguageFilter.NONE);
+    }
+
+    /** @param language leaves out what is not in the run's language; steps 310, 320 and 400 pass it */
+    public static StructuredDocument build(ContentList list, DocumentConventions conventions, TextRepairInputs inputs,
+                                           LanguageFilter language) {
+        return new Run(list, conventions, PageLabels.extract(list), inputs, language).build();
     }
 
     /**
@@ -215,12 +222,14 @@ public final class StructureBuilder {
         private int lastProseX0 = -1;
         private int lastPage = -1;
         private final TextRepairInputs inputs;
+        private final LanguageFilter language;
 
         Run(ContentList list, DocumentConventions conventions, Map<Integer, String> pageLabels,
-            TextRepairInputs inputs) {
+            TextRepairInputs inputs, LanguageFilter language) {
             this.list = list;
             this.conventions = conventions;
             this.inputs = inputs;
+            this.language = language;
             this.authoredHeadings = list.authored() && list.blocks().anyMatch(Block.Title.class::isInstance);
             this.pageLabels = pageLabels;
             this.chapterStarts = chapterStarts(pageLabels, conventions);
@@ -246,12 +255,13 @@ public final class StructureBuilder {
             for (int i = 0; i < body.size(); i++) {
                 i = process(i);
             }
-            Section root = stack.getFirst().freeze();
+            LanguageFilter.Result filtered = language.apply(stack.getFirst().freeze());
+            Section root = filtered.root();
             List<SplitWord> splitWords = List.of();
             List<SpacedClause> spacedClauses = List.of();
             LetterSpacingRepair.Summary letterSpacing = LetterSpacingRepair.Summary.NONE;
             if (hasLineBreaks(list)) {
-                if (inputs.wordTest() != null) {
+                if (inputs.wordTest() != null && language.project() == ProjectLanguage.ENGLISH) {
                     // Before the hyphen repair: "STA- TOR" is a candidate only between whole words,
                     // which letter-spaced text does not have.
                     LetterSpacingRepair.Result spaced = LetterSpacingRepair.repair(root, inputs.wordTest(),
@@ -267,7 +277,7 @@ public final class StructureBuilder {
             }
             reportIncompleteTables(root);
             return new StructuredDocument(documentTitle(), documentId(), conventions.name(), root, pageLabels, diagnostics,
-                    paginated(list), splitWords, spacedClauses, letterSpacing);
+                    paginated(list), splitWords, spacedClauses, letterSpacing, filtered.summary());
         }
 
         /**

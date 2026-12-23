@@ -410,3 +410,11 @@ gata:
     allow-insecure: ${SYNC_ALLOW_INSECURE:false}
     last-used-resolution: 1m
 
+  language:
+    # When a text counts as another language than its project's. A doubt keeps the text.
+    # Fewer letters than this are never judged (part numbers, names, short labels).
+    min-letters: 30
+    # How far the project's language must score below the best one (whose score is 1.0).
+    min-gap: 0.10
+    # A sentence or a side of a slash this long in the project's language keeps the whole text.
+    part-min-letters: 15

@@ -109,6 +109,11 @@
 			<artifactId>lucene-analysis-common</artifactId>
 			<version>10.5.2</version> <!-- or match your lucene-core version -->
 		</dependency>
+		<!-- Language of a text, to leave out what is not in the project's language. Models in the jar, no network. -->
+		<dependency>
+			<groupId>com.github.pemistahl</groupId>
+			<artifactId>lingua</artifactId>
+		</dependency>
 		<!-- Markdown for step 21: CommonMark syntax tree, GFM tables, YAML front matter. No dependencies of its own. -->
 		<dependency>
 			<groupId>org.commonmark</groupId>
