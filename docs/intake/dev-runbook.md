@@ -122,6 +122,16 @@ With a hold, release the runs when ready (section 9).
 
 To choose the extraction profiles from sample documents, start a learning session instead: it holds the uploads after parsing, proposes profiles per document family, and applies the ones accepted (`claude/extraction-learning.md`). While a session is open the project's mode is `LEARNING`, the session owns the hold, and a settings PUT that changes `holdAfterStep` answers 409.
 
+A project has one language, English by default, and content in other languages is left out of its tables and chunks (`claude/chunk-quality.md`, *Project language*). Documents in two languages that must both be searched go into two projects. Set the language before uploading:
+
+```bash
+# Codes: en, fr, es, de, it, pt; any other answers 400
+curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":null,"candidateProfileIds":[],"language":"fr"}' \
+  $GATA/api/v1/projects/$PROJECT_ID/ingestion-settings | jq '{language, holdAfterStep, profileSelection}'
+```
+
+The PUT replaces the hold and the candidates, so send their current values with it; a PUT without `language` keeps the language. It can be changed while a learning session is open. A run copies the language when it is created, so documents already ingested take a changed one when they are uploaded again with `?incrementRun=true`. A refresh from step 400 is not enough: the tables read by steps 310 and 320 would still be those of the old language.
+
 ## 6. Upload
 
 One file. Git Bash takes Windows paths with forward slashes:
@@ -181,6 +191,15 @@ curl -s -H "$H" $GATA/api/v1/pipeline/runs/$RUN_ID \
 curl -s -H "$H" $GATA/api/v1/pipeline/runs/$RUN_ID/attempts \
   | jq '.[] | {step, stepCode, attempt, status, durationSeconds, error, details}'
 ```
+
+What a run left out because it is not in the project's language, from step 400's details:
+
+```bash
+curl -s -H "$H" $GATA/api/v1/pipeline/runs/$RUN_ID/attempts \
+  | jq '[.[] | select(.step == 400 and .status == "DONE")] | last | .details.language'
+```
+
+`dropped` counts texts, tables and letters per language, and `sections` names the first 20 sections left out. A document ingested before the project's language applied to it keeps its chunks until it is uploaded again with `?incrementRun=true`.
 
 Refresh the summary and active attempts every 5 seconds:
 
@@ -558,6 +577,12 @@ GATA compares the database with its enums after Flyway and before the worker sta
 | `... but no catalogued enum names this column` | A new coded column without its enum: add the enum with `@Catalogued(columns = "table.column")` |
 
 `The enum catalog has N problems` before either message is a mistake in the enums themselves (two constants with one code, an empty label, a name used twice); the lines name the class and constant.
+
+### `Document is fr, project is en`
+
+Step 400 found text in another language and none in the project's, so no chunks were stored and the run is FAILED. A retrigger gives the same answer. Upload the document to a project of its language.
+
+If the document is in the project's language after all, the detector was wrong about nearly all of its text: look at what MinerU or step 205 made of it (`GET /api/v1/documents/{documentId}/text-layer-check`), because text broken into single letters no longer reads as any language.
 
 ### `Gave up after N attempts over <time>: ...`
 

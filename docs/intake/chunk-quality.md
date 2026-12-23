@@ -1,9 +1,10 @@
 # Chunk quality
 
-What GATA does to a document's text and structure, beyond packing chunks (`claude/chunking.md`), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Six parts:
+What GATA does to a document's text and structure, beyond packing chunks (`claude/chunking.md`), so retrieval finds the right chunk and a retrieval application can follow it to what it points to. Seven parts:
 
 | Part | Problem it solves | Where |
 |---|---|---|
+| Project language | The French half of a bilingual manual doubles the model work and competes in English search | `LanguageFilter` in `StructureBuilder.build`, steps 310, 320 and 400 |
 | Letter-spacing repair | Spaces a PDF's text layer put inside words ("e ng i n e sta rti ng") break vectors and the keyword index | Step `reread_text` (205), `LetterSpacingRepair` in `StructureBuilder.build` |
 | Split-word repair | Words broken by a line-end hyphen ("STA-TOR") are missed by vectors and the keyword index | `TextRepair` in `StructureBuilder.build`, model decisions by `SplitWordJudge` |
 | Cross-references | "perform 6-4.2", "see Table 7-8" are plain text, so GATA-CHAT cannot fetch the target | `ReferenceFinder`, step 400 |
@@ -11,7 +12,57 @@ What GATA does to a document's text and structure, beyond packing chunks (`claud
 | Section tree | A hit can be expanded to its whole procedure or its parent | `SectionRows`, step 400 |
 | Context lines | Chunks deep in a long procedure don't say what they are about | Step 500, off by default |
 
-The split-word repair and the naming run inside `StructureBuilder.build`, so steps 300, 320 and 400 see the same headings. The letter-spacing repair and the split-word rule `SPELLED` need the spelling dictionary, which step 400 passes; steps 300 and 320 and the extraction preview see the text as step 205 left it.
+The split-word repair and the naming run inside `StructureBuilder.build`, so steps 300, 320 and 400 see the same headings. The letter-spacing repair and the split-word rule `SPELLED` need the spelling dictionary, which step 400 passes; steps 300 and 320 and the extraction preview see the text as step 205 left it. The language filter runs first, for the steps that belong to a run and store tables or chunks (310, 320, 400); step 300 and the extraction preview see the whole document.
+
+## Project language
+
+A project holds documents in one language, English unless `gata_project_ingestion_settings.language` says otherwise (`en`, `fr`, `es`, `de`, `it`, `pt`). What a document has in another language is left out before tables are read and described and before chunking.
+
+The language is recorded on the run (`gata_ingestion_runs.language`) when the run is created and by a refresh from step 400 or earlier, so steps 310, 320 and 400 leave out the same content. A refresh from a later step keeps it, because the chunks stay. A run without a recorded language is read as English.
+
+### Telling the language
+
+`LanguageDetection` compares the six languages with Lingua (offline, models in the jar). Lingua scores them relative to the best one, which always has 1.0, so a score says nothing alone. A text is in another language when the project's language scores at least `min-gap` below the best. Every doubt keeps the text:
+
+- Fewer than `min-letters` letters: never judged. Part numbers, names and short labels stay.
+- Mixed text: kept when a sentence or a side of a slash with at least `part-min-letters` letters reads as the project's language ("Steer Axle / Essieu directeur - Operator's Manual"). An English heading that runs into French without punctuation can be lost with it.
+- Letter-spaced text of the project's language keeps its language, so the filter can run before the letter-spacing repair.
+
+That a text is in another language is reliable; which one is less so between close languages, so a short Spanish phrase may be counted as Portuguese.
+
+### What is left out
+
+| Content | Rule |
+|---|---|
+| Prose, admonitions | Judged one by one |
+| Lists, contents entries | Judged as a whole, then line by line |
+| Short texts | Judged together when their section lost text and has no longer text in the project's language |
+| Tables | Left out when caption, cells and footnote together are in another language. Kept when the caption, a column, or a quarter of the rows read as the project's language, so a bilingual table keeps both halves |
+| Sections | Left out when the filter leaves them empty |
+| Figures | Kept. A caption in another language is cut to its label ("Figure 3"), so references to it resolve |
+| Code, equations, section titles | Kept |
+
+A French section with figures therefore stays, with its French title and the figures. Step 300 describes the figures of every section.
+
+The letter-spacing repair runs only in English projects, because its dictionary is English.
+
+A document with nothing in the project's language fails step 400 with `Document is fr, project is en`: it is in the wrong project.
+
+### Reporting
+
+Step 400's details carry `language`:
+
+```json
+{ "project": "en",
+  "dropped": { "fr": { "texts": 212, "tables": 6, "letters": 31480 } },
+  "captionsCut": 9, "sectionsDropped": 34, "sections": ["Lubrification", "Inspection"] }
+```
+
+`sections` holds the first 20 headings. A section left out with its subsections counts and is named once.
+
+Settings `gata.language.*`: `min-letters` (30), `min-gap` (0.10), `part-min-letters` (15). A higher `min-gap` keeps more text of other languages; a lower one starts to lose letter-spaced text of the project's own.
+
+`claude/scripts/other-language-chunks.sql` lists the documents whose active TEXT chunks still hold French or Spanish.
 
 ## Letter-spacing repair
 

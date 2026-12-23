@@ -102,6 +102,7 @@ A list of strings on a column that no enum claims stops startup, so a coded colu
 |---|---|---|---|
 | 100 | `upload` | INTAKE | |
 | 200 | `parse_mineru` | PARSING | MINERU |
+| 205 | `reread_text` | PARSING | |
 | 210 | `parse_authored` | PARSING | |
 | 300 | `describe_images` | ENRICHMENT | VISION |
 | 310 | `reread_table_pages` | ENRICHMENT | VISION |
@@ -217,6 +218,7 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `referenceKind` | `gata_chunk_references.kind` | SECTION, TABLE, FIGURE, DOCUMENT |
 | `splitDecision`, `splitRule` | `gata_run_split_words.decision`, `.rule` | JOIN, KEEP, UNDECIDED; VOCABULARY … |
 | `projectSplitDecision`, `decisionSource` | `gata_split_word_decisions.decision`, `.source` | JOIN, KEEP; MODEL, REVIEWER |
+| `spacedClauseOutcome` | `gata_run_spaced_clauses.outcome` | REPAIRED, AMBIGUOUS, UNRESOLVED |
 | `generationStatus` | `gata_chunk_contexts.status`, `gata_chunk_question_sets.status` | DONE, FAILED |
 | `vectorVariant` | `gata_chunk_embeddings.variant` | CONTENT, QUESTION |
 | `failureItemType`, `failureKind` | `gata_llm_failures.item_type`, `.kind` | CHUNK, IMAGE, TABLE, TABLE_PAGE; TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, TIMED_OUT |
@@ -230,6 +232,9 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `sampleRole`, `sampleExclusion` | `gata_learning_samples.role`, `.excluded_reason` | TRAIN, HOLDOUT; NO_STRUCTURE, PARSE_FAILED, IMAGE, EXCLUDED_BY_USER |
 | `proposalGenerator`, `proposalStatus` | `gata_learning_proposals.generator`, `.status` | EXISTING, DETERMINISTIC, LLM; PROPOSED, ACCEPTED, REJECTED, SUPERSEDED |
 | `proposalFlag` | `gata_learning_proposals.flags` (an array) | UNVALIDATED, SMALL_GROUP, NOT_BETTER, LOWER_AGREEMENT |
+| `parseOcrMode`, `parseTier` | `gata_documents.parse_ocr_mode`, `.parse_tier`; `gata_ingestion_runs.parse_ocr_mode`, `.parse_tier` | AUTO, TXT, OCR; FLASH, BASIC, STANDARD, ADVANCED |
+| `projectLanguage` | `gata_project_ingestion_settings.language`, `gata_ingestion_runs.language` | en, fr, es, de, it, pt |
+| `textLayerVerdict` | API only (text-layer check) | SAME, SPACING, DIFFERENT, EMPTY |
 | `searchMode` | API, release manifests, feedback | as in `gata-core` `search.SearchMode` |
 | `keyState`, `projectMode`, `sampleState` | API only (derived) | ACTIVE, EXPIRED, REVOKED; ACTIVE, LEARNING; WAITING, PARSED, FAILED, EXCLUDED |
 | `profileSelection`, `profileSource`, `profileScope`, `questionProfileSource`, `questionSettingsLayer` | API only | ANY_VISIBLE, PINNED, BEST_OF_CANDIDATES; RUN, DOCUMENT, PROJECT, CANDIDATES, AUTO, DEFAULT; BUILTIN, CUSTOMER; PROJECT, DEFAULT; FAMILY, PROJECT, DEFAULT |
