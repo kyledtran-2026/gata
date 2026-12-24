@@ -1,95 +1,139 @@
 # Baseline search
 
-A second, unenriched index of the same documents, built from what MinerU returned and nothing else, so retrieval can be measured with and without GATA's enrichment on the same questions. It is for evaluation: it is never released, never shown to GATA-CHAT, and searched only when a request asks for it.
+Two unenriched indexes of the same documents, built from the output each run already has, so retrieval can be measured level by level on the same questions: a typical simple RAG pipeline, GATA's structure without any model step, and GATA as it runs. They are for evaluation: never released, never shown to GATA-CHAT, and searched only when a request names them.
 
-## 1. Goals
+## 1. Levels
 
-- For every active run of a project, build **baseline chunks** from the run's stored content list: the text a typical pipeline would index from MinerU's output, cut into fixed-size pieces, embedded in the active embedding space.
-- No parsing again and no model calls except embedding. Building is on demand, per project.
-- `POST /api/v1/search` searches it with `corpus: BASELINE`; the enriched index stays the default.
-- `POST /api/v1/search/evaluate` with `baseline: true` adds baseline settings to the grid, so one report compares baseline and GATA on the same questions, graded by the same rules.
+| Level | Name | What is indexed | Where it comes from |
+|---|---|---|---|
+| L0 | `SIMPLE` | MinerU's text as returned, fixed 400-token windows with 15% overlap, file name as header | Baseline index, this plan |
+| L1 | `STRUCTURE` | GATA's processing without the chat and vision models: text-layer replacements, structure, sections, breadcrumbs, language filter, admonition grouping, word and letter-spacing repair, MinerU's table grids | Baseline index, this plan |
+| L2 | GATA content | L1 plus figure descriptions (300), table pages read again (310), tables normalized and described (320), the model's split-word and spacing decisions, context lines (500) when on | The live index, `VECTOR w0` |
+| L3 | + keywords | Hybrid search over L2 | `HYBRID w0` |
+| L4 | + predicted questions | Step 600 | `HYBRID w0.9 q10` |
 
-## 2. What the baseline holds
+L0 against L4 is the proposal's headline. L0 to L1 is what structure buys, L1 to L2 what the model steps buy, L2 to L4 what search-time features buy.
 
-What a pipeline gets by indexing MinerU's output as it comes, the way MinerU's own Markdown does:
+## 2. Goals
 
-| Block | Baseline | GATA (for comparison) |
-|---|---|---|
-| Titles, paragraphs, lists, code, equations | Text as MinerU returned it | Same text, repaired (split words, letter spacing), placed in sections |
-| Page headers, footers, page numbers | Left out, as MinerU's Markdown leaves them out | Left out; printed page labels read from them |
-| Tables | MinerU's grid as rows of text, per page as MinerU split it; pages MinerU left empty stay empty | Classified, re-read (310), joined across pages, normalized, described (320) |
-| Images | Caption and footnote only | Vision description (300), linked to drawing tables |
-| Admonitions | Wherever the cut falls | Kept with their step |
+- For every active run of a project, build `SIMPLE` and `STRUCTURE` chunks from the run's stored content list and embed them in the active space. No parsing again, no model calls but embedding.
+- Building is on demand, per project and level.
+- `POST /api/v1/search` searches a baseline with `corpus: SIMPLE` or `corpus: STRUCTURE`; the live index (`ENRICHED`) stays the default.
+- `POST /api/v1/search/evaluate` with `baselines: [SIMPLE, STRUCTURE]` adds their settings to the grid, so one report compares every level on the same questions, graded by the same rules.
 
-**Chunking.** Blocks in reading order, packed greedily to `targetTokens` (400, GATA's own default, so the comparison is about content and not chunk size) without passing `maxTokens` (800); a block longer than that is split at sentence boundaries with `TextSplitter`. Headings are ordinary text: no section boundaries. `overlapTokens` 0 by default. Token counts use the space's tokenizer, as GATA's chunks do.
+## 3. L0: SIMPLE
 
-**Header.** The document's file name only, the source metadata a typical pipeline adds. Embedded through the space's document template, so the vectors are comparable with GATA's.
+What a typical simple RAG pipeline indexes from MinerU's output.
 
-**Grading data.** `page_labels` are copied from GATA's chunks of the same run (page index to printed label, from chunks on a single page), so `pages: ["6-11"]` grades both indexes the same way. They are never embedded or keyword-indexed. A baseline chunk has no section path, so a question graded by `sections` alone cannot be graded on the baseline (section 5).
+| Block | Indexed as |
+|---|---|
+| Titles, paragraphs, lists, contents pages, code, equations | Text as MinerU returned it (`ContentLists.loadOriginal`: no text-layer replacements), in every language of the document |
+| Page headers, footers, page numbers, margin text, page footnotes | Left out, as MinerU's own Markdown leaves them out |
+| Tables | MinerU's grid per part as Markdown rows; pages MinerU left empty stay empty; parts on different pages stay separate |
+| Images | Caption and footnote only |
 
-## 3. Schema (`V1_xx__baseline_index.sql`, next free number)
+**Chunking.** A sliding window over the blocks in reading order. Prose is cut into sentences; lists, tables and code into lines. A chunk is filled while its embedded text, header included, stays within `targetTokens` (400), a hard limit as in the usual splitters. Each chunk after the first starts with the last whole sentences or lines of the previous one, up to `overlapTokens` (60, 15% of the target). Headings are ordinary text and start nothing. Token counts use the space's tokenizer.
+
+**Header.** The file name, the source metadata a simple pipeline attaches; left out when it would take more than half of a chunk. Embedded through the space's document template, so its vectors are comparable with GATA's.
+
+**Grading data.** A SIMPLE chunk has no structure, so its printed page labels come from `StructuredDocument.pageLabel` of the same run, the source of the labels on L1 and the live index. They are never embedded or keyword-indexed. It has no section path, so a question graded by `sections` alone cannot be graded on L0 (section 7).
+
+Using MinerU rather than a PDF's text layer makes L0 a generous baseline: many simple pipelines extract text with a PDF library and lose tables and reading order. The comparison therefore understates GATA's gain rather than overstating it.
+
+## 4. L1: STRUCTURE
+
+What GATA does without any model, built by the same code as step 400:
+
+```java
+ContentList list = contentLists.load(runPrefix);                       // with text-layer replacements (205): no model
+Resolved resolved = resolver.forRun(runId, list);                      // the run's recorded extraction profile
+StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(),
+        reviewedInputs.forDocument(documentId), languageFilters.forRun(runId));
+ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget);
+List<BaselineDraft> drafts = StructureBaseline.chunk(doc, documentLine, settings, tokens); // Chunker with ChunkSources.NONE
+```
+
+- `ChunkSources.NONE`: no stored tables and no image descriptions, so tables are MinerU's grids as `MarkdownRenderer` writes them (joined across pages by the structure, not re-read or normalized), and figures get no FIGURE chunk; their captions stay in the text.
+- **Decisions:** of `gata_split_word_decisions` and `gata_spacing_decisions`, the project's `REVIEWER` rows only (`ReviewedRepairInputs`). `MODEL` rows come from the chat model and belong to L2. The dictionary, the project's words, the vocabulary rules and the letter-spacing repair stay.
+- **Language filter:** the run's, as in step 400. It calls no LLM, and without it the L1 to L2 step would also count the text it drops.
+- Every chunk is TEXT, so the baseline tables have no kind; `BaselineDraft` refuses any other.
+- Chunk settings are the profile's own (overlap 0), so L1 to L2 differs only by model output.
+- No context lines: the header is step 400's, without step 500's line.
+- Sections and page labels come from the structure itself, so every question is gradable on L1.
+
+`Chunker.VERSION` and the profile version are recorded with the build, so a chunker change makes L1 stale.
+
+## 5. Schema (`V1_29__baseline_index.sql`)
 
 ```sql
 CREATE TABLE gata_baseline_chunks (
     id               UUID PRIMARY KEY DEFAULT uuidv7(),
     ingestion_run_id UUID NOT NULL REFERENCES gata_ingestion_runs (id) ON DELETE CASCADE,
-    project_id       UUID NOT NULL,          -- set by trigger from the run, as gata_chunks
+    level            VARCHAR(10) NOT NULL,              -- SIMPLE, STRUCTURE
+    project_id       UUID NOT NULL,                      -- set by trigger from the run, as gata_chunks
     document_id      UUID NOT NULL,
     ordinal          INTEGER NOT NULL,
+    section_path     TEXT NOT NULL DEFAULT '',           -- empty for SIMPLE
     header           TEXT NOT NULL,
     text             TEXT NOT NULL,
     token_count      INTEGER NOT NULL,
     first_page_idx   INTEGER NOT NULL,
     last_page_idx    INTEGER NOT NULL,
-    page_labels      TEXT[] NOT NULL DEFAULT '{}',   -- grading only
+    page_labels      TEXT[] NOT NULL DEFAULT '{}',
     element_indexes  INTEGER[] NOT NULL DEFAULT '{}',
     embed_sha256     CHAR(64) NOT NULL,
-    builder_version  VARCHAR(20) NOT NULL,
     tsv              TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', gata_chunk_embed_text(header, text))) STORED,
     created          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT gata_baseline_chunks_ordinal_uk UNIQUE (ingestion_run_id, ordinal)
+    CONSTRAINT gata_baseline_chunks_ordinal_uk UNIQUE (ingestion_run_id, level, ordinal),
+    CONSTRAINT gata_baseline_chunks_level_ck CHECK (level IN ('SIMPLE', 'STRUCTURE'))
 );
-CREATE INDEX gata_baseline_chunks_project_ix ON gata_baseline_chunks (project_id);
+CREATE INDEX gata_baseline_chunks_project_ix ON gata_baseline_chunks (project_id, level);
 CREATE INDEX gata_baseline_chunks_tsv_ix ON gata_baseline_chunks USING gin (tsv);
 CREATE INDEX gata_baseline_chunks_trgm_ix ON gata_baseline_chunks USING gin (text gin_trgm_ops);
+CREATE INDEX gata_baseline_chunks_reuse_ix ON gata_baseline_chunks (document_id, embed_sha256);
 
 CREATE TABLE gata_baseline_embeddings (
     space_id  SMALLINT NOT NULL REFERENCES gata_embedding_spaces (id) ON DELETE CASCADE,
     chunk_id  UUID NOT NULL REFERENCES gata_baseline_chunks (id) ON DELETE CASCADE,
     embedding vector NOT NULL,
+    created   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (space_id, chunk_id)
 );
 CREATE INDEX gata_baseline_embeddings_chunk_ix ON gata_baseline_embeddings (chunk_id);
 
 CREATE TABLE gata_baseline_builds (
     ingestion_run_id UUID NOT NULL REFERENCES gata_ingestion_runs (id) ON DELETE CASCADE,
+    level            VARCHAR(10) NOT NULL,
     space_id         SMALLINT NOT NULL REFERENCES gata_embedding_spaces (id) ON DELETE CASCADE,
-    builder_version  VARCHAR(20) NOT NULL,
-    settings         JSONB NOT NULL,          -- targetTokens, maxTokens, overlapTokens
+    builder_version  VARCHAR(40) NOT NULL,    -- SIMPLE: SimpleChunker.VERSION; STRUCTURE: Chunker.VERSION
+    settings         JSONB NOT NULL,          -- SIMPLE: target, overlap; STRUCTURE: profile id and version
     chunks           INTEGER NOT NULL,
+    embedded         INTEGER NOT NULL,
+    reused           INTEGER NOT NULL,
     input_tokens     BIGINT NOT NULL,
     built_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (ingestion_run_id, space_id)
+    PRIMARY KEY (ingestion_run_id, level, space_id)
 );
 ```
 
-Comments on every table and column, the dimension trigger on `gata_baseline_embeddings`, and the fill trigger for `project_id` and `document_id`, as for `gata_chunks`. Rows go with their run, so purging a document or an old run removes its baseline.
+Comments on every table and column, the dimension trigger on `gata_baseline_embeddings`, and the fill trigger for `project_id` and `document_id`, as for `gata_chunks`; `embed_sha256` is checked against the embedded text. Rows go with their run, so purging a document or an old run removes its baselines. `level` is the catalogued enum `baselineLevel`, which `CodedValueVerifier` compares with both checks at startup.
 
-**No HNSW index.** The baseline is searched by an exact scan over the project's rows (`ORDER BY embedding <=> :q LIMIT n` with `project_id = ANY (...)`), joined to `gata_documents.active_run_id` for active runs. A project of tens of thousands of chunks scans in milliseconds; an approximate index would add index management per space for a table used only in evaluations, and exact results remove one difference between the two indexes. If a large project makes it slow, a per-space partial HNSW index is added as for `gata_chunk_embeddings`.
+**No HNSW index.** Baselines are searched by an exact scan over the project's rows of one level (`ORDER BY embedding <=> :q LIMIT n`), joined to `gata_documents.active_run_id` for active runs. A project of tens of thousands of chunks scans in milliseconds, an approximate index would add per-space index management for tables used only in evaluations, and exact results remove one difference between the indexes being compared. A per-space partial HNSW index is added as for `gata_chunk_embeddings` if a large project makes the scan slow.
 
-## 4. Building
+## 6. Building
 
-- `BaselineChunker` (pure): `ContentList` → `List<BaselineDraft>` with the rules of section 2. Takes a `TokenCounter` and the settings. Unit tested on content lists built in the test.
-- `BaselineBuildService`: for each active run of the project whose build is missing, has another `builder_version`, other settings, or another space: load the content list (`ContentLists.load`), build drafts, copy page labels from the run's chunks, run the space's canary check (as step 700 does), embed in batches through `EmbeddingService` with the space's document template, and replace the run's baseline rows and build row in one transaction. A vector of the same `embed_sha256` already stored for the document's baseline is copied, as step 700 does for chunks.
-- One build per project at a time: `pg_try_advisory_lock` on the project id, held by the build. A second request while one runs is 409. Runs on a virtual thread; the request returns 202.
-- Runs with no content list (an uploaded image) get no baseline chunks and are named in the status; there is nothing MinerU returned to index.
+- `SimpleChunker` (pure): `ContentList` → `List<BaselineDraft>`, section 3. Unit tested on content lists built in the test.
+- `StructureBaseline` (pure): step 400's `Chunker` with `ChunkSources.NONE`, mapping `ChunkDraft` to `BaselineDraft`. `ReviewedRepairInputs` and `ReviewerDecisionRepository` give the structure its inputs.
+- `BaselineBuildService`: for each active run of the project and each requested level whose build is missing or stale (another builder version, settings, profile version or space), build the structure (which also gives SIMPLE its page labels) and the drafts, run the space's canary check as step 700 does, embed in batches through `EmbeddingService` with the space's document template, and replace the run's rows of that level and its build row in one transaction. A vector of the same `embed_sha256` already stored for the document's baselines is copied rather than embedded: the two levels share many identical texts.
+- One build per project at a time: `pg_try_advisory_lock` on the project id, held by the build; a second request while one runs is 409. Runs on a virtual thread; the request returns 202.
+- Runs with no content list (an uploaded image) get no baseline chunks and are named in the status.
 
-Endpoints (project `WRITE` to build or delete, `READ` to read status):
+Endpoints (project `WRITE` to build or delete, `READ` for status):
 
 ```
-POST   /api/v1/projects/{projectId}/baseline          202 {"runs": 15, "toBuild": 15}
-GET    /api/v1/projects/{projectId}/baseline          per run: built_at, chunks, builder_version, space, stale; building now or not
-DELETE /api/v1/projects/{projectId}/baseline          204, removes the project's baseline rows
+POST   /api/v1/projects/{projectId}/baseline?levels=SIMPLE,STRUCTURE    202 {"runs": 15, "toBuild": {"SIMPLE": 15, "STRUCTURE": 15}}
+GET    /api/v1/projects/{projectId}/baseline                            per run and level: built_at, chunks, version, space, stale; building now or not
+DELETE /api/v1/projects/{projectId}/baseline?levels=                    204, removes the project's rows of those levels (all when absent)
 ```
 
 Configuration:
@@ -97,65 +141,82 @@ Configuration:
 ```yaml
 gata:
   baseline:
-    target-tokens: 400
-    max-tokens: 800
-    overlap-tokens: 0
+    simple:
+      target-tokens: 400      # header included; lowered to the embedding model's budget
+      overlap-tokens: 60      # 15% of the target
     embed-batch-size: 32
 ```
 
-## 5. Search and evaluation
+## 7. Search and evaluation
 
-**Search.** `SearchRequest.corpus` (`ENRICHED` default, `BASELINE`). With `BASELINE`, `BaselineSearchRepository` supplies the content list (exact scan) and the keyword list (the same full-text and code matching as `ChunkSearchRepository.keyword`, over `gata_baseline_chunks`); questions are never searched (`questionWeight` forced to 0). Fusion is the same `Ranking.rank`. Hits use the same `SearchHit` with kind `BASELINE`, empty section path and no images.
+**Search.** `SearchRequest.corpus`: `ENRICHED` (default), `SIMPLE`, `STRUCTURE`. A baseline corpus gets its content list from `BaselineSearchRepository` (exact scan) and its keyword list from the same full-text and code matching as `ChunkSearchRepository.keyword`, over `gata_baseline_chunks` of that level; questions are never searched (`questionWeight` 0). Fusion is the same `Ranking.rank`. Hits use `SearchHit` with kind TEXT, the baseline's section path and no images.
 
-**Evaluation.** `EvaluationSet.baseline` (`@Nullable Boolean`, default false). When true, the grid gains `BASELINE VECTOR`, `BASELINE KEYWORD` and `BASELINE HYBRID`, one per mode in the set; each question is embedded once and both indexes are read with the same vector. The report adds:
+**Evaluation.** `EvaluationSet.baselines` (`@Nullable List<BaselineLevel>`, default none). Each level adds `<LEVEL> VECTOR`, `<LEVEL> KEYWORD` and `<LEVEL> HYBRID` for the modes of the set. Each question is embedded once, and every index is read with the same vector. The report adds:
 
-- `comparable`: the questions both indexes can grade (any `pages` or `contains`); a question graded by `sections` alone is listed in `notComparable` and left out of the baseline settings' scores.
-- The summary of every setting over the comparable questions, so baseline and GATA rows are over the same denominator.
-- Per question, the baseline's first relevant rank next to GATA's, so gained and lost questions can be read.
+- `comparable`: the questions every index in the report can grade. A question graded by `sections` alone is gradable on STRUCTURE and the live index but not on SIMPLE; with SIMPLE in the report it goes to `notComparable`.
+- `comparableSummary`: every setting over the comparable questions, so all levels share one denominator. `summary` stays over all questions for the live settings, as today.
+- Per question, the first relevant rank of each baseline setting next to the live ones, so gained and lost questions can be read level by level.
 
-A project without a built baseline is 409 naming `POST /projects/{id}/baseline`; a baseline built in another space than the active one is 409 too.
+A requested level that is not built, or built in another space than the active one, is 409 naming `POST /projects/{id}/baseline?levels=...`.
 
-## 6. Stages
+## 8. Stages
 
 Each stage builds, passes its tests, and leaves the pipeline working.
 
-### Stage 1: schema and chunker
+### Stage 1: schema and the two builders (built; build and tests on Windows pending)
 
-- The migration of section 3, run twice on Postgres.
-- `BaselineChunker`, `BaselineDraft`, `BaselineProperties`.
-- Tests: page furniture left out; a table as MinerU's rows, one piece per MinerU page; an image as its caption only; packing to the target without passing the maximum; a long paragraph split at sentences; headings do not start a chunk; page range and element indexes of each draft; the embed text is the file name and the text.
+| File (package `net.peaxy.gata.intake.baseline`) | Content |
+|---|---|
+| `V1_29__baseline_index.sql` | Section 5. Runs twice |
+| `BaselineLevel` | `SIMPLE`, `STRUCTURE`; catalogued as `baselineLevel` |
+| `BaselineDraft` | A chunk before it is stored; refuses chunks made from model output |
+| `BaselineProperties`, `BaselineConfig` | `gata.baseline.simple.*`, with defaults in the code |
+| `SimpleChunker` | L0, section 3 |
+| `StructureBaseline` | L1, section 4 |
+| `ReviewedRepairInputs`, `ReviewerDecisionRepository` | Step 400's repair inputs without the chat model's decisions |
+| `SimpleChunkerTest`, `StructureBaselineTest`, `ReviewedRepairInputsTest`, `BaselineMigrationTest` | The rules of sections 3 to 5 |
+
+- New files only; nothing calls the builders until stage 2.
+- Checked here: compiled on Java 21 with stand-ins for Spring, JUnit, the content-list types and `Chunker`; `SimpleChunkerTest` and `StructureBaselineTest` pass against those stand-ins; the migration run twice on Postgres 16 with a stand-in for `vector`, its checks, triggers, cascades and the reviewer queries exercised. Not run here: Maven, Spring, Java 25, pgvector, the real `Chunker`.
+- Done when `mvn test -pl gata-intake -am` passes and startup logs the coded values matching their checks.
 
 ### Stage 2: building
 
-- `BaselineBuildService`, `BaselineRepository` (JdbcClient), `BaselineController`, the advisory lock.
-- Tests: a run is rebuilt when the builder version, settings or space change and skipped otherwise; page labels copied from single-page chunks; a second build while one runs is 409; a run without a content list is reported, not failed; vectors reused by hash.
+- `BaselineBuildService`, `BaselineRepository` (JdbcClient), `BaselineController`, the advisory lock. `ChunkingStepHandler.documentLine` and its token budget become usable from the baseline package.
+- Tests: a run is rebuilt when its builder version, settings, profile version or space change and skipped otherwise; SIMPLE page labels equal the structure's; vectors reused by hash across levels; a second build while one runs is 409; a run without a content list is reported, not failed.
 
 ### Stage 3: search
 
-- `SearchRequest.corpus`, `BaselineSearchRepository`, `SearchService` routing.
-- Tests: `BASELINE` never searches questions; inactive runs are not returned; keyword matching of codes; the exact scan with a project filter returns only that project's rows.
+- `SearchRequest.corpus`, `BaselineSearchRepository`, routing in `SearchService`.
+- Tests: a baseline never searches questions; only the requested level's rows are read; inactive runs are not returned; codes match by keyword; the exact scan with a project filter returns only that project's rows.
 
 ### Stage 4: evaluation
 
-- `EvaluationSet.baseline`, the extra settings, `comparable` and `notComparable`, per-question baseline ranks.
-- `claude/scripts/proposal-eval.ps1`: `-Baseline` switch, and the comparison table led by `BASELINE VECTOR` against `HYBRID w0.9 q10`.
-- Tests: a sections-only question is not comparable and is left out of every summary that compares; both indexes graded by the same `Relevance` rules; 409 without a baseline.
+- `EvaluationSet.baselines`, the extra settings, `comparable`, `notComparable`, `comparableSummary`, per-question baseline ranks.
+- `claude/scripts/proposal-eval.ps1`: `-Baselines SIMPLE,STRUCTURE`, and a level table: `SIMPLE VECTOR` (L0), `STRUCTURE VECTOR` (L1), `VECTOR w0` (L2), `HYBRID w0` (L3), `HYBRID w0.9 q10` (L4), over the comparable questions.
+- Tests: a sections-only question is comparable without SIMPLE and not with it; every index graded by the same `Relevance` rules; 409 for a level not built.
 
 ### Stage 5: docs
 
-- `claude/chunking.md`: a "Baseline index" section with section 2's table.
-- `claude/dev-runbook.md`: building and evaluating a baseline.
+- `claude/chunking.md`: a "Baseline indexes" section with the level table and sections 3 and 4.
+- `claude/dev-runbook.md`: building baselines and evaluating by level.
+- `claude/enums.md`: `baselineLevel`.
 - `claude/tenancy-readiness.md`: the baseline tables are project data and never released.
 - `release-format.md`: unchanged; the export reads `gata_chunks` only.
 
-## 7. Done when
+## 9. Done when
 
-- On the Peterbilt Trucks project (15 documents): `POST /projects/{id}/baseline` builds every MinerU run, the status shows chunks and the space per run, and a second build changes nothing.
-- The hand-written evaluation set with `baseline: true` reports `BASELINE VECTOR`, `BASELINE HYBRID`, `VECTOR w0` and `HYBRID w0.9 q10` over the same comparable questions, with each question's rank in both indexes.
-- Re-ingesting a document makes its old baseline stale (its run is no longer active) until the next build.
+- On the Peterbilt Trucks project (15 documents): `POST /projects/{id}/baseline` builds both levels for every MinerU run, the status shows chunks, version and space per run and level, and a second build changes nothing.
+- The hand-written evaluation set with `baselines: [SIMPLE, STRUCTURE]` reports L0 to L4 over the same comparable questions, with each question's first relevant rank at every level.
+- Re-ingesting a document makes its old baselines stale (its run is no longer active) until the next build.
 
-## 8. Decisions
+## 10. Decisions
 
-- **On demand, not a pipeline step.** The baseline is for measuring; building it on every run would double embedding work for data no user searches.
-- **Same embedding space and chunk size as GATA.** The comparison is about what is indexed, not about the model or chunk length.
-- **Open:** overlap for the baseline (0, or about 15% as many pipelines use); whether to add a second baseline level later with GATA's structure-aware chunking but none of the model steps (300, 310, 320, 500, 600), which would split the gain between structure and model enrichment.
+- **On demand, not a pipeline step.** Baselines are for measuring; building them on every run would add embedding work for data no user searches.
+- **Same embedding space at every level.** The comparison is about what is indexed, not the model.
+- **L0 overlap 15%, L1 the profile's own settings.** L0 imitates a typical pipeline; L1 differs from the live index only by model output, so L1 to L2 measures the model steps alone.
+- **Text-layer replacements (205) in L1, not L0.** They are deterministic GATA processing, not MinerU output.
+- **The model's split-word and spacing decisions in L2.** They are chat-model output, even though step 400 applies them.
+- **Language filter in L1, not L0.** It calls no LLM, and a simple pipeline has none.
+- **Contents pages in L0, not L1.** MinerU's Markdown has them and a simple pipeline indexes them; GATA's profiles exclude them.
+- **When to measure.** After the documents' last re-run and any change of extraction profile: both change the chunks of L1 to L4.

@@ -8,6 +8,8 @@ I n cold weathe r, fast e ng i n e sta rti ng hel ps rel ieve the loads on the e
 
 The chunk is stored that way. Full-text search indexes `sta`, `rti`, `ng`, so "starting" never matches; the content vector is computed from noise; GATA-CHAT would show the text and give it to the answering model. The chunk was found only through a step 600 question, which the model wrote cleanly.
 
+**Status: closed.** Stages 0 to 3, 4a, 5 to 9 and 8b/8c are built and in production. The four letter-spaced manuals went from 156 to 29 unresolved clauses (bundled re-run results below). Stage 4b (OCR) is deferred. Stage 10's remaining docs and the open points at the end stay open for later.
+
 This plan measures how much of the corpus is affected, then takes the text of each MinerU block from the best of three readings: MinerU's, PDFBox's reading of the PDF's text layer inside the block's box, and an OCR parse where the text layer fails. MinerU keeps the layout (blocks, boxes, reading order, tables, figures). A spell-checker word test repairs what no reading gets right, settles more hyphen splits, and reports (without changing) OCR-garbled text.
 
 ## Decisions
@@ -369,11 +371,13 @@ Steps 310 and 320 and the extraction preview build the structure without the wor
 - Done when the conventional operators manual's figure chunks carry repaired section paths ("Diesel Exhaust Fluid (DEF)", not "D iesel Exhaust F l u id (D E F)").
 - Built in `STAGE8C-CHANGES.md`: steps 310 and 320 build with `TextRepairInputSource.forDocument(ctx.documentId())`; the extraction previews (`ProfileRecommendationService.preview`, `previewDraft`) build with the document's inputs through `ProfileEvaluation.of(list, conventions, inputs)`. `recommend` builds without them: it builds every sample under every profile, and the comparison of scores does not need the repair.
 
-## Stage 8c: split pieces (built; build and tests on Windows pending)
+## Stage 8c: split pieces (built and in production)
 
 A letter-spaced document's text is repaired only when it has a fragment (a piece of 1 to 3 letters no word test knows). "Noise Control System - Mai ntenance Log" has none: "Mai" is a dictionary word and "ntenance" long enough to pass for a name. `LetterSpacing.Counts` counts splits (neighbouring pieces with nothing printed between them that join into a known word that at least one of them is not); in a letter-spaced document a text with a split is repaired, and gives no document words.
 
 - On MinerU's raw text of the conventional operators manual: 23 more texts repaired, all headings and short lines ("STAN DARD GAUGES", "Truck I nformation", "Transm ission Retarder", "I ndex").
+- Run 6 of the conventional 2017 and maintenance manuals: no title or text left split ("Mai ntenance Log" joined); unresolved (6, 5), decided (40, 30) and garbled texts (4, 1) as in run 5.
+- Steer axle 2018, run 6 (first with the language filter): not letter-spaced; 13 Spanish and 12 French texts and 3 + 3 tables dropped; 12 chunks left. The dropped sections include "© 2018 PACCAR inc. - All Rights Reserved", an English title, not yet checked for English text under it.
 
 ## Bundled re-run
 
@@ -403,7 +407,7 @@ The fixes that change what steps 310 to 400 produce go into one run of the affec
 - Step 320 builds with the repair inputs (stage 8b in `TableExtractionStepHandler`): tables whose caption or section path the repair changed are described again (the content hash covers both), and no table-description chunk of the three manuals run after the fix starts with a spaced title.
 - Stage 0 rule, chunks flagged by kind: conventional 2017 TEXT 8 of 273, FIGURE 13 of 175, TABLE_DESCRIPTION 1 of 16; maintenance TEXT 41 of 210, TABLE_DESCRIPTION 24 of 48, TABLE_ROWS 6 of 10, FIGURE 2 of 36. A sample of the medium duty manual's 76 flagged chunks held one spaced text (a table title from step 320 before the fix); the rest were single letters that belong (VIN codes, "X" marks of maintenance schedules, "50° F", figure callouts).
 
-## Stage 9: garbled-text report (built; build and tests on Windows pending)
+## Stage 9: garbled-text report (built and in production)
 
 | File | Content |
 |---|---|
@@ -439,6 +443,10 @@ The repair changes chunk text, so affected documents need a new run (`POST …/d
 - **Automatic OCR choice.** Deferred with stage 4b: stage 3's numbers showed PDFBox fixes 93–95% of the letter-spaced blocks in three of the four spaced manuals, and stage 6 takes most of the rest.
 
 - **Lines spaced letter by letter.** A line printed one letter at a time ("t ra n s m i s s i o n i s n ot s h i ft i n g , t h e n i t") has readings of equal word count ("is not" / "i snot", "then it" / "the nit"); the ambiguity check compares the readings with the most and the fewest words and does not see them, and the tie is broken by the sum of vocabulary scores, which a very frequent word ("the") can tip. Step 205 removes most such lines; a tie-break on the rarest word, as the ambiguity rule uses, would settle the rest.
+- **Steer axle copyright section.** The language filter dropped the section titled "© 2018 PACCAR inc. - All Rights Reserved". Check with `other-language-chunks.sql` whether English text went with it; if so, the section decision needs to weigh its title, which matters for any manual with a copyright page before translated chapters.
+- **Stage 0 rule on table descriptions.** Maintenance run 6 flags 27 of 48 table-description chunks; most likely table cells ("X" marks, single letters, units) in the model-written text, not spacing. If a sample confirms it, the rule should skip table rows.
+- **Medium duty run 6.** Not in the run 6 results; run 5's numbers stand for it.
+- **Search evaluation.** A new question sample against the baseline, since figure questions were written again.
 - **Spaced numbers in running text.** Settled by the text-layer re-read where PDFBox reads them; the word repair never joins digits, because list numbers and values sit next to each other ("2 Check", "6 . 2").
 - **Table cells.** Letter-spaced cells are left as printed. If stage 0 finds them, a cell-level repair with stricter rules (no short words joined across a column value) is the next step.
 - **Acronym glossary.** Planned in `claude/acronym-glossary-plan.md`; its harvest runs at step 400 after the repairs.

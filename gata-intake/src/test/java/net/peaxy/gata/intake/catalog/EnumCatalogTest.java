@@ -83,7 +83,7 @@ class EnumCatalogTest {
         CatalogEntry steps = catalog.find("step").orElseThrow();
         assertThat(steps.codes()).first().isEqualTo("upload");
         assertThat(steps.values()).hasSize(Step.values().length);
-        assertThat(steps.values().get(6).attributes()).containsEntry("id", 320).containsEntry("phase", "ENRICHMENT").containsEntry("service", "CHAT");
+        assertThat(steps.values().get(6).attributes()).containsEntry("id", 310).containsEntry("phase", "ENRICHMENT").containsEntry("service", "VISION");
         assertThat(catalog.find("phase")).isPresent();
         // A paused service is a row of gata_service_status; each pause that ended, a row of gata_service_pauses.
         assertThat(catalog.find("modelService").orElseThrow().columns())
