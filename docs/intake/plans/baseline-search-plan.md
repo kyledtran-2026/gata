@@ -164,13 +164,16 @@ Texts per embedding request: `gata.llm.embedding.batch-size`, as for step 700.
 - **Fusion:** the same `Ranking.rank`. Hits have kind TEXT, the baseline's section path and no images.
 - **Gaps:** the result's `baselineGaps` names every document whose baseline is missing or out of date, with the reason; uploaded images are always among them. A project with documents but nothing of the level to search in the ACTIVE space is 409 (`SearchException.NotBuilt`), naming the request that builds it. KEYWORD needs no vectors, so it searches a baseline of any space.
 
-**Evaluation.** `EvaluationSet.baselines` (`@Nullable List<BaselineLevel>`, default none). Each level adds `<LEVEL> VECTOR`, `<LEVEL> KEYWORD` and `<LEVEL> HYBRID` for the modes of the set. Each question is embedded once, and every index is read with the same vector. The report adds:
+**Evaluation.** `EvaluationSet.baselines` (`@Nullable List<BaselineLevel>`, default none). Each level adds `<LEVEL> VECTOR`, `<LEVEL> KEYWORD` and `<LEVEL> HYBRID` for the modes of the set. Each question is embedded once, and every index is read with the same vectors at the same candidate depth. The report adds:
 
-- `comparable`: the questions every index in the report can grade. A question graded by `sections` alone is gradable on STRUCTURE and the live index but not on SIMPLE; with SIMPLE in the report it goes to `notComparable`.
-- `comparableSummary`: every setting over the comparable questions, so all levels share one denominator. `summary` stays over all questions for the live settings, as today.
-- Per question, the first relevant rank of each baseline setting next to the live ones, so gained and lost questions can be read level by level.
+- `comparable` and `notComparable`: ids of the questions every index in the report can be graded on, and of the others. A question graded by `sections` alone is gradable on STRUCTURE and the live index but not on SIMPLE.
+- `comparableSummary`: every setting over the comparable questions, so all levels share one denominator. With SIMPLE in the report no index is graded by `sections` there: a question with pages and sections would otherwise be answered in two ways on the live index and one way on SIMPLE, and the difference would count as retrieval.
+- Per question, `comparableRank`: each setting's first relevant rank by that grading, so gained and lost questions can be read level by level. `firstRelevant` and `top` also cover the baseline settings, graded by the whole expectation.
+- `context.baselineGaps`: per level, the documents it lacks or holds out of date, with the reason. A missing document lowers a baseline's scores for a reason that is not retrieval.
 
-A requested level that is not built, or built in another space than the active one, is 409 naming `POST /projects/{id}/baseline?levels=...`.
+`summary` and `groups` are the live index's, over every question. Without `baselines` the added fields are empty.
+
+A requested level with nothing to search in the ACTIVE space is 409 before the first question, naming `POST /projects/{id}/baseline?levels=...`. A project's stored evaluation set never has baselines: they are not released.
 
 ## 8. Stages
 
@@ -227,11 +230,21 @@ Each stage builds, passes its tests, and leaves the pipeline working.
 - Checked here: compiled on Java 21 with stand-ins; `BaselineSearchTest` and `SearchCorpusTest` pass against them; the statements run on Postgres 16 with a stand-in for `vector` and its distance. Not run here: Maven, Spring, Java 25, pgvector, `BaselineSearchRepositoryTest`, `SearchCorpusAccessTest`.
 - Done when `mvn test -pl gata-intake -am` and, against the stack, `BaselineSearchRepositoryTest` pass, and the same query answers on all three corpora of the Peterbilt Trucks project.
 
-### Stage 4: evaluation
+### Stage 4: evaluation (built; build and tests on Windows pending)
 
-- `EvaluationSet.baselines`, the extra settings, `comparable`, `notComparable`, `comparableSummary`, per-question baseline ranks, and each level's gaps in the report's context: a document missing from a baseline lowers its score without saying why.
-- `claude/scripts/proposal-eval.ps1`: `-Baselines SIMPLE,STRUCTURE`, and a level table: `SIMPLE VECTOR` (L0), `STRUCTURE VECTOR` (L1), `VECTOR w0` (L2), `HYBRID w0` (L3), `HYBRID w0.9 q10` (L4), over the comparable questions.
-- Tests: a sections-only question is comparable without SIMPLE and not with it; every index graded by the same `Relevance` rules; 409 for a level not built.
+| File (package `net.peaxy.gata.intake.search` unless named) | Content |
+|---|---|
+| `EvaluationSet` | `baselines`; `Expect.withoutSections` |
+| `EvaluationService` | The baseline settings, the comparable questions and their summary, the gaps |
+| `SearchService` | `Retrievals.query` hands on a question's vectors; `baselineGaps`, `retrieveBaseline`, `baselineDetails` |
+| `EvaluationBaselinesTest` | One denominator, the same grading, one embedding per question, refusal, reports without baselines |
+| `EvaluationSetBaselinesTest` | `baselines` in YAML and JSON |
+| `claude/scripts/proposal-eval.ps1` | `-Baselines SIMPLE,STRUCTURE`: L0 to L4 over the comparable questions, the questions gained and lost in the top 5 between the first and last level, and a warning per level with gaps |
+| `claude/scripts/proposal-questions.yaml` | How to write expectations every index can be graded on |
+
+- `EvaluationSet`, `EvaluationService` and `SearchService` change in place; the tests are new. No migration.
+- Checked here: compiled on Java 21 with stand-ins; `EvaluationBaselinesTest` passes against them through the real `SearchService`; the script run on PowerShell 7.4 against a stand-in server. Not run here: Maven, Spring, Java 25, Jackson, `EvaluationSetBaselinesTest`, Windows PowerShell 5.1.
+- Done when `mvn test -pl gata-intake -am` passes and the script prints L0 to L4 for the Peterbilt Trucks project.
 
 ### Stage 5: docs
 
