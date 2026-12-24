@@ -35,19 +35,43 @@ public class AccessGuard {
         return caller.get();
     }
 
+    /** {@link #require(ResourceType, UUID, Level, Holder, boolean)} for operations closed while the owner is disabled. */
+    public Owner require(ResourceType type, UUID id, Level level, Holder holder) {
+        return require(type, id, level, holder, false);
+    }
+
     /**
-     * The resource's owner, if the caller may perform an operation needing {@code level} on it.
+     * The resource's owner, if the caller may perform an operation needing {@code level} on it. Whether
+     * the owner is disabled is looked at last, so a caller that may not know the resource learns
+     * nothing from it.
      *
+     * @param whileDisabled whether a WRITE is open while the owner is disabled ({@link Access#whileDisabled})
      * @throws AccessException.NotFound  the resource does not exist or is outside the caller's reach
      * @throws AccessException.Forbidden the caller may know the resource but not do this to it
+     * @throws AccessException.Disabled  a WRITE while the resource's customer or project is disabled
      */
-    public Owner require(ResourceType type, UUID id, Level level, Holder holder) {
+    public Owner require(ResourceType type, UUID id, Level level, Holder holder, boolean whileDisabled) {
         ApiPrincipal who = caller.get();
         Owner owner = resolver.owner(type, id).orElseThrow(() -> new AccessException.NotFound(type, id));
-        return switch (AccessPolicy.decide(who, owner, level, holder)) {
-            case ALLOW -> owner;
+        switch (AccessPolicy.decide(who, owner, level, holder)) {
+            case ALLOW -> {
+            }
             case NOT_FOUND -> throw new AccessException.NotFound(type, id);
             case FORBIDDEN -> throw new AccessException.Forbidden(forbidden(who, type, level, holder));
+        }
+        if (level == Level.WRITE && !whileDisabled) {
+            resolver.disabledBy(owner).ifPresent(disabled -> {
+                throw new AccessException.Disabled(disabled, ownerId(owner, disabled));
+            });
+        }
+        return owner;
+    }
+
+    private static UUID ownerId(Owner owner, ResourceType level) {
+        return switch (owner) {
+            case Owner.Shared s -> throw new IllegalStateException("A shared resource has no owner to disable");
+            case Owner.OfCustomer o -> o.customerId();
+            case Owner.OfProject o -> level == ResourceType.CUSTOMER ? o.customerId() : o.projectId();
         };
     }
 

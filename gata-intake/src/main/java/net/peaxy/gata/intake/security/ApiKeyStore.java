@@ -11,8 +11,9 @@ import java.util.UUID;
 public interface ApiKeyStore {
 
     /**
-     * The key with this hash whose customer, and project for a project key, are not soft deleted;
-     * revoked and expired keys included, so a refusal can be recorded against them.
+     * The key with this hash, in any state: revoked and expired keys and keys of soft-deleted owners
+     * are included, so a refusal can be recorded against them. The caller decides on
+     * {@link StoredKey#revokedAt}, {@link StoredKey#expiresAt} and {@link StoredKey#owner}.
      */
     Optional<StoredKey> findByHash(String sha256);
 

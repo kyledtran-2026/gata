@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.tenant;
 
 import net.peaxy.gata.intake.security.access.AccessGuard;
 import net.peaxy.gata.intake.tenant.TenantResponses.ProjectResponse;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -27,13 +28,15 @@ public class ProjectService {
     private final CustomerService customers;
     private final TenantMetaWriter meta;
     private final AccessGuard access;
+    private final TenantKeyRevoker keys;
 
     public ProjectService(ProjectRepository projects, CustomerService customers, TenantMetaWriter meta,
-                          AccessGuard access) {
+                          AccessGuard access, TenantKeyRevoker keys) {
         this.projects = projects;
         this.customers = customers;
         this.meta = meta;
         this.access = access;
+        this.keys = keys;
     }
 
     @Transactional
@@ -46,12 +49,12 @@ public class ProjectService {
         flush(() -> projects.saveAndFlush(project), name);
         meta.project(customer, project);
         LOG.info("Created project {} ({}) for customer {}", project.getId(), project.getObjectName(), customerId);
-        return ProjectResponse.of(project);
+        return ProjectResponse.of(project, customer);
     }
 
     @Transactional(readOnly = true)
     public ProjectResponse get(UUID projectId) {
-        return ProjectResponse.of(active(projectId));
+        return response(active(projectId));
     }
 
     /**
@@ -61,14 +64,14 @@ public class ProjectService {
      */
     @Transactional(readOnly = true)
     public List<ProjectResponse> list(UUID customerId, String name) {
-        customers.active(customerId);
+        Customer customer = customers.active(customerId);
         UUID only = access.reach().projectId();
         List<Project> found = name == null || name.isBlank()
                 ? projects.findAllActive(customerId)
                 : projects.findActiveByName(customerId, name.strip()).stream().toList();
         return found.stream()
                 .filter(p -> only == null || only.equals(p.getId()))
-                .map(ProjectResponse::of)
+                .map(p -> ProjectResponse.of(p, customer))
                 .toList();
     }
 
@@ -84,16 +87,61 @@ public class ProjectService {
         if (renamed) {
             meta.project(customers.active(project.getCustomerId()), project);
         }
-        return ProjectResponse.of(project);
+        return response(project);
     }
 
+    /**
+     * Disables the project: its project and sync keys are refused, and nothing below it can be changed.
+     * Keys of the customer still read it. Disabling a disabled project changes nothing.
+     */
     @Transactional
-    public void delete(UUID projectId) {
-        active(projectId).softDelete(Instant.now());
-        LOG.info("Soft deleted project {}", projectId);
+    public ProjectResponse disable(UUID projectId, @Nullable String note) {
+        Project project = active(projectId);
+        String by = access.caller().keyRef();
+        if (project.disable(Instant.now(), by, note)) {
+            projects.flush();
+            LOG.info("Disabled project {} by {}", projectId, by);
+        }
+        return response(project);
+    }
+
+    /**
+     * Enables the project; the keys that worked before work again. While its customer is disabled, its
+     * state becomes CUSTOMER_DISABLED and it stays unusable.
+     */
+    @Transactional
+    public ProjectResponse enable(UUID projectId) {
+        Project project = active(projectId);
+        String disabledBy = project.getDisabledBy();
+        Instant disabledAt = project.getDisabledAt();
+        if (project.enable()) {
+            projects.flush();
+            LOG.info("Enabled project {} by {} (disabled {} by {})", projectId, access.caller().keyRef(), disabledAt,
+                    disabledBy);
+        }
+        return response(project);
+    }
+
+    /**
+     * Soft deletes the project and revokes its project keys and sync keys. Keys of the customer are
+     * left as they are.
+     *
+     * @param remoteAddr client address, recorded with the revocations
+     */
+    @Transactional
+    public void delete(UUID projectId, @Nullable String remoteAddr) {
+        Project project = active(projectId);
+        project.softDelete(Instant.now());
+        TenantKeyRevoker.Revoked revoked = keys.ofProject(project.getCustomerId(), projectId, remoteAddr);
+        LOG.info("Soft deleted project {}; revoked {} API keys and {} sync keys", projectId, revoked.apiKeys(),
+                revoked.syncKeys());
     }
 
     // ---------------------------------------------------------------- helpers
+
+    private ProjectResponse response(Project project) {
+        return ProjectResponse.of(project, customers.active(project.getCustomerId()));
+    }
 
     private Project active(UUID projectId) {
         return projects.findActive(projectId).orElseThrow(() ->

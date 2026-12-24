@@ -35,20 +35,22 @@ public class ApiKeyRepository implements ApiKeyStore {
     }
 
     /**
-     * One lookup by the unique hash index. A soft-deleted customer, or the soft-deleted project of a
-     * project key, makes the key invisible, so it fails like an unknown key. allowed_cidrs is read as
-     * text[] so the driver returns strings rather than PGobject values.
+     * One lookup by the unique hash index; the owners are primary-key lookups. A key of a soft-deleted
+     * or disabled customer or project is returned with its {@link OwnerState} rather than hidden, so a
+     * try with it is refused and recorded. allowed_cidrs is read as text[] so the driver returns
+     * strings rather than PGobject values.
      */
     @Override
     public Optional<StoredKey> findByHash(String sha256) {
         return jdbc.sql("""
                         SELECT k.id, k.customer_id, k.project_id, k.scope, k.access_level, k.expires_at,
-                               k.revoked_at, k.allowed_cidrs::text[] AS allowed_cidrs
+                               k.revoked_at, k.allowed_cidrs::text[] AS allowed_cidrs,
+                               (c.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL) AS owner_deleted,
+                               (c.disabled_at IS NOT NULL OR p.disabled_at IS NOT NULL) AS owner_disabled
                         FROM gata_api_keys k
-                        JOIN gata_customers c ON c.id = k.customer_id AND c.deleted_at IS NULL
+                        JOIN gata_customers c ON c.id = k.customer_id
                         LEFT JOIN gata_projects p ON p.id = k.project_id
                         WHERE k.key_sha256 = :sha256
-                          AND (k.project_id IS NULL OR p.deleted_at IS NULL)
                         """)
                 .param("sha256", sha256)
                 .query((rs, n) -> storedKey(rs))
@@ -88,6 +90,8 @@ public class ApiKeyRepository implements ApiKeyStore {
                 Level.valueOf(rs.getString("access_level")),
                 rs.getTimestamp("expires_at").toInstant(),
                 instant(rs.getTimestamp("revoked_at")),
+                rs.getBoolean("owner_deleted") ? OwnerState.DELETED
+                        : rs.getBoolean("owner_disabled") ? OwnerState.DISABLED : OwnerState.LIVE,
                 strings(rs.getArray("allowed_cidrs")));
     }
 

@@ -46,7 +46,8 @@ public class AccessRules {
                 throw new IllegalStateException(handler + ": @Access names path variable '" + access.param()
                         + "', which the mapping does not have");
             }
-            guard.require(access.type(), uuid(access.param(), raw), access.level(), access.holder());
+            guard.require(access.type(), uuid(access.param(), raw), access.level(), access.holder(),
+                    access.whileDisabled());
         }
     }
 

@@ -30,6 +30,10 @@ class AccessRulesTest {
         void createSyncKey() {
         }
 
+        @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE, whileDisabled = true)
+        void enable() {
+        }
+
         @PlatformOnly
         void registerEmbeddingSpace() {
         }
@@ -60,6 +64,14 @@ class AccessRulesTest {
         assertThrows(AccessException.Forbidden.class, () -> check("createSyncKey", Map.of("projectId", MANUALS.toString())));
         f.caller.set(AccessFixtures.customer(Level.WRITE));
         check("createSyncKey", Map.of("projectId", MANUALS.toString()));
+    }
+
+    @Test
+    void onlyOperationsMarkedForItRunWhileTheProjectIsDisabled() {
+        f.resolver.disabled.add(MANUALS);
+        f.caller.set(AccessFixtures.customer(Level.WRITE));
+        assertThrows(AccessException.Disabled.class, () -> check("retrigger", Map.of("runId", MANUALS_RUN.toString())));
+        check("enable", Map.of("projectId", MANUALS.toString()));
     }
 
     @Test

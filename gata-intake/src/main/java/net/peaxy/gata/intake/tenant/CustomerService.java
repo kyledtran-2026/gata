@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.tenant;
 
 import net.peaxy.gata.intake.security.access.AccessGuard;
 import net.peaxy.gata.intake.tenant.TenantResponses.CustomerResponse;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -33,14 +34,16 @@ public class CustomerService {
     private final TenantMetaWriter meta;
     private final AccessGuard access;
     private final TenancyProperties tenancy;
+    private final TenantKeyRevoker keys;
 
     public CustomerService(CustomerRepository customers, ProjectRepository projects, TenantMetaWriter meta,
-                           AccessGuard access, TenancyProperties tenancy) {
+                           AccessGuard access, TenancyProperties tenancy, TenantKeyRevoker keys) {
         this.customers = customers;
         this.projects = projects;
         this.meta = meta;
         this.access = access;
         this.tenancy = tenancy;
+        this.keys = keys;
         if (tenancy.singleCustomer()) {
             LOG.info("Single-customer guard on (gata.tenancy.single-customer): a second active customer is refused");
         }
@@ -95,14 +98,51 @@ public class CustomerService {
         return CustomerResponse.of(customer);
     }
 
-    /** Soft deletes the customer and all its projects with the same timestamp. */
+    /**
+     * Soft deletes the customer and all its projects with the same timestamp, and revokes their API
+     * keys and sync keys.
+     *
+     * @param remoteAddr client address, recorded with the revocations
+     */
     @Transactional
-    public void delete(UUID customerId) {
+    public void delete(UUID customerId, @Nullable String remoteAddr) {
         Customer customer = customers.lockActive(customerId).orElseThrow(() -> notFound(customerId));
         Instant now = Instant.now();
         customer.softDelete(now);
         int deletedProjects = projects.softDeleteByCustomer(customerId, now);
-        LOG.info("Soft deleted customer {} and {} projects", customerId, deletedProjects);
+        TenantKeyRevoker.Revoked revoked = keys.ofCustomer(customerId, remoteAddr);
+        LOG.info("Soft deleted customer {} and {} projects; revoked {} API keys and {} sync keys", customerId,
+                deletedProjects, revoked.apiKeys(), revoked.syncKeys());
+    }
+
+    /**
+     * Disables the customer: its keys and its projects' keys are refused, and nothing below it can be
+     * changed. Its projects' own state is not touched, so one disabled on its own stays disabled when
+     * the customer is enabled. Disabling a disabled customer changes nothing.
+     */
+    @Transactional
+    public CustomerResponse disable(UUID customerId, @Nullable String note) {
+        Customer customer = active(customerId);
+        String by = access.caller().keyRef();
+        if (customer.disable(Instant.now(), by, note)) {
+            customers.flush();
+            LOG.info("Disabled customer {} by {}", customerId, by);
+        }
+        return CustomerResponse.of(customer);
+    }
+
+    /** Enables the customer; the keys that worked before work again. */
+    @Transactional
+    public CustomerResponse enable(UUID customerId) {
+        Customer customer = active(customerId);
+        String disabledBy = customer.getDisabledBy();
+        Instant disabledAt = customer.getDisabledAt();
+        if (customer.enable()) {
+            customers.flush();
+            LOG.info("Enabled customer {} by {} (disabled {} by {})", customerId, access.caller().keyRef(), disabledAt,
+                    disabledBy);
+        }
+        return CustomerResponse.of(customer);
     }
 
     // ---------------------------------------------------------------- shared with ProjectService

@@ -237,6 +237,15 @@ class ApiKeyServiceTest {
     }
 
     @Test
+    void ownerDeletedIsNotAReasonARequestCanGive() {
+        ApiKeyView key = service.create(ACME, request("CI", KeyScope.CUSTOMER, null, Level.READ, null), ADDR).apiKey();
+
+        assertInvalidThrows("OWNER_DELETED",
+                () -> service.revoke(ACME, key.id(), new RevokeRequest(RevokeReason.OWNER_DELETED, null), ADDR));
+        assertEquals(KeyState.ACTIVE, service.get(ACME, key.id()).state());
+    }
+
+    @Test
     void aKeyThroughAnotherCustomersPathIsNotFound() {
         ApiKeyRow theirs = store.seed(row(OTHER, "Theirs", NOW.plus(Duration.ofDays(5)), null));
 
@@ -355,7 +364,8 @@ class ApiKeyServiceTest {
         return new ApiKeyRow(UUID.randomUUID(), customerId, null, KeyScope.CUSTOMER, Level.READ, title, null,
                 "ops@example", "gak_" + title.toLowerCase().replace(' ', '_').substring(0, Math.min(8, title.length())),
                 List.of(), null, NOW.minus(Duration.ofDays(30)), "config[0]", expiresAt, null, revokedAt,
-                revokedAt == null ? null : "config[0]", revokedAt == null ? null : RevokeReason.NOT_NEEDED, null);
+                revokedAt == null ? null : "config[0]", revokedAt == null ? null : RevokeReason.NOT_NEEDED, null,
+                false);
     }
 
     private static List<UUID> ids(List<ApiKeyView> views) {

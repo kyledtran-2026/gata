@@ -34,4 +34,11 @@ public @interface Access {
 
     /** {@code CUSTOMER_KEY} for operations a project key may never perform (decision D4). */
     AccessPolicy.Holder holder() default AccessPolicy.Holder.ANY_KEY;
+
+    /**
+     * Whether a WRITE operation is open while the resource's customer or project is disabled. False
+     * refuses it with 409. True only for operations that enable, stop or withdraw something, which
+     * must not wait for the owner to be enabled first. READ operations are always open.
+     */
+    boolean whileDisabled() default false;
 }

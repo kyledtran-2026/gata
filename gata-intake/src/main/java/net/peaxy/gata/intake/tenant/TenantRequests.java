@@ -19,6 +19,10 @@ public final class TenantRequests {
             Map<String, Object> metadata) {
     }
 
+    /** Body of POST .../disable; the body and the note are optional. The note says why, for whoever enables it. */
+    public record Disable(@Size(max = 2000) String note) {
+    }
+
     /**
      * PUT body. Each field is optional: null leaves the value unchanged, so a caller can rename
      * without resending the metadata. An empty description clears it; metadata, when given,

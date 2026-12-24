@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.tenant;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import net.peaxy.gata.intake.security.Level;
 import net.peaxy.gata.intake.security.access.Access;
@@ -70,12 +71,26 @@ public class CustomerController {
         return customers.update(customerId, request);
     }
 
-    /** Soft deletes the customer and its projects; 204. */
+    /** Soft deletes the customer and its projects, and revokes their API keys and sync keys; 204. */
     @PlatformOnly
     @DeleteMapping("/{customerId}")
-    public ResponseEntity<Void> delete(@PathVariable UUID customerId) {
-        customers.delete(customerId);
+    public ResponseEntity<Void> delete(@PathVariable UUID customerId, HttpServletRequest http) {
+        customers.delete(customerId, http.getRemoteAddr());
         return ResponseEntity.noContent().build();
+    }
+
+    /** Refuses the customer's keys and every change below it until it is enabled. Safe to repeat. */
+    @PlatformOnly
+    @PostMapping("/{customerId}/disable")
+    public CustomerResponse disable(@PathVariable UUID customerId,
+                                    @Valid @RequestBody(required = false) TenantRequests.Disable request) {
+        return customers.disable(customerId, request == null ? null : request.note());
+    }
+
+    @PlatformOnly
+    @PostMapping("/{customerId}/enable")
+    public CustomerResponse enable(@PathVariable UUID customerId) {
+        return customers.enable(customerId);
     }
 
     @Access(type = ResourceType.CUSTOMER, param = "customerId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)

@@ -24,6 +24,7 @@ public class AccessExceptionHandler {
         HttpStatus status = switch (e) {
             case AccessException.NotFound n -> HttpStatus.NOT_FOUND;
             case AccessException.Forbidden f -> HttpStatus.FORBIDDEN;
+            case AccessException.Disabled d -> HttpStatus.CONFLICT;
             case AccessException.InvalidId i -> HttpStatus.BAD_REQUEST;
         };
         return ProblemDetail.forStatusAndDetail(status, e.getMessage());

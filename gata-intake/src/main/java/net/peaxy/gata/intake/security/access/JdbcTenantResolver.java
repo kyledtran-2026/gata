@@ -49,6 +49,28 @@ public class JdbcTenantResolver implements TenantResolver {
                 .optional();
     }
 
+    @Override
+    public Optional<ResourceType> disabledBy(Owner owner) {
+        return switch (owner) {
+            case Owner.Shared s -> Optional.empty();
+            case Owner.OfCustomer o -> jdbc.sql("SELECT id FROM gata_customers WHERE id = :id AND disabled_at IS NOT NULL")
+                    .param("id", o.customerId())
+                    .query(UUID.class)
+                    .optional()
+                    .map(id -> ResourceType.CUSTOMER);
+            case Owner.OfProject o -> jdbc.sql("""
+                            SELECT c.disabled_at IS NOT NULL AS customer_disabled
+                            FROM gata_projects p
+                            JOIN gata_customers c ON c.id = p.customer_id
+                            WHERE p.id = :id AND (p.disabled_at IS NOT NULL OR c.disabled_at IS NOT NULL)
+                            """)
+                    .param("id", o.projectId())
+                    .query(Boolean.class)
+                    .optional()
+                    .map(customer -> customer ? ResourceType.CUSTOMER : ResourceType.PROJECT);
+        };
+    }
+
     static String sql(ResourceType type) {
         return switch (type) {
             case CUSTOMER -> """

@@ -3,13 +3,19 @@ package net.peaxy.gata.intake.security.keys;
 import net.peaxy.gata.core.catalog.Catalogued;
 import net.peaxy.gata.core.catalog.CodedValue;
 
-/** Whether a stored key works now. Derived from revoked_at and expires_at, never stored. */
+/**
+ * Whether a stored key works now. Derived from revoked_at, expires_at and whether its customer or
+ * project is disabled; never stored.
+ */
 @Catalogued(name = "keyState", description = "Whether a stored API key works now.")
 public enum KeyState implements CodedValue {
 
-    /** Not revoked and not expired: it authenticates (from an allowed address). */
+    /** Not revoked, not expired, and its owners are enabled: it authenticates (from an allowed address). */
     ACTIVE("Active",
-            "Not revoked and not expired: it authenticates from an allowed address."),
+            "Not revoked, not expired, and its customer and project are enabled: it authenticates from an allowed address."),
+    /** It would work, but its customer or project is disabled; it works again when that is enabled. */
+    DISABLED("Disabled",
+            "Its customer or project is disabled; it works again when that is enabled."),
     /** Past expires_at and never revoked. */
     EXPIRED("Expired",
             "Past its expiry and never revoked."),

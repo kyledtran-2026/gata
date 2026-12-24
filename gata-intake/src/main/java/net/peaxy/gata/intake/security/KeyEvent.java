@@ -19,6 +19,8 @@ public enum KeyEvent implements CodedValue {
             "A request presented the key after it expired.", true),
     REFUSED_ADDRESS("Refused: address",
             "A request presented the key from an address outside its allowed ranges.", true),
+    REFUSED_DISABLED("Refused: disabled",
+            "A request presented the key while its customer or project was disabled.", true),
     PLATFORM_USED("Platform key used",
             "A configured platform key authenticated a request.", true);
 

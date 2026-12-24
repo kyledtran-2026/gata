@@ -49,6 +49,41 @@ class AccessGuardTest {
     }
 
     @Test
+    void aDisabledProjectIsReadableAndClosedToWrites() {
+        f.resolver.disabled.add(MANUALS);
+        f.caller.set(AccessFixtures.platform());
+
+        f.guard.require(ResourceType.RUN, MANUALS_RUN, Level.READ, Holder.ANY_KEY);
+        AccessException.Disabled e = assertThrows(AccessException.Disabled.class,
+                () -> f.guard.require(ResourceType.RUN, MANUALS_RUN, Level.WRITE, Holder.ANY_KEY), "platform keys too");
+        assertEquals("Project " + MANUALS + " is disabled; enable it first", e.getMessage());
+        assertThrows(AccessException.Disabled.class, () -> f.guard.requireProject(MANUALS, Level.WRITE));
+        f.guard.require(ResourceType.PROJECT, MANUALS, Level.WRITE, Holder.CUSTOMER_KEY, true);
+        f.guard.requireProject(DRAWINGS, Level.WRITE);
+    }
+
+    @Test
+    void aDisabledCustomerClosesItsProjectsAndIsNamedFirst() {
+        f.resolver.disabled.add(ACME);
+        f.resolver.disabled.add(MANUALS);
+        f.caller.set(AccessFixtures.platform());
+
+        assertEquals("Customer " + ACME + " is disabled; enable it first", assertThrows(AccessException.Disabled.class,
+                () -> f.guard.requireProject(MANUALS, Level.WRITE)).getMessage());
+        assertThrows(AccessException.Disabled.class, () -> f.guard.requireCustomer(ACME, Level.WRITE));
+    }
+
+    @Test
+    void whoMayNotKnowOrChangeTheResourceDoesNotLearnThatItIsDisabled() {
+        f.resolver.disabled.add(FOREIGN);
+        f.resolver.disabled.add(MANUALS);
+        f.caller.set(AccessFixtures.customer(Level.WRITE));
+        assertThrows(AccessException.NotFound.class, () -> f.guard.requireProject(FOREIGN, Level.WRITE));
+        f.caller.set(AccessFixtures.customer(Level.READ));
+        assertThrows(AccessException.Forbidden.class, () -> f.guard.requireProject(MANUALS, Level.WRITE));
+    }
+
+    @Test
     void everyProjectInABodyMustPass() {
         f.caller.set(AccessFixtures.customer(Level.READ));
         f.guard.requireProjects(List.of(MANUALS, DRAWINGS, MANUALS), Level.READ);

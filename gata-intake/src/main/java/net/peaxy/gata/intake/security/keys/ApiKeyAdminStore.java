@@ -19,8 +19,9 @@ import java.util.UUID;
  * <p>Every change writes its event together with the change, in one statement: a key never exists
  * without its CREATED event, and an event never describes a change that was rolled back.
  *
- * <p>Keys whose project is soft deleted are left out of every read, as the project is: they no
- * longer authenticate, and they go when the project is purged.
+ * <p>Keys whose customer or project is soft deleted are left out of every read, as the owner is.
+ * They were revoked with it ({@link #revokeOwned}); they and their events stay in the tables until
+ * the owner is purged.
  */
 public interface ApiKeyAdminStore {
 
@@ -58,6 +59,17 @@ public interface ApiKeyAdminStore {
      */
     Optional<ApiKeyRow> revoke(UUID customerId, UUID keyId, RevokeReason reason, @Nullable String note,
                                AdminEvent event);
+
+    /**
+     * Revokes every key of a customer or project being deleted that is not revoked yet, with reason
+     * {@link RevokeReason#OWNER_DELETED}, and writes one REVOKED event per key. Keys revoked earlier
+     * keep their revocation.
+     *
+     * @param projectId the deleted project, for its project keys only; null for every key of the
+     *                  customer, project keys included
+     * @return the number of keys revoked
+     */
+    int revokeOwned(UUID customerId, @Nullable UUID projectId, AdminEvent event);
 
     /** The key's events, newest first. */
     List<KeyEventRow> events(UUID keyId, int limit);

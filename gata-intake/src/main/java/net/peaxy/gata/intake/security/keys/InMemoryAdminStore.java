@@ -50,7 +50,7 @@ final class InMemoryAdminStore implements ApiKeyAdminStore {
         ApiKeyRow row = new ApiKeyRow(UUID.randomUUID(), key.customerId(), key.projectId(), key.scope(), key.level(),
                 key.details().title(), key.details().description(), key.details().ownerContact(), key.keyPrefix(),
                 key.details().allowedCidrs(), key.replacesKeyId(), clock.instant(), key.createdBy(), key.expiresAt(),
-                null, null, null, null, null);
+                null, null, null, null, null, false);
         keys.put(row.id(), row);
         hashes.put(row.id(), key.keySha256());
         events.add(new Recorded(row.id(), KeyEvent.CREATED, event));
@@ -98,7 +98,7 @@ final class InMemoryAdminStore implements ApiKeyAdminStore {
         ApiKeyRow k = current.get();
         ApiKeyRow updated = new ApiKeyRow(k.id(), k.customerId(), k.projectId(), k.scope(), k.level(), d.title(),
                 d.description(), d.ownerContact(), k.keyPrefix(), d.allowedCidrs(), k.replacesKeyId(), k.created(),
-                k.createdBy(), k.expiresAt(), k.lastUsedAt(), null, null, null, null);
+                k.createdBy(), k.expiresAt(), k.lastUsedAt(), null, null, null, null, k.ownerDisabled());
         keys.put(keyId, updated);
         events.add(new Recorded(keyId, KeyEvent.UPDATED, event));
         return Optional.of(updated);
@@ -114,10 +114,22 @@ final class InMemoryAdminStore implements ApiKeyAdminStore {
         ApiKeyRow k = current.get();
         ApiKeyRow revoked = new ApiKeyRow(k.id(), k.customerId(), k.projectId(), k.scope(), k.level(), k.title(),
                 k.description(), k.ownerContact(), k.keyPrefix(), k.allowedCidrs(), k.replacesKeyId(), k.created(),
-                k.createdBy(), k.expiresAt(), k.lastUsedAt(), clock.instant(), event.actor(), reason, note);
+                k.createdBy(), k.expiresAt(), k.lastUsedAt(), clock.instant(), event.actor(), reason, note,
+                k.ownerDisabled());
         keys.put(keyId, revoked);
         events.add(new Recorded(keyId, KeyEvent.REVOKED, event));
         return Optional.of(revoked);
+    }
+
+    @Override
+    public int revokeOwned(UUID customerId, @Nullable UUID projectId, AdminEvent event) {
+        List<UUID> live = keys.values().stream()
+                .filter(k -> k.customerId().equals(customerId) && !k.revoked())
+                .filter(k -> projectId == null || projectId.equals(k.projectId()))
+                .map(ApiKeyRow::id)
+                .toList();
+        live.forEach(id -> revoke(customerId, id, RevokeReason.OWNER_DELETED, null, event));
+        return live.size();
     }
 
     @Override

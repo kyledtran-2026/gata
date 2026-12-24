@@ -133,6 +133,55 @@ class ApiKeyAdminRepositoryTest {
     }
 
     @Test
+    void keysOfADisabledOwnerAreListedAsDisabled() {
+        ApiKeyRow customerKey = create("Customer key", null, List.of());
+        ApiKeyRow projectKey = create("Project key", project, List.of());
+        ApiKeyRow revoked = create("Revoked", project, List.of());
+        repository.revoke(customer, revoked.id(), RevokeReason.NOT_NEEDED, null, BY_PLATFORM);
+        jdbc.sql("UPDATE gata_projects SET disabled_at = now(), disabled_by = 'test' WHERE id = :p").param("p", project).update();
+        Instant now = Instant.now();
+
+        assertThat(repository.find(customer, projectKey.id()).orElseThrow().state(now)).isEqualTo(KeyState.DISABLED);
+        assertThat(repository.find(customer, revoked.id()).orElseThrow().state(now)).isEqualTo(KeyState.REVOKED);
+        assertThat(ids(new KeyFilter(null, KeyState.DISABLED, now, null))).containsExactly(projectKey.id());
+        assertThat(ids(new KeyFilter(null, KeyState.ACTIVE, now, null))).containsExactly(customerKey.id());
+
+        jdbc.sql("UPDATE gata_customers SET disabled_at = now(), disabled_by = 'test' WHERE id = :c").param("c", customer).update();
+        assertThat(ids(new KeyFilter(null, KeyState.ACTIVE, now, null))).isEmpty();
+    }
+
+    @Test
+    void deletingAProjectRevokesItsKeysOnly() {
+        ApiKeyRow customerKey = create("Customer key", null, List.of());
+        ApiKeyRow projectKey = create("Project key", project, List.of());
+
+        assertThat(repository.revokeOwned(customer, project, BY_PLATFORM)).isEqualTo(1);
+
+        ApiKeyRow revoked = repository.find(customer, projectKey.id()).orElseThrow();
+        assertThat(revoked.revokeReason()).isEqualTo(RevokeReason.OWNER_DELETED);
+        assertThat(revoked.revokedBy()).isEqualTo("config[0]");
+        assertThat(repository.find(customer, customerKey.id()).orElseThrow().revoked()).isFalse();
+        assertThat(repository.events(projectKey.id(), 10)).extracting(KeyEventRow::event)
+                .containsExactlyInAnyOrder(KeyEvent.REVOKED, KeyEvent.CREATED);
+        assertThat(repository.events(customerKey.id(), 10)).extracting(KeyEventRow::event)
+                .containsExactly(KeyEvent.CREATED);
+    }
+
+    @Test
+    void deletingACustomerRevokesEveryLiveKeyOnceAndKeepsEarlierRevocations() {
+        ApiKeyRow leaked = create("Leaked", null, List.of());
+        repository.revoke(customer, leaked.id(), RevokeReason.COMPROMISED, null, BY_PLATFORM);
+        create("Customer key", null, List.of());
+        create("Project key", project, List.of());
+
+        assertThat(repository.revokeOwned(UUID.randomUUID(), null, BY_PLATFORM)).as("another customer").isZero();
+        assertThat(repository.revokeOwned(customer, null, BY_PLATFORM)).isEqualTo(2);
+        assertThat(repository.revokeOwned(customer, null, BY_PLATFORM)).as("nothing left").isZero();
+        assertThat(repository.find(customer, leaked.id()).orElseThrow().revokeReason())
+                .isEqualTo(RevokeReason.COMPROMISED);
+    }
+
+    @Test
     void aRevokedKeyGivesItsTitleBack() {
         ApiKeyRow first = create("CI pipeline", null, List.of());
         assertThat(repository.titleTaken(customer, "ci PIPELINE", null)).isTrue();

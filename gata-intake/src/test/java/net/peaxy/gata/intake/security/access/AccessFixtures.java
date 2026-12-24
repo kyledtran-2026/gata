@@ -6,8 +6,10 @@ import net.peaxy.gata.intake.security.Level;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** Two customers, three projects, and a caller that tests set directly. */
@@ -53,6 +55,8 @@ final class AccessFixtures {
     static final class MapResolver implements TenantResolver {
 
         private final Map<String, Owner> owners = new HashMap<>();
+        /** Customers and projects a test has disabled. */
+        final Set<UUID> disabled = new HashSet<>();
 
         void put(ResourceType type, UUID id, Owner owner) {
             owners.put(type + "/" + id, owner);
@@ -61,6 +65,17 @@ final class AccessFixtures {
         @Override
         public Optional<Owner> owner(ResourceType type, UUID id) {
             return Optional.ofNullable(owners.get(type + "/" + id));
+        }
+
+        @Override
+        public Optional<ResourceType> disabledBy(Owner owner) {
+            return switch (owner) {
+                case Owner.Shared s -> Optional.empty();
+                case Owner.OfCustomer o -> disabled.contains(o.customerId())
+                        ? Optional.of(ResourceType.CUSTOMER) : Optional.empty();
+                case Owner.OfProject o -> disabled.contains(o.customerId()) ? Optional.of(ResourceType.CUSTOMER)
+                        : disabled.contains(o.projectId()) ? Optional.of(ResourceType.PROJECT) : Optional.empty();
+            };
         }
     }
 

@@ -16,7 +16,10 @@ public enum RevokeReason implements CodedValue {
             "A replacement key is in use."),
     /** The tool or person it was for no longer needs it. */
     NOT_NEEDED("Not needed",
-            "The tool or person it was for no longer needs it.");
+            "The tool or person it was for no longer needs it."),
+    /** Set by deleting the key's customer or project; a revoke request cannot give it. */
+    OWNER_DELETED("Owner deleted",
+            "The key's customer or project was deleted.");
 
     private final String label;
     private final String description;

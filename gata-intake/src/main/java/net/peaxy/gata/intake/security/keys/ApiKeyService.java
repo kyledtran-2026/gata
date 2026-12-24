@@ -188,6 +188,10 @@ public class ApiKeyService {
      */
     public ApiKeyView revoke(UUID customerId, UUID keyId, RevokeRequest request, @Nullable String remoteAddr) {
         RevokeReason reason = required("reason", request.reason());
+        if (reason == RevokeReason.OWNER_DELETED) {
+            throw new ApiKeyException.Invalid("reason OWNER_DELETED is set by deleting the customer or project; "
+                    + "use COMPROMISED, ROTATED or NOT_NEEDED");
+        }
         String note = optional("note", request.note(), MAX_NOTE);
         ApiKeyRow row = existing(customerId, keyId);
         if (row.revoked()) {

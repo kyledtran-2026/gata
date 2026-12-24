@@ -62,7 +62,7 @@ public class ApiKeyController {
     }
 
     /**
-     * @param state          ACTIVE, EXPIRED or REVOKED
+     * @param state          ACTIVE, DISABLED, EXPIRED or REVOKED
      * @param expiringWithin ISO-8601 duration such as P14D: keys that are not revoked and expire
      *                       within it, already expired ones included
      */
@@ -89,7 +89,8 @@ public class ApiKeyController {
     }
 
     /** Takes effect on the key's next request. Revoking a revoked key answers with its revocation. */
-    @Access(type = ResourceType.API_KEY, param = "keyId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)
+    @Access(type = ResourceType.API_KEY, param = "keyId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY,
+            whileDisabled = true)
     @PostMapping("/{keyId}/revoke")
     public ApiKeyView revoke(@PathVariable UUID customerId, @PathVariable UUID keyId,
                              @RequestBody RevokeRequest request, HttpServletRequest http) {

@@ -60,6 +60,8 @@ class AccessMatrixTest {
 
     @Autowired
     MockMvc mvc;
+    @Autowired
+    TestKeys testKeys;
 
     @MockitoBean
     ProjectService projects;
@@ -84,6 +86,36 @@ class AccessMatrixTest {
         expect(HttpMethod.GET, PROJECT, row(200, 200, 200, 200, 200, 404));
         expect(HttpMethod.PUT, PROJECT, row(200, 200, 403, 200, 403, 404));
         expect(HttpMethod.DELETE, PROJECT, row(204, 204, 403, 403, 403, 404));
+    }
+
+    @Test
+    void customersAreDisabledByThePlatformAndProjectsByACustomerKey() throws Exception {
+        for (String action : new String[]{"/disable", "/enable"}) {
+            expect(HttpMethod.POST, CUSTOMER + action, row(200, 403, 403, 403, 403, 403));
+            expect(HttpMethod.POST, PROJECT + action, row(200, 200, 403, 403, 403, 404));
+        }
+        assertThat(mvc.perform(request(HttpMethod.POST, PROJECT + "/disable").header("X-API-Key", CUSTOMER_WRITE))
+                .andReturn().getResponse().getStatus()).as("the body is optional").isEqualTo(200);
+    }
+
+    @Test
+    void aDisabledProjectIsReadableAndChangesAre409() throws Exception {
+        testKeys.disabledProjects.add(MANUALS);
+        try {
+            assertThat(status(CUSTOMER_READ, HttpMethod.GET, PROJECT)).isEqualTo(200);
+            for (String key : new String[]{PLATFORM_PLAIN, CUSTOMER_WRITE}) {
+                assertThat(status(key, HttpMethod.PUT, PROJECT)).isEqualTo(409);
+                assertThat(status(key, HttpMethod.PUT, PROJECT + "/words/peterbilt")).isEqualTo(409);
+                assertThat(status(key, HttpMethod.POST, PROJECT + "/enable")).isEqualTo(200);
+                assertThat(status(key, HttpMethod.DELETE, PROJECT)).isEqualTo(204);
+            }
+            assertThat(status(OTHER_CUSTOMER_WRITE, HttpMethod.PUT, PROJECT)).isEqualTo(404);
+            assertThat(mvc.perform(request(HttpMethod.PUT, PROJECT).header("X-API-Key", CUSTOMER_WRITE)
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andReturn().getResponse().getContentAsString()).contains("Project " + MANUALS + " is disabled");
+        } finally {
+            testKeys.disabledProjects.clear();
+        }
     }
 
     @Test

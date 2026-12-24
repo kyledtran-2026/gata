@@ -118,6 +118,24 @@ class TenantResolverTest {
     }
 
     @Test
+    void aDisabledOwnerStillResolvesAndIsNamed() {
+        Owner ofProject = new Owner.OfProject(customer, project);
+        Owner ofCustomer = new Owner.OfCustomer(customer);
+        assertThat(resolver.disabledBy(ofProject)).isEmpty();
+        assertThat(resolver.disabledBy(ofCustomer)).isEmpty();
+
+        jdbc.sql("UPDATE gata_projects SET disabled_at = now(), disabled_by = 'test' WHERE id = :p").param("p", project).update();
+        assertThat(resolver.owner(ResourceType.RUN, run)).contains(ofProject);
+        assertThat(resolver.disabledBy(ofProject)).contains(ResourceType.PROJECT);
+        assertThat(resolver.disabledBy(ofCustomer)).isEmpty();
+
+        jdbc.sql("UPDATE gata_customers SET disabled_at = now(), disabled_by = 'test' WHERE id = :c").param("c", customer).update();
+        assertThat(resolver.disabledBy(ofProject)).as("the customer first").contains(ResourceType.CUSTOMER);
+        assertThat(resolver.disabledBy(ofCustomer)).contains(ResourceType.CUSTOMER);
+        assertThat(resolver.disabledBy(new Owner.Shared())).isEmpty();
+    }
+
+    @Test
     void aSoftDeletedProjectHidesEverythingBelowIt() {
         jdbc.sql("UPDATE gata_projects SET deleted_at = now() WHERE id = :p").param("p", project).update();
 

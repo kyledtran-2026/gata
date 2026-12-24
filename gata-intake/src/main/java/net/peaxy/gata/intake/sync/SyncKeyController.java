@@ -48,7 +48,8 @@ public class SyncKeyController {
     }
 
     /** Revokes the key; its next request gets 401. */
-    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)
+    @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY,
+            whileDisabled = true)
     @DeleteMapping("/{keyId}")
     public ResponseEntity<Void> revoke(@PathVariable UUID projectId, @PathVariable UUID keyId) {
         keys.revoke(projectId, keyId);

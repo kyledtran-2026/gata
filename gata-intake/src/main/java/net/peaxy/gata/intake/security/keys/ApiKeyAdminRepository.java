@@ -51,10 +51,19 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
     private static final TypeReference<Map<String, String>> STRING_MAP = new TypeReference<>() {
     };
 
+    /**
+     * Subqueries rather than the joins of {@link #VISIBLE}, because COLUMNS is also selected from the
+     * rows a write returned, where there are no joins.
+     */
+    private static final String OWNER_DISABLED = """
+            (EXISTS (SELECT 1 FROM gata_customers oc WHERE oc.id = k.customer_id AND oc.disabled_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM gata_projects op WHERE op.id = k.project_id AND op.disabled_at IS NOT NULL))""";
+
     private static final String COLUMNS = """
             k.id, k.customer_id, k.project_id, k.scope, k.access_level, k.title, k.description, k.owner_contact,
             k.key_prefix, k.allowed_cidrs::text[] AS allowed_cidrs, k.replaces_key_id, k.created, k.created_by,
-            k.expires_at, k.last_used_at, k.revoked_at, k.revoked_by, k.revoke_reason, k.revoke_note""";
+            k.expires_at, k.last_used_at, k.revoked_at, k.revoked_by, k.revoke_reason, k.revoke_note,
+            """ + OWNER_DISABLED + " AS owner_disabled";
 
     /** Keys of soft-deleted customers or projects behave as if they did not exist. */
     private static final String VISIBLE = """
@@ -146,7 +155,8 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
         }
         if (filter.state() != null) {
             sql.append(switch (filter.state()) {
-                case ACTIVE -> "\n  AND k.revoked_at IS NULL AND k.expires_at > :now";
+                case ACTIVE -> "\n  AND k.revoked_at IS NULL AND k.expires_at > :now AND NOT " + OWNER_DISABLED;
+                case DISABLED -> "\n  AND k.revoked_at IS NULL AND k.expires_at > :now AND " + OWNER_DISABLED;
                 case EXPIRED -> "\n  AND k.revoked_at IS NULL AND k.expires_at <= :now";
                 case REVOKED -> "\n  AND k.revoked_at IS NOT NULL";
             });
@@ -229,6 +239,30 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
     }
 
     @Override
+    public int revokeOwned(UUID customerId, @Nullable UUID projectId, AdminEvent event) {
+        // Does not look at the owners' deleted_at: it runs in the transaction that sets it, and must
+        // not depend on which of the two statements comes first.
+        String sql = """
+                WITH k AS (
+                    UPDATE gata_api_keys
+                    SET revoked_at = now(), revoked_by = :actor, revoke_reason = :reason
+                    WHERE customer_id = :customerId AND revoked_at IS NULL
+                      AND (CAST(:projectId AS uuid) IS NULL OR project_id = CAST(:projectId AS uuid))
+                    RETURNING *
+                ), e AS (
+                """ + EVENT_FROM_K + """
+                )
+                SELECT count(*) FROM k""";
+        return jdbc.sql(sql)
+                .param("customerId", customerId)
+                .param("projectId", projectId)
+                .param("reason", RevokeReason.OWNER_DELETED.code())
+                .params(eventParams(KeyEvent.REVOKED, event))
+                .query(Integer.class)
+                .single();
+    }
+
+    @Override
     public List<KeyEventRow> events(UUID keyId, int limit) {
         return jdbc.sql("""
                         SELECT id, event, actor, host(remote_addr) AS remote_addr, details::text AS details, created
@@ -302,7 +336,8 @@ public class ApiKeyAdminRepository implements ApiKeyAdminStore {
                 instant(rs.getTimestamp("revoked_at")),
                 rs.getString("revoked_by"),
                 reason == null ? null : RevokeReason.valueOf(reason),
-                rs.getString("revoke_note"));
+                rs.getString("revoke_note"),
+                rs.getBoolean("owner_disabled"));
     }
 
     private static @Nullable Instant instant(@Nullable Timestamp t) {

@@ -5,7 +5,8 @@ package net.peaxy.gata.intake.security.access;
  * Stack traces are not filled in: these are expected answers to bad requests, not faults.
  */
 public abstract sealed class AccessException extends RuntimeException
-        permits AccessException.NotFound, AccessException.Forbidden, AccessException.InvalidId {
+        permits AccessException.NotFound, AccessException.Forbidden, AccessException.Disabled,
+        AccessException.InvalidId {
 
     private AccessException(String message) {
         super(message, null, false, false);
@@ -25,6 +26,13 @@ public abstract sealed class AccessException extends RuntimeException
     public static final class Forbidden extends AccessException {
         public Forbidden(String reason) {
             super(reason);
+        }
+    }
+
+    /** 409: the customer or project that owns the resource is disabled, so nothing below it can be changed. */
+    public static final class Disabled extends AccessException {
+        public Disabled(ResourceType owner, Object id) {
+            super(owner.label() + " " + id + " is disabled; enable it first");
         }
     }
 

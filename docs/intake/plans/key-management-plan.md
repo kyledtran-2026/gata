@@ -52,7 +52,7 @@ With a COMMENT on every table and column, as every migration.
 | `expires_at` | `TIMESTAMPTZ NOT NULL` | |
 | `last_used_at` | `TIMESTAMPTZ` | Written at most once per `last-used-resolution` per key |
 | `revoked_at`, `revoked_by` | `TIMESTAMPTZ`, `VARCHAR(100)` | |
-| `revoke_reason` | `VARCHAR(20)` | `COMPROMISED`, `ROTATED`, `NOT_NEEDED` |
+| `revoke_reason` | `VARCHAR(20)` | `COMPROMISED`, `ROTATED`, `NOT_NEEDED`, `OWNER_DELETED` (only set by deleting the customer or project) |
 | `revoke_note` | `VARCHAR(2000)` | |
 
 Constraints and indexes:
@@ -72,7 +72,7 @@ Constraints and indexes:
 | `key_id` | `UUID` → `gata_api_keys ON DELETE CASCADE` | NULL for platform keys |
 | `key_ref` | `VARCHAR(100) NOT NULL` | Key id, or `config[n]` |
 | `customer_id` | `UUID` → `gata_customers ON DELETE CASCADE` | NULL for platform keys |
-| `event` | `VARCHAR(20)` | `CREATED`, `UPDATED`, `REVOKED`, `REFUSED_REVOKED`, `REFUSED_EXPIRED`, `REFUSED_ADDRESS`, `PLATFORM_USED` |
+| `event` | `VARCHAR(20)` | `CREATED`, `UPDATED`, `REVOKED`, `REFUSED_REVOKED`, `REFUSED_EXPIRED`, `REFUSED_ADDRESS`, `REFUSED_DISABLED`, `PLATFORM_USED` |
 | `actor` | `VARCHAR(100)` | The key that made the change, for `CREATED`, `UPDATED` and `REVOKED` |
 | `remote_addr` | `INET` | |
 | `details` | `JSONB NOT NULL DEFAULT '{}'` | For example the fields an update changed, or the method and path of a refused request |
@@ -181,17 +181,19 @@ public final class AccessPolicy {
 
    ```sql
    SELECT k.id, k.customer_id, k.project_id, k.scope, k.access_level, k.expires_at,
-          k.revoked_at, k.allowed_cidrs
+          k.revoked_at, k.allowed_cidrs,
+          (c.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL) AS owner_deleted,
+          (c.disabled_at IS NOT NULL OR p.disabled_at IS NOT NULL) AS owner_disabled
    FROM gata_api_keys k
-   JOIN gata_customers c ON c.id = k.customer_id AND c.deleted_at IS NULL
+   JOIN gata_customers c ON c.id = k.customer_id
    LEFT JOIN gata_projects p ON p.id = k.project_id
    WHERE k.key_sha256 = :sha256
-     AND (k.project_id IS NULL OR p.deleted_at IS NULL)
    ```
 
    - No row: unauthenticated.
-   - `revoked_at` set: unauthenticated, event `REFUSED_REVOKED`.
+   - `revoked_at` set, or the customer or project soft deleted (`OwnerState.DELETED`): unauthenticated, event `REFUSED_REVOKED`.
    - `expires_at` passed: unauthenticated, event `REFUSED_EXPIRED`.
+   - The customer or project disabled (`OwnerState.DISABLED`): unauthenticated, event `REFUSED_DISABLED`.
    - `allowed_cidrs` not empty and the client address in none of them: unauthenticated, event `REFUSED_ADDRESS`. The client address comes from Spring's forwarded-header support, as for the sync API.
    - Otherwise set `Customer` or `Project` and update `last_used_at` if the last write is older than `last-used-resolution`.
 4. Put `keyRef` in the MDC for the request and remove it in `finally`, so every log line of the request names the key.
@@ -245,6 +247,7 @@ public @interface Access {
     String param();
     Level level();
     AccessPolicy.Holder holder() default AccessPolicy.Holder.ANY_KEY;
+    boolean whileDisabled() default false;   // open to WRITE while the owner is disabled
 }
 
 /** Only configured platform keys. */
@@ -310,9 +313,13 @@ Each join is a primary-key lookup, which is what tenancy readiness R1 requires o
 - `@Unscoped`: check only the level. The handler applies `AccessGuard`.
 - No annotation: allow `Platform`, 403 for any stored key (D8).
 
+### Disabled customers and projects
+
+While a customer or project is disabled, `READ` operations on its resources work and `WRITE` operations are refused with 409 for every key, platform keys included. `AccessGuard.require` checks it last, after `AccessPolicy.decide`, with `TenantResolver.disabledBy(owner)`; reads make no second query. Operations that enable, stop or withdraw something set `whileDisabled = true`: enabling, disabling and deleting a project, revoking an API key or a sync key, and retiring a release. `@PlatformOnly` operations on the customer itself are not checked.
+
 ### Exceptions
 
-Sealed `AccessException` with `NotFound(ResourceType, UUID)` and `Forbidden(String reason)`. Handled by `AccessExceptionHandler` (`@RestControllerAdvice`) as ProblemDetail. Exceptions from `preHandle` go through the same resolvers as handler exceptions. `NotFound` uses the wording the resource's own 404 uses (for example "Run … not found"), so a foreign id and a missing id read the same.
+Sealed `AccessException` with `NotFound(ResourceType, UUID)`, `Forbidden(String reason)`, `Disabled(ResourceType, UUID)` (409) and `InvalidId` (400). Handled by `AccessExceptionHandler` (`@RestControllerAdvice`) as ProblemDetail. Exceptions from `preHandle` go through the same resolvers as handler exceptions. `NotFound` uses the wording the resource's own 404 uses (for example "Run … not found"), so a foreign id and a missing id read the same.
 
 ### `AccessGuard`
 
@@ -332,12 +339,12 @@ For services and `@Unscoped` handlers:
 | `CustomerController` | `POST /customers` | `@PlatformOnly` |
 | | `GET /customers` | `@Unscoped(READ)`: a tenant key sees its own customer |
 | | `GET /customers/{customerId}` | `@Access(CUSTOMER, customerId, READ)` |
-| | `PUT`, `DELETE /customers/{customerId}` | `@PlatformOnly` |
+| | `PUT`, `DELETE /customers/{customerId}`, `POST …/disable`, `…/enable` | `@PlatformOnly` |
 | | `POST /customers/{customerId}/projects` | `@Access(CUSTOMER, customerId, WRITE, CUSTOMER_KEY)` |
 | | `GET /customers/{customerId}/projects` | `@Access(CUSTOMER, customerId, READ)`: a project key sees its project only |
 | `ProjectController` | `GET /projects/{projectId}` | `@Access(PROJECT, projectId, READ)` |
 | | `PUT /projects/{projectId}` | `@Access(PROJECT, projectId, WRITE)` |
-| | `DELETE /projects/{projectId}` | `@Access(PROJECT, projectId, WRITE, CUSTOMER_KEY)` |
+| | `DELETE /projects/{projectId}`, `POST …/disable`, `…/enable` | `@Access(PROJECT, projectId, WRITE, CUSTOMER_KEY, whileDisabled)` |
 | `IngestionController` | `POST /projects/{projectId}/documents` | `@Access(PROJECT, projectId, WRITE)` |
 | | `GET /runs/{runId}` | `@Access(RUN, runId, READ)` |
 | | `POST /runs/{runId}/retrigger` | `@Access(RUN, runId, WRITE)` |
@@ -447,7 +454,7 @@ Package `net.peaxy.gata.intake.security.keys`. `ApiKeyController` serves `/api/v
 | Endpoint | Annotation | Does |
 |---|---|---|
 | `POST /` `{title, description?, ownerContact, scope, projectId?, level, expiresAt?, allowedCidrs?, replacesKeyId?}` | `@Access(CUSTOMER, customerId, WRITE, CUSTOMER_KEY)` | 201 with `Location` and `Cache-Control: no-store`: the key text, shown only in this response, and the stored fields |
-| `GET /` `?projectId=&state=ACTIVE\|EXPIRED\|REVOKED&expiringWithin=P14D` | `@Access(CUSTOMER, customerId, READ, CUSTOMER_KEY)` | Every field except the hash, newest first; never the key. `expiringWithin` lists keys that are not revoked and expire within it, expired ones included |
+| `GET /` `?projectId=&state=ACTIVE\|DISABLED\|EXPIRED\|REVOKED&expiringWithin=P14D` | `@Access(CUSTOMER, customerId, READ, CUSTOMER_KEY)` | Every field except the hash, newest first; never the key. `expiringWithin` lists keys that are not revoked and expire within it, expired ones included |
 | `GET /{keyId}` | `@Access(API_KEY, keyId, READ, CUSTOMER_KEY)` | One key |
 | `PUT /{keyId}` `{title?, description?, ownerContact?, allowedCidrs?}` | `@Access(API_KEY, keyId, WRITE, CUSTOMER_KEY)` | A null field keeps its value, as for customers and projects. An empty description clears it; an empty list allows any address. 409 for a revoked key. A request that changes nothing writes no event |
 | `POST /{keyId}/revoke` `{reason, note?}` | `@Access(API_KEY, keyId, WRITE, CUSTOMER_KEY)` | Revokes at once. Revoking an already revoked key is 200 with the existing revocation |
@@ -477,7 +484,11 @@ Every change and its event are one statement: a data-modifying CTE changes the k
 
 Errors: the sealed `ApiKeyException` is `Invalid` (400), `TitleTaken` (409) or `Revoked` (409), rendered by `ApiKeyExceptionHandler`. A missing or foreign key or project is `AccessException.NotFound`, and an escalation attempt `AccessException.Forbidden`, so they read like every other 404 and 403.
 
-Keys of a soft-deleted customer or project are left out of every read, as their owners are.
+**Disabling an owner stops its keys without writing to them.** A key's state reads `DISABLED` while its customer or project is disabled, unless it is revoked or expired. Enabling makes exactly the keys that worked before work again. Sync keys are refused the same way.
+
+**Deleting an owner revokes its keys.** `CustomerService.delete` and `ProjectService.delete` call `TenantKeyRevoker` in the transaction that soft deletes the owner. A customer's delete revokes all its API keys and its projects' sync keys; a project's delete revokes its project keys and sync keys. Each API key gets reason `OWNER_DELETED` and one `REVOKED` event naming the caller, the address and what was deleted. A revoke request cannot give that reason (400). A key created while the delete runs can stay unrevoked, so authentication also checks the owner.
+
+Keys of a soft-deleted customer or project are left out of every read, as their owners are. Their rows and events stay in the tables until the owner is purged.
 
 Scope, level, expiry and project can't be changed after creation. A key with different power is a new key, so a key's history always describes one set of permissions.
 
@@ -490,9 +501,11 @@ Scope, level, expiry and project can't be changed after creation. A key with dif
 | `TenantResolverTest` (tag `integration`) | Against the stack's Postgres, in a transaction that is rolled back: every `ResourceType`'s query runs against the current schema and finds nothing for a missing id. Owners of the chain customer, project, upload source, document, version, run, chunk, and of an API key; a built-in question profile is `Shared` and a customer's own follows its customer. A soft-deleted project hides everything below it, its source included; a soft-deleted customer hides its projects, keys and profiles, never the built-ins |
 | `AccessRegistryTest` | Every `/api/` handler has exactly one annotation, every `param` exists, every `@Unscoped` has a reason |
 | `ApiKeyAuthenticatorTest` | The authentication rules without HTTP: configured keys by position, stored keys, refusals and their events, throttling, `last_used_at` resolution |
-| `UnauthorizedTest` (`@WebMvcTest`) | Through the real filter chain and entry point: no header, a blank or malformed value, an unknown key (as a soft-deleted tenant's key looks to the lookup), a revoked, an expired and a wrong-address key all get the same 401 body and `WWW-Authenticate`; the known keys' refusals reach the event log and the unknown key's does not; an address-limited key works from its range; `Gata-Key-Expires` only within `expiry-warning`; platform use recorded as `config[n]` |
+| `UnauthorizedTest` (`@WebMvcTest`) | Through the real filter chain and entry point: no header, a blank or malformed value, an unknown key, a revoked, an expired and a wrong-address key and a key of a soft-deleted customer all get the same 401 body and `WWW-Authenticate`; the known keys' refusals reach the event log and the unknown key's does not; an address-limited key works from its range; `Gata-Key-Expires` only within `expiry-warning`; platform use recorded as `config[n]` |
 | `ApiKeyServiceTest` | Against an in-memory store: escalation rules (a level above the creator, a later expiry, another customer's project, a project key creating keys), default expiry cut to the creator's, title uniqueness, canonical address ranges, partial update and its event, idempotent revocation, a key through another customer's path, list filters, `whoami`, platform keys |
 | `ApiKeyAdminRepositoryTest` (tag `integration`) | Each change writes exactly one event with it; update and revoke of a revoked key change nothing and write nothing; a duplicate live title is `TitleTaken`; a revoked key's title can be used again |
+| `TenantDisableTest` (tag `integration`) | Disabling a project stops its keys only and enabling restores them; enabling a customer leaves a project disabled on its own disabled; the first reason stays |
+| `TenantDeleteKeysTest` (tag `integration`) | Deleting a project ends its project and sync keys only; deleting a customer ends every key and records who did it; an unrevoked key of a deleted owner does not authenticate |
 | `AccessMatrixTest` (`@WebMvcTest`) | One endpoint per annotation shape (project, child run, child document, customer, shared profile, unscoped list, platform-only, key administration), each called with a platform key and customer and project keys at both levels and of another customer, through the real filter chain, interceptor and exception handlers, with mocked services. Every cell of the access table; the `sha256:` platform key; a non-UUID id is a 400 problem detail; refusals name nothing outside the caller's reach |
 | `DocumentParseOptionsAccessTest` (`@WebMvcTest`) | The parse-options endpoints with every kind of key: READ and WRITE on the project's document, 403 for READ keys on PUT and DELETE, 404 for a sibling project's and another customer's document |
 | `TextLayerCheckAccessTest` (`@WebMvcTest`) | The text-layer check with every kind of key: READ on the project's document, 404 for a sibling project's and another customer's document |

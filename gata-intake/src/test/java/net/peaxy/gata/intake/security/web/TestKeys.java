@@ -5,6 +5,7 @@ import net.peaxy.gata.intake.security.ApiKeys;
 import net.peaxy.gata.intake.security.KeyEventRecord;
 import net.peaxy.gata.intake.security.KeyScope;
 import net.peaxy.gata.intake.security.Level;
+import net.peaxy.gata.intake.security.OwnerState;
 import net.peaxy.gata.intake.security.StoredKey;
 import net.peaxy.gata.intake.security.access.Owner;
 import net.peaxy.gata.intake.security.access.ResourceType;
@@ -17,7 +18,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -66,13 +69,20 @@ public final class TestKeys implements ApiKeyStore, TenantResolver {
     public static final String EXPIRED = ApiKeys.generate();
     /** Works only from 10.0.0.0/8; MockMvc requests come from 127.0.0.1 unless a test says otherwise. */
     public static final String OFFICE_ONLY = ApiKeys.generate();
-    /** Well-formed, never stored: what a key of a soft-deleted customer looks like to the lookup. */
+    /** Not revoked, but its customer is soft deleted. */
+    public static final String OWNER_DELETED = ApiKeys.generate();
+    /** Not revoked, but its customer is disabled. */
+    public static final String OWNER_DISABLED = ApiKeys.generate();
+    /** Well-formed, never stored. */
     public static final String UNKNOWN = ApiKeys.generate();
 
     private final Map<String, StoredKey> byHash = new HashMap<>();
     private final Map<String, Owner> owners = new HashMap<>();
     /** Events written through {@link #recordEvent}; tests clear it before each case. */
     public final List<KeyEventRecord> events = new CopyOnWriteArrayList<>();
+
+    /** Projects a test has disabled, for the access checks; their keys keep their own state. Tests clear it. */
+    public final Set<UUID> disabledProjects = ConcurrentHashMap.newKeySet();
 
     public TestKeys() {
         stored(CUSTOMER_WRITE, ACME, null, Level.WRITE, LATER, null, List.of());
@@ -84,6 +94,8 @@ public final class TestKeys implements ApiKeyStore, TenantResolver {
         stored(REVOKED, ACME, null, Level.WRITE, LATER, LOADED.minus(Duration.ofHours(1)), List.of());
         stored(EXPIRED, ACME, null, Level.WRITE, LOADED.minus(Duration.ofHours(1)), null, List.of());
         stored(OFFICE_ONLY, ACME, null, Level.READ, LATER, null, List.of("10.0.0.0/8"));
+        stored(OWNER_DELETED, ACME, null, Level.WRITE, LATER, null, OwnerState.DELETED, List.of());
+        stored(OWNER_DISABLED, ACME, null, Level.WRITE, LATER, null, OwnerState.DISABLED, List.of());
 
         own(ResourceType.CUSTOMER, ACME, new Owner.OfCustomer(ACME));
         own(ResourceType.CUSTOMER, OTHER, new Owner.OfCustomer(OTHER));
@@ -125,11 +137,23 @@ public final class TestKeys implements ApiKeyStore, TenantResolver {
         return Optional.ofNullable(owners.get(type + "/" + id));
     }
 
+    @Override
+    public Optional<ResourceType> disabledBy(Owner owner) {
+        return owner instanceof Owner.OfProject p && disabledProjects.contains(p.projectId())
+                ? Optional.of(ResourceType.PROJECT) : Optional.empty();
+    }
+
     private void stored(String text, UUID customerId, @Nullable UUID projectId, Level level, Instant expiresAt,
                         @Nullable Instant revokedAt, List<String> cidrs) {
+        stored(text, customerId, projectId, level, expiresAt, revokedAt, OwnerState.LIVE, cidrs);
+    }
+
+    private void stored(String text, UUID customerId, @Nullable UUID projectId, Level level, Instant expiresAt,
+                        @Nullable Instant revokedAt, OwnerState owner, List<String> cidrs) {
         KeyScope scope = projectId == null ? KeyScope.CUSTOMER : KeyScope.PROJECT;
         byHash.put(ApiKeys.sha256(text),
-                new StoredKey(UUID.randomUUID(), customerId, projectId, scope, level, expiresAt, revokedAt, cidrs));
+                new StoredKey(UUID.randomUUID(), customerId, projectId, scope, level, expiresAt, revokedAt, owner,
+                        cidrs));
     }
 
     private void own(ResourceType type, UUID id, Owner owner) {

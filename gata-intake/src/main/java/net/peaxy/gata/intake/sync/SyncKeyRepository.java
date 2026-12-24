@@ -59,9 +59,34 @@ public class SyncKeyRepository {
                 .param("id", keyId).param("project", projectId).update() == 1;
     }
 
-    /** The active key with this hash, by the unique index. */
+    /**
+     * Revokes the active sync keys of a customer or project being deleted. Returns how many.
+     *
+     * @param projectId the deleted project; null for every project of the customer
+     */
+    public int revokeOwned(UUID customerId, @Nullable UUID projectId) {
+        return jdbc.sql("""
+                        UPDATE gata_sync_keys s
+                        SET revoked_at = now()
+                        FROM gata_projects p
+                        WHERE p.id = s.project_id AND p.customer_id = :customerId AND s.revoked_at IS NULL
+                          AND (CAST(:projectId AS uuid) IS NULL OR p.id = CAST(:projectId AS uuid))
+                        """)
+                .param("customerId", customerId).param("projectId", projectId).update();
+    }
+
+    /**
+     * The active key with this hash, by the unique index. A key of a soft-deleted or disabled project
+     * or customer is not active, whether or not it was revoked.
+     */
     public Optional<SyncPrincipal> findActive(String sha256) {
-        return jdbc.sql("SELECT id, project_id FROM gata_sync_keys WHERE key_sha256 = :sha AND revoked_at IS NULL")
+        return jdbc.sql("""
+                        SELECT s.id, s.project_id
+                        FROM gata_sync_keys s
+                        JOIN gata_projects p ON p.id = s.project_id AND p.deleted_at IS NULL AND p.disabled_at IS NULL
+                        JOIN gata_customers c ON c.id = p.customer_id AND c.deleted_at IS NULL AND c.disabled_at IS NULL
+                        WHERE s.key_sha256 = :sha AND s.revoked_at IS NULL
+                        """)
                 .param("sha", sha256)
                 .query((rs, n) -> new SyncPrincipal(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class)))
                 .optional();

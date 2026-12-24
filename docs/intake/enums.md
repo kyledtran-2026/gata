@@ -229,7 +229,7 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `releaseChannel`, `releaseStatus`, `releaseExclusionReason` | `gata_releases.channel`, `.status`, `gata_release_documents.exclusion_reason` | QA, VALIDATION, PRODUCTION; BUILDING … FAILED; NO_ACTIVE_RUN, NOT_EMBEDDED, QUESTIONS_MISSING |
 | `feedbackArrival` | `gata_feedback_imports.arrived_via` | SIDELOAD, SYNC |
 | `exportScope`, `exportStatus` | `gata_export_jobs.scope`, `.status` | CUSTOMER, PROJECT; PENDING, RUNNING, DONE, FAILED |
-| `keyScope`, `accessLevel`, `revokeReason`, `keyEvent` | `gata_api_keys.scope`, `.access_level`, `.revoke_reason`, `gata_api_key_events.event` | CUSTOMER, PROJECT; READ, WRITE; COMPROMISED, ROTATED, NOT_NEEDED; CREATED … PLATFORM_USED |
+| `keyScope`, `accessLevel`, `revokeReason`, `keyEvent` | `gata_api_keys.scope`, `.access_level`, `.revoke_reason`, `gata_api_key_events.event` | CUSTOMER, PROJECT; READ, WRITE; COMPROMISED, ROTATED, NOT_NEEDED, OWNER_DELETED; CREATED … PLATFORM_USED |
 | `learningSessionKind`, `learningStatus`, `proposalMethod` | `gata_learning_sessions.kind`, `.status`, `.method` | EXTRACTION_PROFILE; COLLECTING, ANALYZING, PROPOSED, APPLIED, CANCELLED; DETERMINISTIC, LLM, BOTH |
 | `sampleRole`, `sampleExclusion` | `gata_learning_samples.role`, `.excluded_reason` | TRAIN, HOLDOUT; NO_STRUCTURE, PARSE_FAILED, IMAGE, EXCLUDED_BY_USER |
 | `proposalGenerator`, `proposalStatus` | `gata_learning_proposals.generator`, `.status` | EXISTING, DETERMINISTIC, LLM; PROPOSED, ACCEPTED, REJECTED, SUPERSEDED |
@@ -238,7 +238,8 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `projectLanguage` | `gata_project_ingestion_settings.language`, `gata_ingestion_runs.language` | en, fr, es, de, it, pt |
 | `textLayerVerdict` | API only (text-layer check) | SAME, SPACING, DIFFERENT, EMPTY |
 | `searchMode` | API, release manifests, feedback | as in `gata-core` `search.SearchMode` |
-| `keyState`, `projectMode`, `sampleState` | API only (derived) | ACTIVE, EXPIRED, REVOKED; ACTIVE, LEARNING; WAITING, PARSED, FAILED, EXCLUDED |
+| `tenantState` | API only (derived) | ENABLED, DISABLED, CUSTOMER_DISABLED |
+| `keyState`, `projectMode`, `sampleState` | API only (derived) | ACTIVE, DISABLED, EXPIRED, REVOKED; ACTIVE, LEARNING; WAITING, PARSED, FAILED, EXCLUDED |
 | `profileSelection`, `profileSource`, `profileScope`, `questionProfileSource`, `questionSettingsLayer` | API only | ANY_VISIBLE, PINNED, BEST_OF_CANDIDATES; RUN, DOCUMENT, PROJECT, CANDIDATES, AUTO, DEFAULT; BUILTIN, CUSTOMER; PROJECT, DEFAULT; FAMILY, PROJECT, DEFAULT |
 | `blockKind`, `unnumberedTitles`, `chunkExclusion`, `admonitionKind` | extraction profile YAML | TITLE, PARAGRAPH; HEADING, BODY; NAVIGATION, REFERENCES, DECORATIVE_IMAGES; DANGER … TIP |
 | `tableCandidateSource`, `tablePartStatus`, `textLayer`, `textOrientation` | API only (table classification) | TABLE_BLOCK, IMAGE_BLOCK; EXTRACTED … IMAGE_ONLY; NATIVE, OCR, NONE, UNKNOWN; HORIZONTAL, VERTICAL, UNKNOWN |

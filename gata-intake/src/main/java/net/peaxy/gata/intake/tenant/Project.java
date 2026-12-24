@@ -3,6 +3,7 @@ package net.peaxy.gata.intake.tenant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.util.Map;
 import java.util.UUID;
@@ -12,8 +13,12 @@ import java.util.UUID;
  *
  * <p>The customer is held as an id, not a {@code @ManyToOne}: nothing here navigates from a project
  * to its customer except to build object keys, and a plain column avoids lazy-loading surprises.
+ *
+ * <p>{@code @DynamicUpdate}: an UPDATE writes only the changed columns, so a rename that read the row
+ * before it was disabled or deleted does not write the old state back.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "gata_projects")
 public class Project extends TenantEntity {
 

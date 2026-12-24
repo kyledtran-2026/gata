@@ -91,7 +91,7 @@ public class ReleaseController {
         return releases.publish(id);
     }
 
-    @Access(type = ResourceType.RELEASE, param = "id", level = Level.WRITE)
+    @Access(type = ResourceType.RELEASE, param = "id", level = Level.WRITE, whileDisabled = true)
     @PostMapping("/releases/{id}/retire")
     public ReleaseRow retire(@PathVariable UUID id) {
         return releases.retire(id);

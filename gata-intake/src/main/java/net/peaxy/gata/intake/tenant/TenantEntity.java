@@ -61,6 +61,15 @@ public abstract class TenantEntity implements Persistable<UUID> {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Column(name = "disabled_at")
+    private Instant disabledAt;
+
+    @Column(name = "disabled_by", length = 100)
+    private String disabledBy;
+
+    @Column(name = "disabled_note", length = 2000)
+    private String disabledNote;
+
     @Transient
     private boolean fresh;
 
@@ -99,6 +108,38 @@ public abstract class TenantEntity implements Persistable<UUID> {
 
     void softDelete(Instant at) {
         deletedAt = at;
+    }
+
+    /**
+     * Disables the tenant. One that is disabled already keeps its time, key and note, so a repeated
+     * request does not hide who disabled it first.
+     *
+     * @param by reference of the key that disables it
+     * @return false when it was disabled already
+     */
+    boolean disable(Instant at, String by, String note) {
+        if (disabledAt != null) {
+            return false;
+        }
+        disabledAt = at;
+        disabledBy = by;
+        disabledNote = note == null || note.isBlank() ? null : note.strip();
+        return true;
+    }
+
+    /** Enables the tenant; false when it was enabled already. */
+    boolean enable() {
+        if (disabledAt == null) {
+            return false;
+        }
+        disabledAt = null;
+        disabledBy = null;
+        disabledNote = null;
+        return true;
+    }
+
+    boolean isDisabled() {
+        return disabledAt != null;
     }
 
     @PostPersist
@@ -140,6 +181,18 @@ public abstract class TenantEntity implements Persistable<UUID> {
 
     public Instant getUpdated() {
         return updated;
+    }
+
+    public Instant getDisabledAt() {
+        return disabledAt;
+    }
+
+    public String getDisabledBy() {
+        return disabledBy;
+    }
+
+    public String getDisabledNote() {
+        return disabledNote;
     }
 
     public Instant getDeletedAt() {

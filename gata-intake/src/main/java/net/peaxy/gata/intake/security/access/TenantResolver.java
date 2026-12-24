@@ -13,4 +13,13 @@ import java.util.UUID;
 public interface TenantResolver {
 
     Optional<Owner> owner(ResourceType type, UUID id);
+
+    /**
+     * Which of the owner's levels is disabled: {@link ResourceType#CUSTOMER} (also when its project is
+     * disabled too), {@link ResourceType#PROJECT}, or empty when both are enabled or the owner is shared.
+     * Asked only for writes, so reads cost no second query. The default is for tests without disabled owners.
+     */
+    default Optional<ResourceType> disabledBy(Owner owner) {
+        return Optional.empty();
+    }
 }

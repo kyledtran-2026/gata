@@ -96,6 +96,30 @@ class ApiKeyAuthenticatorTest {
     }
 
     @Test
+    void aKeyOfADeletedOwnerIsRefusedAndRecordedEvenWhenItWasNotRevoked() {
+        String key = store.add(KeyScope.PROJECT, MANUALS, Level.READ, clock.instant().plus(Duration.ofDays(30)), null,
+                OwnerState.DELETED, List.of());
+
+        assertEquals(Optional.empty(), authenticate(key));
+        assertEquals(List.of(KeyEvent.REFUSED_REVOKED), store.eventKinds());
+        assertTrue(store.touches.isEmpty(), "a refused key was not used");
+    }
+
+    @Test
+    void aKeyOfADisabledOwnerIsRefusedAsDisabledUnlessItIsAlsoRevokedOrExpired() {
+        Instant later = clock.instant().plus(Duration.ofDays(30));
+        assertEquals(Optional.empty(), authenticate(
+                store.add(KeyScope.CUSTOMER, null, Level.WRITE, later, null, OwnerState.DISABLED, List.of())));
+        assertEquals(Optional.empty(), authenticate(
+                store.add(KeyScope.CUSTOMER, null, Level.WRITE, later, clock.instant(), OwnerState.DISABLED, List.of())));
+        assertEquals(Optional.empty(), authenticate(
+                store.add(KeyScope.CUSTOMER, null, Level.WRITE, clock.instant(), null, OwnerState.DISABLED, List.of())));
+
+        assertEquals(List.of(KeyEvent.REFUSED_DISABLED, KeyEvent.REFUSED_REVOKED, KeyEvent.REFUSED_EXPIRED),
+                store.eventKinds());
+    }
+
+    @Test
     void refusalsAndPlatformUseAreThrottledPerKey() {
         String revoked = store.add(KeyScope.CUSTOMER, null, Level.WRITE, clock.instant().plus(Duration.ofDays(1)),
                 clock.instant(), List.of());
@@ -150,9 +174,15 @@ class ApiKeyAuthenticatorTest {
 
         String add(KeyScope scope, UUID projectId, Level level, Instant expiresAt, Instant revokedAt,
                    List<String> cidrs) {
+            return add(scope, projectId, level, expiresAt, revokedAt, OwnerState.LIVE, cidrs);
+        }
+
+        String add(KeyScope scope, UUID projectId, Level level, Instant expiresAt, Instant revokedAt,
+                   OwnerState owner, List<String> cidrs) {
             String key = ApiKeys.generate();
             byHash.put(ApiKeys.sha256(key),
-                    new StoredKey(UUID.randomUUID(), ACME, projectId, scope, level, expiresAt, revokedAt, cidrs));
+                    new StoredKey(UUID.randomUUID(), ACME, projectId, scope, level, expiresAt, revokedAt, owner,
+                            cidrs));
             return key;
         }
 

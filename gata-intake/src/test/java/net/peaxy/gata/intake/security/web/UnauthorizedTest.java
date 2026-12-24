@@ -58,7 +58,8 @@ class UnauthorizedTest {
     void everyRefusalIsTheSame401() throws Exception {
         List<MockHttpServletResponse> refusals = new ArrayList<>();
         refusals.add(call(get(WHOAMI)));
-        for (String presented : List.of("", "   ", "not-a-key", UNKNOWN, REVOKED, EXPIRED, OFFICE_ONLY)) {
+        for (String presented : List.of("", "   ", "not-a-key", UNKNOWN, REVOKED, EXPIRED, OFFICE_ONLY,
+                OWNER_DELETED, OWNER_DISABLED)) {
             refusals.add(call(get(WHOAMI).header("X-API-Key", presented)));
         }
 
@@ -79,10 +80,13 @@ class UnauthorizedTest {
         call(get(WHOAMI).header("X-API-Key", REVOKED));
         call(get(WHOAMI).header("X-API-Key", EXPIRED));
         call(get(WHOAMI).header("X-API-Key", OFFICE_ONLY));
+        call(get(WHOAMI).header("X-API-Key", OWNER_DELETED));
+        call(get(WHOAMI).header("X-API-Key", OWNER_DISABLED));
         call(get(WHOAMI).header("X-API-Key", UNKNOWN));
 
         assertThat(keys.events).extracting(KeyEventRecord::event)
-                .containsExactly(KeyEvent.REFUSED_REVOKED, KeyEvent.REFUSED_EXPIRED, KeyEvent.REFUSED_ADDRESS);
+                .containsExactly(KeyEvent.REFUSED_REVOKED, KeyEvent.REFUSED_EXPIRED, KeyEvent.REFUSED_ADDRESS,
+                        KeyEvent.REFUSED_REVOKED, KeyEvent.REFUSED_DISABLED);
         assertThat(keys.events.getFirst().keyId()).isEqualTo(keys.key(REVOKED).id());
         assertThat(keys.events.getFirst().details()).containsEntry("request", "GET " + WHOAMI);
         assertThat(keys.events.get(2).remoteAddr()).isEqualTo("127.0.0.1");

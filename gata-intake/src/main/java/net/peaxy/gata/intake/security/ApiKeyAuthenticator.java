@@ -95,12 +95,17 @@ public class ApiKeyAuthenticator {
         }
         StoredKey key = found.get();
         Instant now = clock.instant();
-        if (key.revokedAt() != null) {
+        // A delete revokes its keys, so DELETED alone means a key created while the delete ran.
+        if (key.revokedAt() != null || key.owner() == OwnerState.DELETED) {
             events.refused(key, KeyEvent.REFUSED_REVOKED, remoteAddr, request);
             return Optional.empty();
         }
         if (!now.isBefore(key.expiresAt())) {
             events.refused(key, KeyEvent.REFUSED_EXPIRED, remoteAddr, request);
+            return Optional.empty();
+        }
+        if (key.owner() == OwnerState.DISABLED) {
+            events.refused(key, KeyEvent.REFUSED_DISABLED, remoteAddr, request);
             return Optional.empty();
         }
         if (!addressAllowed(key, remoteAddr)) {
