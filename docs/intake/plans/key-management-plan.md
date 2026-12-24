@@ -386,6 +386,8 @@ For services and `@Unscoped` handlers:
 | | `GET /projects/{projectId}/terms` | `@Access(PROJECT, projectId, READ)` |
 | `ProjectWordController` | `GET /projects/{projectId}/words` | `@Access(PROJECT, projectId, READ)` |
 | | `PUT`, `DELETE /projects/{projectId}/words/{word}` | `@Access(PROJECT, projectId, WRITE)` |
+| `BaselineController` | `GET /projects/{projectId}/baseline` | `@Access(PROJECT, projectId, READ)` |
+| | `POST`, `DELETE /projects/{projectId}/baseline` | `@Access(PROJECT, projectId, WRITE)` |
 | `TableClassificationController` | `GET /documents/{documentId}/table-classification` | `@Access(DOCUMENT, documentId, READ)` |
 | | `GET /projects/{projectId}/table-classification` | `@Access(PROJECT, projectId, READ)` |
 | `QuestionPreviewController` | `GET`, `POST /chunks/{chunkId}/question-preview` | `@Access(CHUNK, chunkId, READ)`: a `profileId` goes through `requireVisible` |
@@ -514,6 +516,7 @@ Scope, level, expiry and project can't be changed after creation. A key with dif
 | `SpacingDecisionAccessTest` (`@WebMvcTest`) | A project's spacing decisions and word candidates with every kind of key; deciding, reviewing and deleting need WRITE (403 for READ keys); 404 for a sibling project's and another customer's |
 | `GarbledWordAccessTest` (`@WebMvcTest`) | A run's garbled words and a project's ranked documents with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's |
 | `TermAccessTest` (`@WebMvcTest`) | A run's terms and a project's glossary with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's |
+| `BaselineAccessTest` (`@WebMvcTest`) | A project's baselines with every kind of key: status needs READ, building and deleting WRITE, 404 for a sibling project's and another customer's; an unknown level is 400 and a running build 409 |
 | `SearchBodyAccessTest` (`@WebMvcTest`) | One foreign or sibling project id in a search or an evaluation set refuses the request before the search service is called; a null id is 400; an empty list is left to `SearchService.query` |
 | `FeedbackUploadAccessTest` | The sideload check: a bundle for another customer's project or a sibling project is 404 and a `READ` key 403, with nothing stored and the spooled file removed |
 | `SchemaScopeTest` | `gata_api_keys` and `gata_api_key_events` carry `customer_id`, so they pass as tenant tables (tenancy readiness, R1) |

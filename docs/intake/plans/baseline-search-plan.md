@@ -124,17 +124,23 @@ Comments on every table and column, the dimension trigger on `gata_baseline_embe
 
 - `SimpleChunker` (pure): `ContentList` → `List<BaselineDraft>`, section 3. Unit tested on content lists built in the test.
 - `StructureBaseline` (pure): step 400's `Chunker` with `ChunkSources.NONE`, mapping `ChunkDraft` to `BaselineDraft`. `ReviewedRepairInputs` and `ReviewerDecisionRepository` give the structure its inputs.
-- `BaselineBuildService`: for each active run of the project and each requested level whose build is missing or stale (another builder version, settings, profile version or space), build the structure (which also gives SIMPLE its page labels) and the drafts, run the space's canary check as step 700 does, embed in batches through `EmbeddingService` with the space's document template, and replace the run's rows of that level and its build row in one transaction. A vector of the same `embed_sha256` already stored for the document's baselines is copied rather than embedded: the two levels share many identical texts.
-- One build per project at a time: `pg_try_advisory_lock` on the project id, held by the build; a second request while one runs is 409. Runs on a virtual thread; the request returns 202.
-- Runs with no content list (an uploaded image) get no baseline chunks and are named in the status.
+- `BaselineIndexer`: a run's structure, built once for both levels (SIMPLE takes its page labels from it), and each level's drafts with their `BaselineRecipe` (builder version and settings).
+- `BaselineBuildService`: finds the levels of the project's active runs that are missing or stale, runs the ACTIVE space's canary check (recorded with context `BACKFILL`), then builds them one by one: embeds the texts through `EmbeddingService` with the space's document template, and replaces the run's rows of that level and its build row in one transaction. A vector of the same `embed_sha256` already stored for the document's baselines is copied rather than embedded, and a text that repeats is embedded once.
+- **Stale:** built with another builder version, other settings, another profile version or in another space than the ACTIVE one, or before the run last finished. The last rule covers refreshes, which keep the run's id but can change its text or profile. Rebuilding unchanged text calls no model.
+- **Embedding space:** always the ACTIVE one, which must be the configured model's (409 otherwise).
+- One build per project at a time, across instances: `BaselineLock`, a Postgres advisory lock held on a connection of its own for the length of the build. A second build or a delete while one runs is 409. The build runs on a virtual thread; the request returns 202.
+- **Problems:** a run or level that cannot be built is reported and the others go on. An embedding server that goes down, or a shutdown, stops the build; what is stored stays, and the next request builds the rest. A run refreshed during its build is not stored.
+- Uploaded images and runs being refreshed get no baseline and are named in the status with the reason.
 
 Endpoints (project `WRITE` to build or delete, `READ` for status):
 
 ```
 POST   /api/v1/projects/{projectId}/baseline?levels=SIMPLE,STRUCTURE    202 {"runs": 15, "toBuild": {"SIMPLE": 15, "STRUCTURE": 15}}
-GET    /api/v1/projects/{projectId}/baseline                            per run and level: built_at, chunks, version, space, stale; building now or not
-DELETE /api/v1/projects/{projectId}/baseline?levels=                    204, removes the project's rows of those levels (all when absent)
+GET    /api/v1/projects/{projectId}/baseline                            building or not, the last build's progress and problems, and per run and level: builtAt, chunks, version, settings, space, stale and why
+DELETE /api/v1/projects/{projectId}/baseline?levels=SIMPLE              204, removes the project's rows of those levels
 ```
+
+`levels` left out means every level; an empty `levels=` is 400. The last build's progress and problems are kept in memory by the instance that ran it; what is built comes from the database.
 
 Configuration:
 
@@ -144,8 +150,9 @@ gata:
     simple:
       target-tokens: 400      # header included; lowered to the embedding model's budget
       overlap-tokens: 60      # 15% of the target
-    embed-batch-size: 32
 ```
+
+Texts per embedding request: `gata.llm.embedding.batch-size`, as for step 700.
 
 ## 7. Search and evaluation
 
@@ -176,14 +183,27 @@ Each stage builds, passes its tests, and leaves the pipeline working.
 | `ReviewedRepairInputs`, `ReviewerDecisionRepository` | Step 400's repair inputs without the chat model's decisions |
 | `SimpleChunkerTest`, `StructureBaselineTest`, `ReviewedRepairInputsTest`, `BaselineMigrationTest` | The rules of sections 3 to 5 |
 
-- New files only; nothing calls the builders until stage 2.
+- New files only.
 - Checked here: compiled on Java 21 with stand-ins for Spring, JUnit, the content-list types and `Chunker`; `SimpleChunkerTest` and `StructureBaselineTest` pass against those stand-ins; the migration run twice on Postgres 16 with a stand-in for `vector`, its checks, triggers, cascades and the reviewer queries exercised. Not run here: Maven, Spring, Java 25, pgvector, the real `Chunker`.
 - Done when `mvn test -pl gata-intake -am` passes and startup logs the coded values matching their checks.
 
-### Stage 2: building
+### Stage 2: building (built; build and tests on Windows pending)
 
-- `BaselineBuildService`, `BaselineRepository` (JdbcClient), `BaselineController`, the advisory lock. `ChunkingStepHandler.documentLine` and its token budget become usable from the baseline package.
-- Tests: a run is rebuilt when its builder version, settings, profile version or space change and skipped otherwise; SIMPLE page labels equal the structure's; vectors reused by hash across levels; a second build while one runs is 409; a run without a content list is reported, not failed.
+| File (package `net.peaxy.gata.intake.baseline` unless named) | Content |
+|---|---|
+| `BaselineController`, `BaselineException`, `BaselineExceptionHandler` | The three endpoints and their problem details |
+| `BaselineBuildService`, `BaselineStatus` | What to build, the build itself, status and report |
+| `BaselineIndexer`, `BaselineRecipe` | A run's drafts per level, and what they were made with |
+| `BaselineRepository`, `BaselineRun`, `BaselineBuild` | Active runs, stored builds, replacing a level; when a build is stale |
+| `BaselineLock` | One build per project |
+| `chunking.DocumentLine` | Step 400's document line for other packages |
+| `BaselineBuildTest`, `BaselineBuildServiceTest`, `BaselineIndexerTest` | Staleness, reuse, batching, problems, refusals; SIMPLE's page labels are the structure's |
+| `BaselineRepositoryTest` (tag `integration`) | The SQL and the lock against the stack |
+| `security.web.BaselineAccessTest` | Every kind of key, `levels`, the 409 |
+
+- New files only; no migration.
+- Checked here: compiled on Java 21 with stand-ins; `BaselineBuildTest`, `BaselineBuildServiceTest` and `BaselineIndexerTest` pass against them; the repository's statements and the lock run on Postgres 16 with a stand-in for `vector` (replacing a level of 3,000 chunks at 1,024 dimensions takes about 2 s). Not run here: Maven, Spring, Java 25, pgvector, `BaselineRepositoryTest`, `BaselineAccessTest`.
+- Done when `mvn test -pl gata-intake -am` and, against the stack, `BaselineRepositoryTest` pass, and a build of the Peterbilt Trucks project finishes without problems.
 
 ### Stage 3: search
 
@@ -208,7 +228,7 @@ Each stage builds, passes its tests, and leaves the pipeline working.
 
 - On the Peterbilt Trucks project (15 documents): `POST /projects/{id}/baseline` builds both levels for every MinerU run, the status shows chunks, version and space per run and level, and a second build changes nothing.
 - The hand-written evaluation set with `baselines: [SIMPLE, STRUCTURE]` reports L0 to L4 over the same comparable questions, with each question's first relevant rank at every level.
-- Re-ingesting a document makes its old baselines stale (its run is no longer active) until the next build.
+- Re-ingesting a document leaves its new run without baselines, and refreshing a run makes its baselines stale, until the next build.
 
 ## 10. Decisions
 
