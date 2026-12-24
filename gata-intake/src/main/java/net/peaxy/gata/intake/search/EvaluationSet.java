@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.core.search.SearchMode;
+import net.peaxy.gata.intake.baseline.BaselineLevel;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -15,6 +16,7 @@ import java.util.UUID;
  * questionWeights: [0, 0.8, 0.9, 1.0] # default gata.search.question-weight; 0 is content only
  * maxQuestions: [5, 10]              # default 20 (every stored question)
  * excludeOwnQuestion: true           # default false; see below
+ * baselines: [SIMPLE, STRUCTURE]     # default none; see below
  * questions:
  *   - id: torque-1
  *     group: pdf                 # optional: scores are also reported per group
@@ -43,16 +45,30 @@ import java.util.UUID;
  * questions still count. Content and keyword lists are not affected. A project's stored evaluation
  * set (the release baseline) never uses it, because GATA-CHAT cannot hold questions out of its own
  * retrieval and its scores are compared with that baseline.
+ * <p>
+ * {@code baselines} adds the named baseline indexes, each searched in every mode of the set with the
+ * same query vectors, and a summary of all indexes over the questions that every one of them can be
+ * graded on. SIMPLE has no sections, so with SIMPLE in the set that summary grades no index by
+ * sections, and a question that can only be graded by them is left out of it. A stored evaluation set
+ * never uses it either: baselines are not released.
  */
 public record EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
                             @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
-                            @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion) {
+                            @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion,
+                            @Nullable List<BaselineLevel> baselines) {
 
-    /** A set without the holdout, as the release's stored set and most hand-written sets are. */
+    /** A set without the holdout and baselines, as the release's stored set and most hand-written sets are. */
     public EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
                          @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
                          @Nullable List<Question> questions) {
-        this(projects, k, modes, questionWeights, maxQuestions, questions, null);
+        this(projects, k, modes, questionWeights, maxQuestions, questions, null, null);
+    }
+
+    /** A set of the live index alone. */
+    public EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
+                         @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
+                         @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion) {
+        this(projects, k, modes, questionWeights, maxQuestions, questions, excludeOwnQuestion, null);
     }
 
     /** Whether each question's own stored text is left out of its question search; absent is false. */
@@ -84,6 +100,17 @@ public record EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, 
         /** Something a chunk can be checked against; documents alone count, as "any chunk of these". */
         public boolean isEmpty() {
             return pages.isEmpty() && sections.isEmpty() && contains.isEmpty() && documents.isEmpty();
+        }
+
+        /**
+         * The same expectation for an index without sections, or null when sections are all that
+         * locates the answer: without them, documents alone would accept any chunk of the document.
+         */
+        @Nullable Expect withoutSections() {
+            if (sections.isEmpty()) {
+                return this;
+            }
+            return pages.isEmpty() && contains.isEmpty() ? null : new Expect(pages, List.of(), contains, documents);
         }
 
         private static List<String> clean(@Nullable List<String> values) {

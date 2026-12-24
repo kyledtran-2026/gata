@@ -3,7 +3,9 @@ package net.peaxy.gata.intake.search;
 import net.peaxy.gata.core.search.Rrf;
 import net.peaxy.gata.core.search.SearchMode;
 import net.peaxy.gata.core.util.Hashes;
+import net.peaxy.gata.intake.baseline.BaselineLevel;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.ChunkDetail;
+import net.peaxy.gata.intake.search.EvaluationSet.Expect;
 import net.peaxy.gata.intake.search.EvaluationSet.Question;
 import net.peaxy.gata.intake.search.SearchService.ProjectInstruction;
 import net.peaxy.gata.intake.search.SearchService.SpaceInfo;
@@ -14,6 +16,8 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,9 +45,16 @@ import java.util.UUID;
  * With {@code excludeOwnQuestion}, each question's question lists leave out stored questions with
  * its exact text ({@link #holdout}); see {@link EvaluationSet}.
  * <p>
+ * <b>Baselines.</b> Each level in {@code baselines} adds one setting per mode, read with the same
+ * query vectors at the same depth. {@code summary} and {@code groups} stay the live index's, over
+ * every question. Indexes are compared in {@code comparableSummary}: every setting over the same
+ * questions, graded by the same expectation ({@link #comparable}). Grading the live index by
+ * sections there, which SIMPLE does not have, would count an advantage of the grading as one of
+ * retrieval.
+ * <p>
  * The report carries what the numbers depend on (space fingerprint, instruction hashes, chunker
- * versions, k, fusion constant, the grid, the holdout), so two reports can be compared knowing what
- * changed between them.
+ * versions, k, fusion constant, the grid, the holdout, the documents a baseline lacks), so two
+ * reports can be compared knowing what changed between them.
  */
 @Service
 public class EvaluationService {
@@ -60,21 +71,28 @@ public class EvaluationService {
     /**
      * One point of the grid.
      *
-     * @param name           "HYBRID w0.9 q10", "VECTOR w0", "KEYWORD": the key of the report's maps
+     * @param name           "HYBRID w0.9 q10", "VECTOR w0", "KEYWORD", "SIMPLE VECTOR": the key of the
+     *                       report's maps
      * @param questionWeight 0 when questions are not searched
      * @param maxQuestions   questions per chunk searched; 0 when questions are not searched
+     * @param baseline       the baseline searched; null for the live index
      */
-    public record Setting(String name, SearchMode mode, double questionWeight, int maxQuestions) {
+    public record Setting(String name, SearchMode mode, double questionWeight, int maxQuestions,
+                          @Nullable BaselineLevel baseline) {
 
         static Setting of(SearchMode mode, double weight, int count) {
             if (mode == SearchMode.KEYWORD) {
-                return new Setting("KEYWORD", mode, 0, 0);
+                return new Setting("KEYWORD", mode, 0, 0, null);
             }
             if (weight == 0) {
-                return new Setting(mode + " w0", mode, 0, 0);
+                return new Setting(mode + " w0", mode, 0, 0, null);
             }
             return new Setting(mode + " w" + BigDecimal.valueOf(weight).stripTrailingZeros().toPlainString()
-                    + " q" + count, mode, weight, count);
+                    + " q" + count, mode, weight, count, null);
+        }
+
+        static Setting of(BaselineLevel baseline, SearchMode mode) {
+            return new Setting(baseline + " " + mode, mode, 0, 0, baseline);
         }
 
         boolean searchesQuestions() {
@@ -84,10 +102,13 @@ public class EvaluationService {
 
     /**
      * @param excludeOwnQuestion whether each question's own stored text was left out of its question lists
+     * @param baselineGaps       per baseline in the report, the documents it lacks or holds out of date;
+     *                           each lowers that baseline's scores for a reason that is not retrieval
      */
     public record Context(List<UUID> projects, int k, int rrfK, List<Double> questionWeights,
                           List<Integer> maxQuestions, @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
-                          List<String> chunkerVersions, boolean excludeOwnQuestion) {
+                          List<String> chunkerVersions, boolean excludeOwnQuestion,
+                          Map<BaselineLevel, List<BaselineSearch.Gap>> baselineGaps) {
     }
 
     public record SettingSummary(Setting setting, ModeSummary scores) {
@@ -113,20 +134,28 @@ public class EvaluationService {
     }
 
     /**
-     * @param group         the question's group; null when it has none
-     * @param firstRelevant per setting name, rank of the first relevant chunk; 0 when none in the top k
-     * @param top           per setting name, the first results
+     * @param group          the question's group; null when it has none
+     * @param firstRelevant  per setting name, rank of the first relevant chunk; 0 when none in the top k
+     * @param comparableRank the same, graded as {@code comparableSummary} grades it; empty when the question
+     *                       is not comparable or the report has no baselines
+     * @param top            per setting name, the first results
      */
     public record QuestionReport(String id, String question, @Nullable String group,
-                                 Map<String, Integer> firstRelevant, Map<String, List<ShownHit>> top) {
+                                 Map<String, Integer> firstRelevant, Map<String, Integer> comparableRank,
+                                 Map<String, List<ShownHit>> top) {
     }
 
     /**
-     * @param summary every setting over every question
-     * @param groups  the same per group; empty when no question has a group
+     * @param summary           every setting of the live index over every question
+     * @param groups            the same per group; empty when no question has a group
+     * @param comparable        ids of the questions every index in the report can be graded on; empty
+     *                          without baselines, as are the next two
+     * @param notComparable     ids of the others
+     * @param comparableSummary every setting, the baselines' first, over the comparable questions
      */
     public record EvaluationReport(Context context, List<SettingSummary> summary, List<GroupSummary> groups,
-                                   List<QuestionReport> questions, long tookMs) {
+                                   List<QuestionReport> questions, long tookMs, List<String> comparable,
+                                   List<String> notComparable, List<SettingSummary> comparableSummary) {
     }
 
     private final SearchService search;
@@ -162,18 +191,30 @@ public class EvaluationService {
         int k = base.limit();
         List<Double> weights = weights(set.questionWeights(), base.questionWeight());
         List<Integer> counts = counts(set.maxQuestions());
-        List<Setting> settings = settings(modes, weights, counts);
+        List<Setting> live = settings(modes, weights, counts);
+        List<BaselineLevel> levels = levels(set.baselines());
+        List<Setting> settings = new ArrayList<>(baselineSettings(levels, modes));
+        settings.addAll(live);
         Set<Integer> questionCounts = new TreeSet<>();
-        settings.stream().filter(Setting::searchesQuestions).forEach(s -> questionCounts.add(s.maxQuestions()));
+        live.stream().filter(Setting::searchesQuestions).forEach(s -> questionCounts.add(s.maxQuestions()));
         // VECTOR alone needs no keyword list and KEYWORD alone needs no embedding.
         SearchMode retrieveMode = modes.contains(SearchMode.HYBRID)
                 || modes.contains(SearchMode.VECTOR) && modes.contains(SearchMode.KEYWORD) ? SearchMode.HYBRID
                 : modes.getFirst();
         int candidates = search.candidates(SearchMode.HYBRID, 0, k);
         boolean holdout = set.holdsOutOwnQuestion();
+        // Before the first question, so a baseline that is not built is refused without work.
+        Map<BaselineLevel, List<BaselineSearch.Gap>> gaps = levels.isEmpty() ? Map.of()
+                : search.baselineGaps(base.projectIds(), levels, retrieveMode);
 
         Map<String, List<Integer>> ranks = new LinkedHashMap<>();
-        settings.forEach(s -> ranks.put(s.name(), new ArrayList<>()));
+        Map<String, List<Integer>> comparableRanks = new LinkedHashMap<>();
+        settings.forEach(s -> {
+            ranks.put(s.name(), new ArrayList<>());
+            comparableRanks.put(s.name(), new ArrayList<>());
+        });
+        List<String> comparable = new ArrayList<>();
+        List<String> notComparable = new ArrayList<>();
         List<QuestionReport> reports = new ArrayList<>();
         SearchService.Retrievals last = null;
         for (Question q : questions) {
@@ -181,18 +222,34 @@ public class EvaluationService {
             SearchService.Retrievals retrievals = search.retrieveAll(text, base.projectIds(), retrieveMode,
                     candidates, questionCounts, holdout ? holdout(text) : null);
             last = retrievals;
+            Map<BaselineLevel, SearchService.Retrieval> baselines = new EnumMap<>(BaselineLevel.class);
+            for (BaselineLevel level : levels) {
+                baselines.put(level, search.retrieveBaseline(text, base.projectIds(), retrieveMode, candidates, level,
+                        retrievals.query()));
+            }
             Map<Setting, List<Rrf.Fused>> ranked = new LinkedHashMap<>();
             Map<Setting, Map<UUID, String>> matched = new LinkedHashMap<>();
             Set<UUID> ids = new HashSet<>();
+            Set<UUID> baselineIds = new HashSet<>();
             for (Setting s : settings) {
-                SearchService.Retrieval retrieval = retrievals.forMax(s.maxQuestions());
+                SearchService.Retrieval retrieval = s.baseline() == null ? retrievals.forMax(s.maxQuestions())
+                        : baselines.get(s.baseline());
                 List<Rrf.Fused> list = SearchService.rank(s.mode(), retrieval, k, search.rrfK(), s.questionWeight());
                 ranked.put(s, list);
                 matched.put(s, SearchService.matchedQuestions(retrieval));
-                list.forEach(f -> ids.add(f.chunkId()));
+                Set<UUID> into = s.baseline() == null ? ids : baselineIds;
+                list.forEach(f -> into.add(f.chunkId()));
             }
-            Map<UUID, ChunkDetail> details = repository.details(ids);
+            Map<UUID, ChunkDetail> details = new HashMap<>(repository.details(ids));
+            if (!baselineIds.isEmpty()) {
+                details.putAll(search.baselineDetails(baselineIds));
+            }
+            Expect common = levels.isEmpty() ? null : comparable(q.expect(), levels);
+            if (!levels.isEmpty()) {
+                (common == null ? notComparable : comparable).add(q.id());
+            }
             Map<String, Integer> first = new LinkedHashMap<>();
+            Map<String, Integer> firstComparable = new LinkedHashMap<>();
             Map<String, List<ShownHit>> top = new LinkedHashMap<>();
             for (Setting s : settings) {
                 List<Rrf.Fused> list = ranked.get(s).stream().filter(f -> details.containsKey(f.chunkId())).toList();
@@ -200,6 +257,11 @@ public class EvaluationService {
                 int rank = Relevance.firstRelevant(chunks, q.expect());
                 first.put(s.name(), rank);
                 ranks.get(s.name()).add(rank);
+                if (common != null) {
+                    int commonRank = Relevance.firstRelevant(chunks, common);
+                    firstComparable.put(s.name(), commonRank);
+                    comparableRanks.get(s.name()).add(commonRank);
+                }
                 List<ShownHit> shown = new ArrayList<>();
                 for (int i = 0; i < Math.min(TOP_SHOWN, chunks.size()); i++) {
                     ChunkDetail d = chunks.get(i);
@@ -209,17 +271,29 @@ public class EvaluationService {
                 }
                 top.put(s.name(), shown);
             }
-            reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, top));
+            reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, firstComparable, top));
         }
-        List<SettingSummary> summary = settings.stream()
-                .map(s -> new SettingSummary(s, Relevance.summarize(ranks.get(s.name()), k))).toList();
         SearchService.Retrieval lastBase = last == null ? null : last.base();
         Context context = new Context(base.projectIds(), k, search.rrfK(), weights, counts,
                 lastBase == null || lastBase.space() == null ? null : SpaceInfo.of(lastBase.space()),
                 lastBase == null ? List.of() : lastBase.instructions(), repository.chunkerVersions(base.projectIds()),
-                holdout);
-        return new EvaluationReport(context, summary, groups(questions, settings, ranks, k), reports,
-                (System.nanoTime() - start) / 1_000_000);
+                holdout, gaps);
+        return new EvaluationReport(context, summarize(live, ranks, k), groups(questions, live, ranks, k), reports,
+                (System.nanoTime() - start) / 1_000_000, comparable, notComparable,
+                levels.isEmpty() ? List.of() : summarize(settings, comparableRanks, k));
+    }
+
+    private static List<SettingSummary> summarize(List<Setting> settings, Map<String, List<Integer>> ranks, int k) {
+        return settings.stream().map(s -> new SettingSummary(s, Relevance.summarize(ranks.get(s.name()), k))).toList();
+    }
+
+    /**
+     * The expectation every index of the report is graded by, or null when one of them cannot be.
+     * SIMPLE chunks have no section path, so with SIMPLE nothing is graded by sections; STRUCTURE has
+     * all that the live index has.
+     */
+    static @Nullable Expect comparable(Expect expect, List<BaselineLevel> levels) {
+        return levels.contains(BaselineLevel.SIMPLE) ? expect.withoutSections() : expect;
     }
 
     /**
@@ -283,6 +357,22 @@ public class EvaluationService {
             }
         }
         return List.copyOf(settings);
+    }
+
+    /** Each level in each mode; weights and counts do not apply, since a baseline has no questions. */
+    static List<Setting> baselineSettings(List<BaselineLevel> levels, List<SearchMode> modes) {
+        return levels.stream().flatMap(level -> modes.stream().map(mode -> Setting.of(level, mode))).toList();
+    }
+
+    /** The set's baselines, duplicates dropped; none when absent. */
+    static List<BaselineLevel> levels(@Nullable List<BaselineLevel> given) {
+        if (given == null) {
+            return List.of();
+        }
+        if (given.stream().anyMatch(Objects::isNull)) {
+            throw new SearchException.Invalid("baselines must not contain an empty value");
+        }
+        return List.copyOf(new LinkedHashSet<>(given));
     }
 
     /** The set's weights, each 0 to 1, duplicates dropped; the configured weight when none are given. */

@@ -100,11 +100,18 @@ public class SearchService {
      *
      * @param base      content and keyword lists, with no questions
      * @param questions question list by maxQuestions
+     * @param query     the vectors the lists were read with, to read a baseline with the same ones; null
+     *                  when nothing was embedded
      */
-    record Retrievals(Retrieval base, Map<Integer, List<QuestionHit>> questions) {
+    record Retrievals(Retrieval base, Map<Integer, List<QuestionHit>> questions, @Nullable QueryVectors query) {
 
         Retrievals {
             questions = Map.copyOf(questions);
+        }
+
+        /** Lists read without a vector. */
+        Retrievals(Retrieval base, Map<Integer, List<QuestionHit>> questions) {
+            this(base, questions, null);
         }
 
         /** The retrieval with the question list of this count; empty when it was not searched. */
@@ -285,7 +292,34 @@ public class SearchService {
                 Ranking.closest(rows, QuestionHit::chunkId, QuestionHit::distance, candidates)));
         Retrieval base = new Retrieval(space, query.instructions(), codes,
                 Ranking.closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword);
-        return new Retrievals(base, merged);
+        return new Retrievals(base, merged, query);
+    }
+
+    /**
+     * Each level's documents without a current baseline, in the order of {@code levels}. Checks what
+     * {@link #retrieveBaseline} needs, so an evaluation that cannot run fails before its first question.
+     *
+     * @throws SearchException.NotBuilt when a project has nothing of a level to search
+     */
+    Map<BaselineLevel, List<BaselineSearch.Gap>> baselineGaps(List<UUID> projects, Collection<BaselineLevel> levels,
+                                                              SearchMode mode) {
+        if (mode != SearchMode.KEYWORD) {
+            servedActiveSpace();
+        }
+        Map<BaselineLevel, List<BaselineSearch.Gap>> gaps = new LinkedHashMap<>();
+        levels.forEach(level -> gaps.put(level, baselines.gaps(projects, level, mode)));
+        return gaps;
+    }
+
+    /** A baseline's lists for a query already embedded: {@code query} is {@link Retrievals#query()}. */
+    Retrieval retrieveBaseline(String text, List<UUID> projects, SearchMode mode, int candidates, BaselineLevel level,
+                               @Nullable QueryVectors query) {
+        return baselines.retrieve(text, projects, mode, candidates, level, query);
+    }
+
+    /** Details of baseline chunks, of any level; ids of the live index are absent. */
+    Map<UUID, ChunkDetail> baselineDetails(Collection<UUID> chunkIds) {
+        return baselines.details(chunkIds);
     }
 
     /** Embeds the query once per distinct instruction among the projects. */
