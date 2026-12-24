@@ -31,7 +31,8 @@ class CustomerServiceSingleCustomerTest {
 
     private CustomerService service(boolean singleCustomer) {
         return new CustomerService(customers, mock(ProjectRepository.class), mock(TenantMetaWriter.class),
-                mock(AccessGuard.class), new TenancyProperties(singleCustomer), mock(TenantKeyRevoker.class));
+                mock(AccessGuard.class), new TenancyProperties(singleCustomer), mock(TenantKeyRevoker.class),
+                mock(TenantEventRepository.class));
     }
 
     private static TenantRequests.Create request(String name) {

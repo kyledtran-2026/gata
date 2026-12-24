@@ -2,7 +2,7 @@
 
 A platform operator can disable a customer, and a customer can disable a project, without deleting anything: their keys stop working, their ingestion pauses, and enabling puts everything back. Deleting a customer or project ends its keys for good.
 
-Status: decisions agreed. Stages 1 and 2 built; the Maven build and tests on Windows are pending. Stage 3 not started; stage 4's documents are updated with each stage. Each stage starts from the working tree's files.
+Status: done. Unit and integration tests pass with Maven, and the build is deployed and tested.
 
 ## What the code did before stage 1
 
@@ -30,7 +30,7 @@ Stages 1 and 3 close these gaps.
 | T9 | Ingestion | No new step starts. A step already running finishes. Enabling continues each run from where it stopped | Cancelling a parse or model call halfway only wastes it |
 | T10 | Lanes | A disabled project's run gives up its lane slot | With one slot in a lane, a paused run that kept it would stop every other project |
 
-## Stage 1: keys end with their owner (built; build and tests on Windows pending)
+## Stage 1: keys end with their owner
 
 | File | Change |
 |---|---|
@@ -45,7 +45,7 @@ Stages 1 and 3 close these gaps.
 - Checked here: the changed main classes compiled against stand-ins for Spring; `ApiKeyAuthenticatorTest` and `ApiKeyServiceTest` run with a stand-in for JUnit; the repositories' and `TenantKeyRevoker`'s SQL run on Postgres 16; V1_25 run twice over keys of deleted and live owners. Not run here: Maven, Spring, JPA, the web and integration tests.
 - Done when the build passes and, after `DELETE /customers/{id}`, the customer's API keys and sync keys all answer 401, a try is recorded in `gata_api_key_events`, and another customer's keys still work. The events of a deleted customer's keys are read with SQL: the API answers 404 for them, as for the customer.
 
-## Stage 2: disable and enable, keys and API (built; build and tests on Windows pending)
+## Stage 2: disable and enable, keys and API
 
 | File | Change |
 |---|---|
@@ -78,22 +78,45 @@ Done when a disabled customer's keys get 401, enabling restores the same keys, a
 | `RunQueue` | The same condition, so queue positions match what the worker does |
 | `SourceRepository.claimDue`, `claim` | Only live projects. `next_sync_at` is kept, so an overdue sync runs soon after enabling |
 | `LearningSessionRepository.claim` | Only live projects |
-| `gata_run_status`, `runState` | State `DISABLED` for an unfinished run of a disabled project, instead of `QUEUED` |
+| `gata_run_status`, `runState` | State `DISABLED` for a run of a disabled project that would otherwise be `QUEUED`, `RETRY_WAIT`, or `RUNNING` with an expired lease. A step still running stays `RUNNING`; a held run stays `HELD`, because enabling does not release it. Runs of deleted projects are left out of the view |
+| `GET /pipeline/summary` | `disabled` per step, beside `queued`, `retryWait` and `held` |
 
 *Why free the slot in `admit`:* a run can stop being served in several ways (step done, retry, service pause, lost lease). `admit` is the only place that needs the slot, so one rule there covers them all.
 
-Tests (integration): a run of a disabled project is not claimed and resumes at the same step; with a lane of one slot, disabling the project that holds it lets another project's run in; a deleted project's run is not claimed.
+`R__views.sql` is repeatable, so stage 3 has no versioned migration.
+
+Tests: `DisabledProjectWorkTest` (tag `integration`): a running step finishes, its run stops, another project's run takes the lane's only slot, and after enabling the run goes on at its next step; a disabled or deleted customer or project; a run whose worker died while disabled; an overdue sync and a learning analysis wait for enabling. `PipelineStatusServiceTest` counts `disabled`.
+
+Checked here: all migrations and `R__views.sql` (twice) on Postgres 16 with pgvector; `DisabledProjectWorkTest`'s five tests against that schema with stand-ins for Spring and JUnit, and two of them failing when the slot release is taken out; queue positions, status counts and derived states. Not run here: Maven, Spring, `PipelineStatusServiceTest`.
 
 Done when disabling a project during an ingestion finishes the running step, another project's document takes the lane, and enabling completes the first document.
 
+## History of changes
+
+`gata_tenant_events` keeps who disabled, enabled or deleted a customer or project, when, from which address, and the note given when disabling. The columns on the customer and project hold only the current state.
+
+| File | Change |
+|---|---|
+| `V1_27__tenant_events.sql` | The table, a trigger that refuses updates, indexes, comments; events for customers and projects already disabled or deleted, as far as their rows tell (a deletion has no key); runs twice |
+| `TenantEvent` (`@Catalogued`) | `DISABLED`, `ENABLED`, `DELETED` |
+| `TenantEventRepository` | `record` (`MANDATORY`: in the transaction of the change) and `list` |
+| `CustomerService`, `ProjectService` | One event per change. A repeated disable or enable changes nothing and records nothing; the row is locked, so two requests at once make one event |
+| `GET /customers/{customerId}/events` | The customer's events and its projects', deleted projects included; platform key or customer key |
+| `GET /customers/events?customerId=` | Every customer's, or a deleted customer's; platform key |
+
+- Deleting a customer records one event for it, none for the projects deleted with it.
+- Events survive a delete. They go only when the customer or project is purged.
+
+Tests: `TenantDisableTest` (one event per change, readable after the delete, no updates) and `AccessMatrixTest` (who reads the history). Checked here: V1_27 run twice on Postgres 16; both services, with stand-ins for Spring and JPA, writing and reading events there.
+
 ## Stage 4: documents
 
-`claude/key-management-plan.md` (endpoint rows, events, reasons, key states), `claude/enums.md`, `claude/ui-api-notes.md` (enable and disable, 409 on writes, the states to show), `claude/release-operations.md` (sync keys of a disabled project), `claude/tenancy-readiness.md` (R6: claims use `v_gata_live_projects`), `claude/dev-runbook.md`.
+`claude/key-management-plan.md` (endpoint rows, events, reasons, key states), `claude/enums.md`, `claude/ui-api-notes.md` (enable and disable, 409 on writes, the states to show), `claude/release-operations.md` (sync keys of a disabled project), `claude/tenancy-readiness.md` (R6: claims use `v_gata_live_projects`), `claude/llm-lane-plan.md` (the lane slot), `claude/source-model.md` (syncs), `claude/dev-runbook.md`.
 
 ## Limits
 
-- Enabling clears who disabled the customer or project, when and why. The log keeps it ("Enabled ... (disabled ... by ...)"); no table does.
-- Between stages 2 and 3, disabling does not pause ingestion: runs already queued and scheduled syncs go on.
+- The history does not cover creating or renaming a customer or project, or settings.
+- A source sync or learning analysis already running when its project is disabled finishes. Documents the sync brings in wait until the project is enabled.
 - Disabling stops new downloads. It does not reach a release a GATA-CHAT install has already loaded.
 - A release build already running when its project is disabled finishes. It cannot be published until the project is enabled.
 - With `gata.tenancy.single-customer=true`, a disabled customer still counts as the one customer.

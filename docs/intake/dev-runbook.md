@@ -248,6 +248,24 @@ curl -s -H "$H" $GATA/api/v1/services/outages | jq -r '.services[] | [.service, 
 
 An upload of ten PDFs looks like this: `/pipeline/active` shows one run at 200; `/lanes` shows one run in `llm` and the parsed ones under `next`; `/runs/{runId}` of a parsed run shows `lane: "llm"` and its `queuePosition`. With the model server stopped, the log shows `CHAT paused` and `VISION paused` (one URL), `/services` shows both paused, the run in the lane waits at its step with `waitingFor: "CHAT"`, and MinerU keeps parsing. Started again, the run goes on within one probe interval, or at once after `POST /services/chat/resume`. In `/pipeline/runs` a waiting run is `RETRY_WAIT` until then, and its attempts show `PAUSED`.
 
+### Disabling a customer or project
+
+Disabling stops the keys and pauses ingestion without deleting anything; enabling continues every run from where it stopped. A customer needs a platform key, a project a customer `WRITE` key or a platform key.
+
+```bash
+curl -s -X POST -H "$H" -H "$J" -d '{"note":"Contract ended"}' $GATA/api/v1/projects/$PROJECT_ID/disable | jq '{state, disabledAt, disabledNote}'
+curl -s -X POST -H "$H" $GATA/api/v1/projects/$PROJECT_ID/enable | jq '{state}'
+# The same under /customers/$CUSTOMER_ID, for all of its projects
+
+# Who disabled, enabled or deleted what, and why. With a platform key, /customers/events lists all customers, ?customerId= a deleted one
+curl -s -H "$H" $GATA/api/v1/customers/$CUSTOMER_ID/events | jq -r '.[] | [.created, .event, (.project // "(customer)"), .actor, .remoteAddr, .note] | @tsv'
+
+# Runs that wait for enabling
+curl -s -H "$H" "$GATA/api/v1/pipeline/runs?state=DISABLED" | jq -r '.[] | [.project, .document, "\(.step) \(.stepCode)"] | @tsv'
+```
+
+The step running at that moment finishes, and its run gives up its lane slot at the next poll. Reads keep working; changes answer 409 `Project ... is disabled; enable it first`.
+
 ### Learning sessions and profile fit
 
 ```bash
@@ -421,7 +439,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "$P" $GATA/api/v1/projects/00000000-
 
 | Status | Meaning |
 |---|---|
-| 401 | No key, or an unknown, revoked, expired or wrong-address key. The answer is the same for all of them; the key's events say which |
+| 401 | No key, or an unknown, revoked, expired or wrong-address key, or one whose customer or project is disabled. The answer is the same for all of them; the key's events say which |
 | 403 | The key reaches the resource but may not do this: a `READ` key on a change, a project key on a customer operation, a stored key on a platform endpoint |
 | 404 | The resource does not exist, or belongs to another customer or project. The two answer the same |
 

@@ -1,6 +1,8 @@
 package net.peaxy.gata.intake.tenant;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
@@ -14,6 +16,14 @@ public interface ProjectRepository extends JpaRepository<Project, UUID> {
 
     @Query("select p from Project p where p.id = :id and p.deletedAt is null")
     Optional<Project> findActive(UUID id);
+
+    /**
+     * The project row locked until the transaction ends. Disabling, enabling and deleting take this
+     * lock, so two requests at once make one change and one event.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Project p where p.id = :id and p.deletedAt is null")
+    Optional<Project> lockActive(UUID id);
 
     @Query("select p from Project p where p.customerId = :customerId and p.deletedAt is null order by lower(p.name)")
     List<Project> findAllActive(UUID customerId);

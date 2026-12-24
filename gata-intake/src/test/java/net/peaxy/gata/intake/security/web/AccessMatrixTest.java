@@ -99,6 +99,12 @@ class AccessMatrixTest {
     }
 
     @Test
+    void theHistoryOfACustomerNeedsACustomerKeyAndThatOfAllAPlatformKey() throws Exception {
+        expect(HttpMethod.GET, CUSTOMER + "/events", row(200, 200, 200, 403, 403, 404));
+        expect(HttpMethod.GET, "/api/v1/customers/events", row(200, 403, 403, 403, 403, 403));
+    }
+
+    @Test
     void aDisabledProjectIsReadableAndChangesAre409() throws Exception {
         testKeys.disabledProjects.add(MANUALS);
         try {

@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.tenant;
 
 import net.peaxy.gata.intake.security.access.AccessGuard;
 import net.peaxy.gata.intake.tenant.TenantResponses.CustomerResponse;
+import net.peaxy.gata.intake.tenant.TenantResponses.TenantEventResponse;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,7 @@ import java.util.UUID;
 public class CustomerService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CustomerService.class);
+    private static final int MAX_EVENTS = 1000;
 
     private final CustomerRepository customers;
     private final ProjectRepository projects;
@@ -35,15 +37,18 @@ public class CustomerService {
     private final AccessGuard access;
     private final TenancyProperties tenancy;
     private final TenantKeyRevoker keys;
+    private final TenantEventRepository events;
 
     public CustomerService(CustomerRepository customers, ProjectRepository projects, TenantMetaWriter meta,
-                           AccessGuard access, TenancyProperties tenancy, TenantKeyRevoker keys) {
+                           AccessGuard access, TenancyProperties tenancy, TenantKeyRevoker keys,
+                           TenantEventRepository events) {
         this.customers = customers;
         this.projects = projects;
         this.meta = meta;
         this.access = access;
         this.tenancy = tenancy;
         this.keys = keys;
+        this.events = events;
         if (tenancy.singleCustomer()) {
             LOG.info("Single-customer guard on (gata.tenancy.single-customer): a second active customer is refused");
         }
@@ -102,7 +107,7 @@ public class CustomerService {
      * Soft deletes the customer and all its projects with the same timestamp, and revokes their API
      * keys and sync keys.
      *
-     * @param remoteAddr client address, recorded with the revocations
+     * @param remoteAddr client address, recorded with the event and the revocations
      */
     @Transactional
     public void delete(UUID customerId, @Nullable String remoteAddr) {
@@ -111,6 +116,7 @@ public class CustomerService {
         customer.softDelete(now);
         int deletedProjects = projects.softDeleteByCustomer(customerId, now);
         TenantKeyRevoker.Revoked revoked = keys.ofCustomer(customerId, remoteAddr);
+        events.record(TenantEvent.DELETED, customerId, null, access.caller().keyRef(), remoteAddr, null);
         LOG.info("Soft deleted customer {} and {} projects; revoked {} API keys and {} sync keys", customerId,
                 deletedProjects, revoked.apiKeys(), revoked.syncKeys());
     }
@@ -119,13 +125,16 @@ public class CustomerService {
      * Disables the customer: its keys and its projects' keys are refused, and nothing below it can be
      * changed. Its projects' own state is not touched, so one disabled on its own stays disabled when
      * the customer is enabled. Disabling a disabled customer changes nothing.
+     *
+     * @param remoteAddr client address, recorded with the event
      */
     @Transactional
-    public CustomerResponse disable(UUID customerId, @Nullable String note) {
-        Customer customer = active(customerId);
+    public CustomerResponse disable(UUID customerId, @Nullable String note, @Nullable String remoteAddr) {
+        Customer customer = lockActive(customerId);
         String by = access.caller().keyRef();
         if (customer.disable(Instant.now(), by, note)) {
             customers.flush();
+            events.record(TenantEvent.DISABLED, customerId, null, by, remoteAddr, customer.getDisabledNote());
             LOG.info("Disabled customer {} by {}", customerId, by);
         }
         return CustomerResponse.of(customer);
@@ -133,16 +142,29 @@ public class CustomerService {
 
     /** Enables the customer; the keys that worked before work again. */
     @Transactional
-    public CustomerResponse enable(UUID customerId) {
-        Customer customer = active(customerId);
-        String disabledBy = customer.getDisabledBy();
-        Instant disabledAt = customer.getDisabledAt();
+    public CustomerResponse enable(UUID customerId, @Nullable String remoteAddr) {
+        Customer customer = lockActive(customerId);
+        String by = access.caller().keyRef();
         if (customer.enable()) {
             customers.flush();
-            LOG.info("Enabled customer {} by {} (disabled {} by {})", customerId, access.caller().keyRef(), disabledAt,
-                    disabledBy);
+            events.record(TenantEvent.ENABLED, customerId, null, by, remoteAddr, null);
+            LOG.info("Enabled customer {} by {}", customerId, by);
         }
         return CustomerResponse.of(customer);
+    }
+
+    /**
+     * When the customer and its projects were disabled, enabled and deleted, by which key and why;
+     * newest first. The endpoint has checked who may read it.
+     *
+     * @param customerId null for every customer
+     */
+    @Transactional(readOnly = true)
+    public List<TenantEventResponse> events(@Nullable UUID customerId, int limit) {
+        if (limit < 1 || limit > MAX_EVENTS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "limit must be between 1 and " + MAX_EVENTS);
+        }
+        return events.list(customerId, limit);
     }
 
     // ---------------------------------------------------------------- shared with ProjectService
@@ -152,7 +174,7 @@ public class CustomerService {
         return customers.findActive(customerId).orElseThrow(() -> notFound(customerId));
     }
 
-    /** Like {@link #active} but locks the row; used before creating a project under the customer. */
+    /** Like {@link #active} but locks the row; used for changes that must not overlap. */
     Customer lockActive(UUID customerId) {
         return customers.lockActive(customerId).orElseThrow(() -> notFound(customerId));
     }

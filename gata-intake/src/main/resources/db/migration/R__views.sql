@@ -9,7 +9,7 @@
 
 DROP VIEW IF EXISTS gata_llm_failure_facts, gata_step_result_facts, gata_item_facts, gata_attempt_facts, gata_run_facts, gata_chunk_images,
     gata_chunk_reference_targets, gata_run_status, gata_step_progress, gata_run_times, gata_run_step_times,
-    v_gata_ingestion_details, v_gata_learning_sessions CASCADE;
+    v_gata_ingestion_details, v_gata_learning_sessions, v_gata_live_projects CASCADE;
 DROP FUNCTION IF EXISTS gata_error_signature(TEXT) CASCADE;
 
 -- ---------------------------------------------------------------------------
@@ -46,6 +46,30 @@ $fn$;
 
 COMMENT ON FUNCTION gata_error_signature(TEXT) IS
     'Error message with its variable parts (URLs, ids, quoted values, paths, hex, numbers) replaced by placeholders, so the same failure groups together. Keeps a 4xx/5xx HTTP status. First line only, at most 200 characters.';
+
+-- ---------------------------------------------------------------------------
+-- Live projects
+-- ---------------------------------------------------------------------------
+
+-- The one definition of which projects work is done for. Every claim (runs, lane admission, source
+-- syncs, learning analyses) reads it, so disabling or deleting a project or its customer stops all
+-- of them, and a new claim only has to use it too.
+CREATE VIEW v_gata_live_projects AS
+SELECT p.id AS project_id,
+       p.customer_id
+FROM gata_projects p
+JOIN gata_customers c ON c.id = p.customer_id
+WHERE p.deleted_at IS NULL
+  AND p.disabled_at IS NULL
+  AND c.deleted_at IS NULL
+  AND c.disabled_at IS NULL;
+
+COMMENT ON VIEW v_gata_live_projects IS
+    'Projects that work is done for: neither the project nor its customer is deleted or disabled. The worker, the source scheduler, and the learning job claim work only for these.';
+COMMENT ON COLUMN v_gata_live_projects.project_id IS
+    'Project.';
+COMMENT ON COLUMN v_gata_live_projects.customer_id IS
+    'Customer of the project.';
 
 -- ---------------------------------------------------------------------------
 -- Runs
@@ -297,6 +321,11 @@ COMMENT ON COLUMN gata_step_progress.since_last_item IS
 -- run's step, status, retry time, and hold, so it always agrees with what the worker will do next;
 -- nothing extra is stored. Intervals are cut to whole seconds for reading; gata_step_progress and
 -- gata_run_times keep the exact values.
+--
+-- A run of a disabled project is DISABLED wherever it would otherwise be claimed: queued, waiting to
+-- retry, or RUNNING with an expired lease (its worker stopped, and no other will take it over). A
+-- step still running stays RUNNING, and a held run stays HELD, because enabling does not release it.
+-- Runs of deleted projects are left out: no worker claims them, and nobody can open them.
 CREATE VIEW gata_run_status AS
 SELECT r.id                                                              AS run_id,
        p.id                                                              AS project_id,
@@ -310,11 +339,14 @@ SELECT r.id                                                              AS run_
                 AND g.gap_steps IS NOT NULL                              THEN 'COMPLETED_WITH_GAPS'
            WHEN r.step_status = 'DONE' AND r.current_step = gata_last_step() THEN 'COMPLETED'
            WHEN r.step_status = 'FAILED'                                 THEN 'FAILED'
-           WHEN r.step_status = 'RUNNING'                                THEN 'RUNNING'
-           WHEN r.step_status = 'PENDING' AND r.next_attempt_at > now()  THEN 'RETRY_WAIT'
+           WHEN r.step_status = 'RUNNING'
+                AND (lp.project_id IS NOT NULL OR r.lease_expires_at >= now())
+                                                                         THEN 'RUNNING'
            WHEN r.step_status = 'DONE' AND r.hold_after_step IS NOT NULL
                 AND r.steps[array_position(r.steps, r.current_step) + 1] > r.hold_after_step
                                                                          THEN 'HELD'
+           WHEN lp.project_id IS NULL                                    THEN 'DISABLED'
+           WHEN r.step_status = 'PENDING' AND r.next_attempt_at > now()  THEN 'RETRY_WAIT'
            ELSE 'QUEUED'
        END                                                               AS state,
        r.current_step                                                    AS step,
@@ -337,7 +369,7 @@ SELECT r.id                                                              AS run_
        date_trunc('second', t.waiting)                                   AS run_waiting,
        r.hold_after_step,
        r.refresh_mode,
-       CASE WHEN r.step_status = 'PENDING' AND r.next_attempt_at > now()
+       CASE WHEN r.step_status = 'PENDING' AND r.next_attempt_at > now() AND lp.project_id IS NOT NULL
             THEN date_trunc('second', r.next_attempt_at - now()) END     AS retry_in,
        r.error,
        r.created,
@@ -347,16 +379,20 @@ FROM gata_ingestion_runs r
 JOIN gata_document_versions v ON v.id = r.version_id
 JOIN gata_documents d ON d.id = v.document_id
 JOIN gata_projects p ON p.id = d.project_id
+JOIN gata_customers c ON c.id = p.customer_id
 JOIN gata_ingestion_steps s ON s.id = r.current_step
+LEFT JOIN v_gata_live_projects lp ON lp.project_id = p.id
 LEFT JOIN gata_step_progress sp ON sp.run_id = r.id AND sp.step = r.current_step
 LEFT JOIN gata_run_times t ON t.run_id = r.id
 LEFT JOIN LATERAL (SELECT array_agg(res.step ORDER BY res.step) AS gap_steps
                    FROM gata_run_step_results res
                    WHERE res.ingestion_run_id = r.id
-                     AND res.status IN ('PARTIAL', 'SKIPPED')) g ON true;
+                     AND res.status IN ('PARTIAL', 'SKIPPED')) g ON true
+WHERE p.deleted_at IS NULL
+  AND c.deleted_at IS NULL;
 
 COMMENT ON VIEW gata_run_status IS
-    'Where every run is in the ingestion process: its state, current step, item progress of a running model step, and times. One row per run.';
+    'Where every run is in the ingestion process: its state, current step, item progress of a running model step, and times. One row per run. Excludes runs of deleted customers and projects.';
 COMMENT ON COLUMN gata_run_status.run_id IS
     'Run.';
 COMMENT ON COLUMN gata_run_status.project_id IS
@@ -372,7 +408,7 @@ COMMENT ON COLUMN gata_run_status.version_no IS
 COMMENT ON COLUMN gata_run_status.run_no IS
     'Run number within the version.';
 COMMENT ON COLUMN gata_run_status.state IS
-    'RUNNING (a worker is on the step), QUEUED (waiting for a free worker slot for its next step, or put back by a refresh), RETRY_WAIT (a temporary failure; see retry_in and error), HELD (stopped at hold_after_step until released), FAILED (stopped until retriggered; see error), COMPLETED, or COMPLETED_WITH_GAPS (completed and searchable, with a PARTIAL or SKIPPED step result; see gap_steps).';
+    'RUNNING (a worker is on the step), QUEUED (waiting for a free worker slot for its next step, or put back by a refresh), RETRY_WAIT (a temporary failure; see retry_in and error), HELD (stopped at hold_after_step until released), DISABLED (its project or customer is disabled; goes on from the same step once enabled), FAILED (stopped until retriggered; see error), COMPLETED, or COMPLETED_WITH_GAPS (completed and searchable, with a PARTIAL or SKIPPED step result; see gap_steps).';
 COMMENT ON COLUMN gata_run_status.step IS
     'Current step id.';
 COMMENT ON COLUMN gata_run_status.step_code IS

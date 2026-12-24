@@ -181,7 +181,8 @@ public class SourceRepository {
 
     /**
      * Claims up to {@code limit} pulled sources whose next sync is due and that no live sync holds.
-     * SKIP LOCKED keeps instances from claiming the same source.
+     * SKIP LOCKED keeps instances from claiming the same source. Sources of a disabled or deleted
+     * project are left out and keep their next_sync_at, so an overdue sync runs soon after enabling.
      */
     public List<UUID> claimDue(int limit, String workerId, Duration lease) {
         return jdbc.sql("""
@@ -191,6 +192,7 @@ public class SourceRepository {
                             WHERE deleted_at IS NULL AND type <> 'UPLOAD'
                               AND next_sync_at IS NOT NULL AND next_sync_at <= now()
                               AND (locked_by IS NULL OR lease_expires_at < now())
+                              AND project_id IN (SELECT lp.project_id FROM v_gata_live_projects lp)
                             ORDER BY next_sync_at
                             LIMIT :limit
                             FOR UPDATE SKIP LOCKED
@@ -208,13 +210,14 @@ public class SourceRepository {
                 .list();
     }
 
-    /** Claims one source for an API sync. False when it is not a live pulled source, or a live sync holds it. */
+    /** Claims one source for an API sync. False when it is not a live pulled source of a live project, or a live sync holds it. */
     public boolean claim(UUID sourceId, String workerId, Duration lease) {
         return jdbc.sql("""
                         UPDATE gata_sources
                         SET locked_by = :workerId, lease_expires_at = now() + make_interval(secs => :leaseSeconds)
                         WHERE id = :id AND deleted_at IS NULL AND type <> 'UPLOAD'
                           AND (locked_by IS NULL OR lease_expires_at < now())
+                          AND project_id IN (SELECT lp.project_id FROM v_gata_live_projects lp)
                         """)
                 .param("id", sourceId)
                 .param("workerId", workerId)

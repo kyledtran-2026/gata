@@ -13,6 +13,19 @@ public final class TenantResponses {
     private TenantResponses() {
     }
 
+    /**
+     * One change to a customer or project, from gata_tenant_events.
+     *
+     * @param customer   the customer's name now
+     * @param projectId  null when the change was to the customer itself
+     * @param project    the project's name now; null as projectId
+     * @param actor      key id or {@code config[n]}; null for a deletion made before events were kept
+     * @param note       why it was disabled, when a reason was given
+     */
+    public record TenantEventResponse(UUID id, TenantEvent event, UUID customerId, String customer, UUID projectId,
+                                      String project, String actor, String remoteAddr, String note, Instant created) {
+    }
+
     /** {@code disabledAt} and {@code disabledNote} are null while the customer is enabled. */
     public record CustomerResponse(UUID id, String name, String objectName, String description,
                                    Map<String, Object> metadata, Instant created, Instant updated,

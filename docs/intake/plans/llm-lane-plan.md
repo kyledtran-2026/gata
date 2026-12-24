@@ -33,6 +33,7 @@ Step 700 (embedding) is outside the lane: the embedding server is a separate vLL
 | FAILED | no: `lane` is cleared |
 | held at `hold_after_step` | no: `lane` is cleared, and release means admission again |
 | refreshed (`POST /runs/{id}/refresh`) | no: `lane` is cleared, and reaching a lane step again means admission again |
+| its project or customer disabled or deleted | only while its step is still running: the next admission clears `lane`, and enabling means admission again |
 
 **Model-server limiter.** One fair semaphore per model server base URL, inside `LlmService`, so every chat and vision call waits in GATA rather than on the server. Chat and vision configured with the same URL share one semaphore.
 
@@ -93,7 +94,8 @@ Tests: `ModelServerLimiterTest`: one URL with or without a trailing slash is one
 - `WorkerProperties.lanes`: `Map<String, LaneSettings>` (`steps`, `capacity` default 1). `Lanes` (a component) turns it into `Lane`s and refuses a step in two lanes; it answers `all()`, `find(name)`, `laneOf(step)`, `allSteps()` and `unknownSteps(mapped)`.
 - `RunRepository`:
   - `claim(limit, workerId, lease, blockedSteps)` leaves out a run whose claim step is a lane step while `lane IS NULL`. `blockedSteps` are the steps without a free executor slot; stage 3 adds the steps of paused services.
-  - `admit(lane, limit, workerId, lease, blockedSteps)`, `@Transactional`: `pg_advisory_xact_lock(hashtextextended('gata.lane.<name>', 0))`, the lane's occupancy, then the claim of up to the free slots among runs with `lane IS NULL` whose claim step is a lane step, `ORDER BY created, id`, setting `lane` and `lane_entered_at`. Upload order decides; a retriggered or refreshed run, being older, goes before newer uploads.
+  - Both claim only runs of live projects (`v_gata_live_projects`).
+  - `admit(lane, limit, workerId, lease, blockedSteps)`, `@Transactional`: `pg_advisory_xact_lock(hashtextextended('gata.lane.<name>', 0))`, the slots of runs of projects that are not live given up, the lane's occupancy, then the claim of up to the free slots among runs with `lane IS NULL` whose claim step is a lane step, `ORDER BY created, id`, setting `lane` and `lane_entered_at`. Upload order decides; a retriggered or refreshed run, being older, goes before newer uploads.
   - `markDone` keeps the slot only when the run's next step is in its lane and the run is not stopping at its hold point there. `markFailed`, and so `failExhausted`, clear it. `markRetry` and `release` keep it, and so does an expired lease.
   - `clearUnknownLanes(names)`: at startup, the slots of lanes no longer configured are given up.
 - `RunRefreshRepository.request` clears the slot, so a run refreshed back to parsing does not keep the lane full while it parses.
@@ -141,7 +143,7 @@ Tests: `ModelServiceTest` (the step mapping, steps without a service, no step in
 
 **Run and project views:**
 
-- `RunQueue` (`@Repository`): the waiting runs are those with no slot whose `gata_claim_step` is a lane step, exactly the runs `admit` chooses from, in admission order (`created, id`). `annotate(RunStatus)`, `project(projectId)` and `lanes(limit)`.
+- `RunQueue` (`@Repository`): the waiting runs are those with no slot whose `gata_claim_step` is a lane step, exactly the runs `admit` chooses from, in admission order (`created, id`). A run of a disabled project is in no queue. `annotate(RunStatus)`, `project(projectId)` and `lanes(limit)`.
 - `RunStatus` gets `lane` (the lane the run is in or waits to enter), `queuePosition` (1 is the next to enter; null in the lane or when waiting for none) and `waitingFor` (the paused service its next step needs: the claim step, or the current step of a run a pause gave back). `IngestionService.runStatus` fills them, so `GET /runs/{runId}`, retrigger and release show them.
 - `GET /projects/{projectId}/ingestion` adds `lanes` (each lane's capacity with the project's runs in it and waiting) and `pausedServices` (service, steps, paused since, next probe; no URL or error).
 

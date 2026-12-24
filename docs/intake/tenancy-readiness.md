@@ -11,7 +11,7 @@ This document lists the rules that keep shared tenancy a small change rather tha
 | Term | Meaning | Examples |
 |---|---|---|
 | **Tenant root** | The tenant tables themselves | `gata_customers`, `gata_projects` |
-| **Tenant table** | Holds one customer's or one project's data and carries `customer_id` or `project_id` | `gata_documents`, `gata_sources`, `gata_releases`, `gata_export_jobs`, sync keys, `gata_api_keys`, `gata_api_key_events`, `gata_learning_sessions` |
+| **Tenant table** | Holds one customer's or one project's data and carries `customer_id` or `project_id` | `gata_documents`, `gata_sources`, `gata_releases`, `gata_export_jobs`, sync keys, `gata_api_keys`, `gata_api_key_events`, `gata_tenant_events`, `gata_learning_sessions` |
 | **Child table** | Holds tenant data and reaches its tenant through a parent foreign key | `gata_document_versions` → `gata_documents`, `gata_ingestion_runs` → versions, chunks, images, embeddings → runs, `gata_learning_samples` and `gata_learning_proposals` → sessions |
 | **Platform table** | Shared by every tenant of a deployment; has no tenant | `gata_doctypes`, `gata_ingestion_steps`, `gata_map_ingestion_steps`, embedding spaces, app config, `gata_service_status`, `gata_service_pauses` |
 | **Customer-or-shared table** | `customer_id` is nullable. NULL means built-in and visible to every customer; a value means that customer's own | Extraction profiles, question profiles |
@@ -96,7 +96,8 @@ In a shared deployment, one customer's large ingest must not starve another's. W
 | Learning analyses | `LearningSessionRepository.claim` (`FOR UPDATE SKIP LOCKED`, one `ANALYZING` session per claim, with a lease) | One analysis at a time per instance (`LearningJobRunner`); its chat calls go through `ModelServerLimiter` |
 | Chat and vision calls | — | `ModelServerLimiter`, one per server URL (`gata.llm.chat` and `gata.llm.vision` `max-concurrent-calls`) |
 
-- **New background work** claims rows through a single repository method with `SKIP LOCKED` and a lease, like the two above. It never polls from several places.
+- **New background work** claims rows through a single repository method with `SKIP LOCKED` and a lease, like the claims above. It never polls from several places.
+- **Every claim takes only rows of live projects**, read from the view `v_gata_live_projects`: neither the project nor its customer is deleted or disabled. A disabled project's rows stay as they are and are claimed again once it is enabled.
 - **New calls to a shared service** (LLM, embedding, MinerU) go through the existing client and limiter for that service.
 
 *Why:* per-customer fairness, for example round-robin by `customer_id` in the claim and admission queries or a per-customer slot limit, then goes in one query and one limiter.
@@ -236,7 +237,7 @@ For each change that adds a table, endpoint, service method or job:
 - [ ] Scope in the path, or in optional `customerId`/`projectId` filters (R3)
 - [ ] Object keys from `ObjectKeys` under a customer or project prefix (R4)
 - [ ] Caller only through `CurrentCaller`; nothing in a worker depends on a request (R5)
-- [ ] Background work claimed in one repository method; shared services called through their limiter (R6)
+- [ ] Background work claimed in one repository method, only for `v_gata_live_projects`; shared services called through their limiter (R6)
 - [ ] Worker logs carry `customerId`, `projectId` and `runId` (R7)
 
 ## What shared tenancy adds

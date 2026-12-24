@@ -137,6 +137,7 @@ public class PipelineStatusService {
         private int queued;
         private int retryWait;
         private int held;
+        private int disabled;
         private int failed;
 
         void add(State state, int runs) {
@@ -145,6 +146,7 @@ public class PipelineStatusService {
                 case QUEUED -> queued += runs;
                 case RETRY_WAIT -> retryWait += runs;
                 case HELD -> held += runs;
+                case DISABLED -> disabled += runs;
                 case FAILED -> failed += runs;
                 case COMPLETED, COMPLETED_WITH_GAPS ->
                         throw new IllegalArgumentException("Completed runs are not queued at a step");
@@ -152,7 +154,7 @@ public class PipelineStatusService {
         }
 
         StepQueue toQueue(Step step, int limit) {
-            return new StepQueue(step, running, queued, retryWait, held, failed, limit);
+            return new StepQueue(step, running, queued, retryWait, held, disabled, failed, limit);
         }
     }
 }

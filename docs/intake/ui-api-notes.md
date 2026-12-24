@@ -43,6 +43,8 @@ Several Java records share a simple name, and springdoc names schemas by simple 
 - **Its API keys and sync keys stop working (401)** and work again after enabling. Disabling a project stops only that project's keys. The key list shows them with state `DISABLED`.
 - **A disabled project can be read but not changed**: every change is a 409 whose `detail` names what is disabled. Turn off the buttons for uploads, settings, sources, refreshes, releases and new keys. Still allowed: enable, delete, revoke a key, retire a release.
 - Enabling a customer does not enable a project that was disabled on its own.
+- **History:** `GET /customers/{customerId}/events?limit=100` lists when the customer and its projects were disabled, enabled and deleted, newest first (limit at most 1000; platform key or customer key). With a platform key, `GET /customers/events` lists every customer's, and `?customerId=` also finds a deleted customer's. One event: `{ id, event, customerId, customer, projectId, project, actor, remoteAddr, note, created }`; `projectId` is null when it is about the customer itself. Labels: `GET /enums/tenantEvent`.
+- **Ingestion pauses.** A step already running finishes; then the run's state is `DISABLED` in `GET /pipeline/runs`, and it goes on from there after enabling. `GET /pipeline/summary` counts such runs in `states.DISABLED` and per step in `disabled`. Held runs stay `HELD`. Scheduled syncs wait too.
 
 ## Profiles
 

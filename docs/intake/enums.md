@@ -239,12 +239,14 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `textLayerVerdict` | API only (text-layer check) | SAME, SPACING, DIFFERENT, EMPTY |
 | `searchMode` | API, release manifests, feedback | as in `gata-core` `search.SearchMode` |
 | `tenantState` | API only (derived) | ENABLED, DISABLED, CUSTOMER_DISABLED |
+| `tenantEvent` | `gata_tenant_events.event` | DISABLED, ENABLED, DELETED |
 | `keyState`, `projectMode`, `sampleState` | API only (derived) | ACTIVE, DISABLED, EXPIRED, REVOKED; ACTIVE, LEARNING; WAITING, PARSED, FAILED, EXCLUDED |
 | `profileSelection`, `profileSource`, `profileScope`, `questionProfileSource`, `questionSettingsLayer` | API only | ANY_VISIBLE, PINNED, BEST_OF_CANDIDATES; RUN, DOCUMENT, PROJECT, CANDIDATES, AUTO, DEFAULT; BUILTIN, CUSTOMER; PROJECT, DEFAULT; FAMILY, PROJECT, DEFAULT |
 | `blockKind`, `unnumberedTitles`, `chunkExclusion`, `admonitionKind` | extraction profile YAML | TITLE, PARAGRAPH; HEADING, BODY; NAVIGATION, REFERENCES, DECORATIVE_IMAGES; DANGER … TIP |
 | `tableCandidateSource`, `tablePartStatus`, `textLayer`, `textOrientation` | API only (table classification) | TABLE_BLOCK, IMAGE_BLOCK; EXTRACTED … IMAGE_ONLY; NATIVE, OCR, NONE, UNKNOWN; HORIZONTAL, VERTICAL, UNKNOWN |
 | `metricsBucket`, `failureSource`, `slowSort`, `runOutcome` | API only (metrics parameters) | HOUR, DAY, WEEK; ATTEMPT, ITEM; WALL_CLOCK, PROCESSING, PER_PAGE; COMPLETED, FAILED, OPEN |
-| `uploadAction`, `runState`, `stepPhase`, `completeness` | API only | as declared |
+| `runState` | API only (derived by `gata_run_status`) | RUNNING, QUEUED, RETRY_WAIT, HELD, DISABLED, FAILED, COMPLETED, COMPLETED_WITH_GAPS |
+| `uploadAction`, `stepPhase`, `completeness` | API only | as declared |
 
 `GET /api/v1/enums` is the complete list, with every value and its text.
 

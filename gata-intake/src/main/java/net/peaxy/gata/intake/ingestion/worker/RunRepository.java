@@ -33,9 +33,25 @@ import java.util.stream.Collectors;
  * next step is outside the lane, when it stops at its hold point ({@link #markDone}), when it fails
  * ({@link #markFailed}), and when it is refreshed. A retry, a release, and an expired lease keep it:
  * the run is still in the lane.
+ *
+ * <p><b>Disabled projects.</b> Only runs of live projects ({@code v_gata_live_projects}) are claimed.
+ * A step already running when its project is disabled finishes and is recorded; the run then stays
+ * where it is, and is claimed for its next step once the project is enabled. {@link #admit} takes the
+ * lane slot of such a run, so it does not keep other projects out of the lane.
  */
 @Repository
 public class RunRepository {
+
+    /**
+     * True when the run {@code r} belongs to a live project: neither it nor its customer is disabled
+     * or deleted. An EXISTS rather than joins, so the claim's FOR UPDATE locks the run and nothing else.
+     */
+    static final String OF_LIVE_PROJECT = """
+            EXISTS (SELECT 1
+                    FROM gata_document_versions lv
+                    JOIN gata_documents ld ON ld.id = lv.document_id
+                    JOIN v_gata_live_projects lp ON lp.project_id = ld.project_id
+                    WHERE lv.id = r.version_id)""";
 
     /**
      * The claim's candidate rows and the step each would run, for {@link #claim} and {@link #admit}.
@@ -52,6 +68,8 @@ public class RunRepository {
               AND s.step IS NOT NULL
               AND s.step <> ALL (CAST(:blockedSteps AS integer[]))
               AND %s
+              AND\s""" + OF_LIVE_PROJECT + """
+
             ORDER BY %s
             LIMIT :limit
             FOR UPDATE OF r SKIP LOCKED""";
@@ -125,6 +143,7 @@ public class RunRepository {
                 .param("key", "gata.lane." + lane.name())
                 .query((rs, n) -> 1)
                 .single();
+        freeSlotsOfPausedProjects(lane);
         int occupied = occupancy(lane);
         int free = Math.min(limit, lane.capacity() - occupied);
         if (free <= 0) {
@@ -137,6 +156,23 @@ public class RunRepository {
                 .param("lane", lane.name())
                 .query(RunRepository::claimed)
                 .list();
+    }
+
+    /**
+     * Gives up the slots of runs whose project is no longer live, except of a run whose step is still
+     * running. Without this a lane with one slot would wait for a disabled project. A run stops being
+     * served in several ways (step done, retry, service pause, lost lease); doing it here, where the
+     * slot is needed, covers them all. Enabled again, the run enters the lane by its age.
+     */
+    private void freeSlotsOfPausedProjects(Lane lane) {
+        jdbc.sql("""
+                        UPDATE gata_ingestion_runs r
+                        SET lane = NULL, lane_entered_at = NULL
+                        WHERE r.lane = :lane
+                          AND (r.step_status <> 'RUNNING' OR r.lease_expires_at < now())
+                          AND NOT\s""" + OF_LIVE_PROJECT)
+                .param("lane", lane.name())
+                .update();
     }
 
     /** Runs holding a slot of {@code lane} now. */

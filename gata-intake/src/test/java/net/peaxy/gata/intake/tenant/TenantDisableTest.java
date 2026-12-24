@@ -8,6 +8,7 @@ import net.peaxy.gata.intake.security.OwnerState;
 import net.peaxy.gata.intake.sync.SyncKeyRepository;
 import net.peaxy.gata.intake.sync.SyncKeys;
 import net.peaxy.gata.intake.tenant.TenantResponses.ProjectResponse;
+import net.peaxy.gata.intake.tenant.TenantResponses.TenantEventResponse;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,10 +23,12 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Disabling and enabling through the services, against the real tables: keys stop and work again
@@ -49,6 +52,8 @@ class TenantDisableTest {
     ApiKeyRepository apiKeys;
     @Autowired
     SyncKeyRepository syncKeys;
+
+    private static final String ADDR = "198.51.100.7";
 
     private UUID customer;
     private UUID manuals;
@@ -81,7 +86,7 @@ class TenantDisableTest {
 
     @Test
     void aDisabledProjectStopsItsKeysOnlyAndEnablingRestoresThem() {
-        ProjectResponse disabled = projects.disable(manuals, "  contract ended ");
+        ProjectResponse disabled = projects.disable(manuals, "  contract ended ", ADDR);
         entities.flush();
 
         assertThat(disabled.state()).isEqualTo(TenantState.DISABLED);
@@ -91,9 +96,9 @@ class TenantDisableTest {
         assertThat(owner(customerKey)).isEqualTo(OwnerState.LIVE);
         assertThat(syncs(drawingsSync)).isTrue();
 
-        assertThat(projects.disable(manuals, "again").disabledNote()).as("the first reason stays").isEqualTo("contract ended");
+        assertThat(projects.disable(manuals, "again", ADDR).disabledNote()).as("the first reason stays").isEqualTo("contract ended");
 
-        ProjectResponse enabled = projects.enable(manuals);
+        ProjectResponse enabled = projects.enable(manuals, ADDR);
         assertThat(enabled.state()).isEqualTo(TenantState.ENABLED);
         assertThat(enabled.disabledAt()).isNull();
         assertThat(owner(manualsKey)).isEqualTo(OwnerState.LIVE);
@@ -102,20 +107,52 @@ class TenantDisableTest {
 
     @Test
     void enablingACustomerLeavesAProjectDisabledOnItsOwnDisabled() {
-        projects.disable(manuals, null);
-        customers.disable(customer, null);
+        projects.disable(manuals, null, ADDR);
+        customers.disable(customer, null, ADDR);
 
         assertThat(projects.get(manuals).state()).isEqualTo(TenantState.DISABLED);
         assertThat(projects.get(drawings).state()).isEqualTo(TenantState.CUSTOMER_DISABLED);
         assertThat(owner(customerKey)).isEqualTo(OwnerState.DISABLED);
         assertThat(syncs(drawingsSync)).isFalse();
 
-        assertThat(customers.enable(customer).state()).isEqualTo(TenantState.ENABLED);
+        assertThat(customers.enable(customer, ADDR).state()).isEqualTo(TenantState.ENABLED);
         assertThat(projects.get(manuals).state()).isEqualTo(TenantState.DISABLED);
         assertThat(projects.get(drawings).state()).isEqualTo(TenantState.ENABLED);
         assertThat(owner(manualsKey)).isEqualTo(OwnerState.DISABLED);
         assertThat(owner(customerKey)).isEqualTo(OwnerState.LIVE);
         assertThat(syncs(drawingsSync)).isTrue();
+    }
+
+    @Test
+    void everyChangeLeavesOneEventThatOutlivesTheTenant() {
+        projects.disable(manuals, "contract ended", ADDR);
+        projects.disable(manuals, "again", ADDR);
+        projects.enable(manuals, ADDR);
+        projects.enable(manuals, ADDR);
+        projects.delete(manuals, ADDR);
+        customers.delete(customer, ADDR);
+        entities.flush();
+
+        List<TenantEventResponse> events = customers.events(customer, 100);
+        assertThat(events).extracting(TenantEventResponse::event).as("a repeated request changes nothing")
+                .containsExactlyInAnyOrder(TenantEvent.DISABLED, TenantEvent.ENABLED, TenantEvent.DELETED, TenantEvent.DELETED);
+        assertThat(events).allSatisfy(e -> {
+            assertThat(e.actor()).isEqualTo("config[0]");
+            assertThat(e.remoteAddr()).isEqualTo(ADDR);
+        });
+        assertThat(events).filteredOn(e -> e.event() == TenantEvent.DISABLED).singleElement().satisfies(e -> {
+            assertThat(e.note()).isEqualTo("contract ended");
+            assertThat(e.project()).isEqualTo("manuals");
+        });
+        assertThat(events).filteredOn(e -> e.projectId() == null).extracting(TenantEventResponse::event)
+                .containsExactly(TenantEvent.DELETED);
+    }
+
+    @Test
+    void anEventCannotBeChanged() {
+        customers.disable(customer, null, ADDR);
+        assertThatThrownBy(() -> jdbc.sql("UPDATE gata_tenant_events SET actor = 'other' WHERE customer_id = :c")
+                .param("c", customer).update()).hasMessageContaining("cannot be changed");
     }
 
     // ---------------------------------------------------------------- helpers

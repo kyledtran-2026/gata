@@ -56,7 +56,9 @@ While a release is BUILDING, BUILT or PUBLISHED, the runs it holds cannot be del
 
 A project has at most two active keys. To rotate: create the new key, move the installs to it, revoke the old one.
 
-The install then polls `/api/v1/sync/projects/{id}/releases` with `Authorization: Bearer gsk_...` (`HttpReleaseSource`), checks a release's manifest and signature before downloading, downloads with resume, and loads the file it verified. The sync API takes only that project's key, answers 401 to a missing or revoked key and 404 to another project, and refuses plain HTTP unless `SYNC_ALLOW_INSECURE=true` (development only).
+**Disabled projects.** While a project or its customer is disabled, its sync keys get 401, so installs find no releases and send no feedback; a release an install has already loaded keeps working there. The same keys work again after enabling. Building, publishing and sideloaded feedback get 409; retiring a release still works. Deleting the project or customer revokes its sync keys for good.
+
+The install then polls `/api/v1/sync/projects/{id}/releases` with `Authorization: Bearer gsk_...` (`HttpReleaseSource`), checks a release's manifest and signature before downloading, downloads with resume, and loads the file it verified. The sync API takes only that project's key, answers 401 to a missing or revoked key, or a key of a disabled project, and 404 to another project, and refuses plain HTTP unless `SYNC_ALLOW_INSECURE=true` (development only).
 
 ## Feedback
 

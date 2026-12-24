@@ -210,14 +210,15 @@ public class PipelineStatusRepository {
     }
 
     /**
-     * Runs grouped by step and state. A QUEUED run is grouped under the step it waits to start:
+     * Runs grouped by step and state. A QUEUED or DISABLED run is grouped under the step it waits to start:
      * in gata_run_status its {@code step} is the step it finished and {@code next_step} the one a
      * worker will claim it for.
      */
     public List<StateCount> stateCounts(RunFilter scope) {
         Map<String, Object> params = new HashMap<>();
         String sql = """
-                SELECT CASE WHEN s.state = 'QUEUED' THEN coalesce(s.next_step, s.step) ELSE s.step END AS queue_step,
+                SELECT CASE WHEN s.state IN ('QUEUED', 'DISABLED') THEN coalesce(s.next_step, s.step)
+                            ELSE s.step END AS queue_step,
                        s.state, count(*) AS runs
                 FROM gata_run_status s
                 """ + where(scope, params) + """

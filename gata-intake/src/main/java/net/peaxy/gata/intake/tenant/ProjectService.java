@@ -29,14 +29,16 @@ public class ProjectService {
     private final TenantMetaWriter meta;
     private final AccessGuard access;
     private final TenantKeyRevoker keys;
+    private final TenantEventRepository events;
 
     public ProjectService(ProjectRepository projects, CustomerService customers, TenantMetaWriter meta,
-                          AccessGuard access, TenantKeyRevoker keys) {
+                          AccessGuard access, TenantKeyRevoker keys, TenantEventRepository events) {
         this.projects = projects;
         this.customers = customers;
         this.meta = meta;
         this.access = access;
         this.keys = keys;
+        this.events = events;
     }
 
     @Transactional
@@ -93,13 +95,17 @@ public class ProjectService {
     /**
      * Disables the project: its project and sync keys are refused, and nothing below it can be changed.
      * Keys of the customer still read it. Disabling a disabled project changes nothing.
+     *
+     * @param remoteAddr client address, recorded with the event
      */
     @Transactional
-    public ProjectResponse disable(UUID projectId, @Nullable String note) {
-        Project project = active(projectId);
+    public ProjectResponse disable(UUID projectId, @Nullable String note, @Nullable String remoteAddr) {
+        Project project = lockActive(projectId);
         String by = access.caller().keyRef();
         if (project.disable(Instant.now(), by, note)) {
             projects.flush();
+            events.record(TenantEvent.DISABLED, project.getCustomerId(), projectId, by, remoteAddr,
+                    project.getDisabledNote());
             LOG.info("Disabled project {} by {}", projectId, by);
         }
         return response(project);
@@ -110,14 +116,13 @@ public class ProjectService {
      * state becomes CUSTOMER_DISABLED and it stays unusable.
      */
     @Transactional
-    public ProjectResponse enable(UUID projectId) {
-        Project project = active(projectId);
-        String disabledBy = project.getDisabledBy();
-        Instant disabledAt = project.getDisabledAt();
+    public ProjectResponse enable(UUID projectId, @Nullable String remoteAddr) {
+        Project project = lockActive(projectId);
+        String by = access.caller().keyRef();
         if (project.enable()) {
             projects.flush();
-            LOG.info("Enabled project {} by {} (disabled {} by {})", projectId, access.caller().keyRef(), disabledAt,
-                    disabledBy);
+            events.record(TenantEvent.ENABLED, project.getCustomerId(), projectId, by, remoteAddr, null);
+            LOG.info("Enabled project {} by {}", projectId, by);
         }
         return response(project);
     }
@@ -126,13 +131,14 @@ public class ProjectService {
      * Soft deletes the project and revokes its project keys and sync keys. Keys of the customer are
      * left as they are.
      *
-     * @param remoteAddr client address, recorded with the revocations
+     * @param remoteAddr client address, recorded with the event and the revocations
      */
     @Transactional
     public void delete(UUID projectId, @Nullable String remoteAddr) {
-        Project project = active(projectId);
+        Project project = lockActive(projectId);
         project.softDelete(Instant.now());
         TenantKeyRevoker.Revoked revoked = keys.ofProject(project.getCustomerId(), projectId, remoteAddr);
+        events.record(TenantEvent.DELETED, project.getCustomerId(), projectId, access.caller().keyRef(), remoteAddr, null);
         LOG.info("Soft deleted project {}; revoked {} API keys and {} sync keys", projectId, revoked.apiKeys(),
                 revoked.syncKeys());
     }
@@ -144,8 +150,16 @@ public class ProjectService {
     }
 
     private Project active(UUID projectId) {
-        return projects.findActive(projectId).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found"));
+        return projects.findActive(projectId).orElseThrow(() -> notFound(projectId));
+    }
+
+    /** Like {@link #active} but locks the row, for changes that must not overlap. */
+    private Project lockActive(UUID projectId) {
+        return projects.lockActive(projectId).orElseThrow(() -> notFound(projectId));
+    }
+
+    private static ResponseStatusException notFound(UUID projectId) {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Project " + projectId + " not found");
     }
 
     /** Checked first so the usual case gets a clear message; the unique index still decides races. */

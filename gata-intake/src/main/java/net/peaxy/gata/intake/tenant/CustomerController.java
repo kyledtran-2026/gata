@@ -10,6 +10,7 @@ import net.peaxy.gata.intake.security.access.ResourceType;
 import net.peaxy.gata.intake.security.access.Unscoped;
 import net.peaxy.gata.intake.tenant.TenantResponses.CustomerResponse;
 import net.peaxy.gata.intake.tenant.TenantResponses.ProjectResponse;
+import net.peaxy.gata.intake.tenant.TenantResponses.TenantEventResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -83,14 +84,34 @@ public class CustomerController {
     @PlatformOnly
     @PostMapping("/{customerId}/disable")
     public CustomerResponse disable(@PathVariable UUID customerId,
-                                    @Valid @RequestBody(required = false) TenantRequests.Disable request) {
-        return customers.disable(customerId, request == null ? null : request.note());
+                                    @Valid @RequestBody(required = false) TenantRequests.Disable request,
+                                    HttpServletRequest http) {
+        return customers.disable(customerId, request == null ? null : request.note(), http.getRemoteAddr());
     }
 
     @PlatformOnly
     @PostMapping("/{customerId}/enable")
-    public CustomerResponse enable(@PathVariable UUID customerId) {
-        return customers.enable(customerId);
+    public CustomerResponse enable(@PathVariable UUID customerId, HttpServletRequest http) {
+        return customers.enable(customerId, http.getRemoteAddr());
+    }
+
+    /** When the customer and its projects were disabled, enabled and deleted, newest first. */
+    @Access(type = ResourceType.CUSTOMER, param = "customerId", level = Level.READ, holder = Holder.CUSTOMER_KEY)
+    @GetMapping("/{customerId}/events")
+    public List<TenantEventResponse> events(@PathVariable UUID customerId,
+                                            @RequestParam(defaultValue = "100") int limit) {
+        return customers.events(customerId, limit);
+    }
+
+    /**
+     * The same for every customer, or for one that is deleted and so has no resource of its own any
+     * more: that is why the id is a filter here.
+     */
+    @PlatformOnly
+    @GetMapping("/events")
+    public List<TenantEventResponse> allEvents(@RequestParam(required = false) UUID customerId,
+                                               @RequestParam(defaultValue = "100") int limit) {
+        return customers.events(customerId, limit);
     }
 
     @Access(type = ResourceType.CUSTOMER, param = "customerId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY)

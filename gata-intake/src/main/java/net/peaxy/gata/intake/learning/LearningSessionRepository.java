@@ -262,6 +262,7 @@ public class LearningSessionRepository {
     /**
      * Claims the session that has waited longest in ANALYZING with no live lease: one never claimed,
      * or one whose instance stopped renewing. SKIP LOCKED keeps two instances off the same session.
+     * A session of a disabled project waits in ANALYZING until the project is enabled.
      */
     public Optional<Claim> claim(String workerId, Duration lease) {
         return jdbc.sql("""
@@ -270,6 +271,7 @@ public class LearningSessionRepository {
                             FROM gata_learning_sessions
                             WHERE status = 'ANALYZING'
                               AND (locked_by IS NULL OR lease_expires_at < now())
+                              AND project_id IN (SELECT lp.project_id FROM v_gata_live_projects lp)
                             ORDER BY updated
                             LIMIT 1
                             FOR UPDATE SKIP LOCKED

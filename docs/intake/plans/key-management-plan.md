@@ -339,7 +339,8 @@ For services and `@Unscoped` handlers:
 | `CustomerController` | `POST /customers` | `@PlatformOnly` |
 | | `GET /customers` | `@Unscoped(READ)`: a tenant key sees its own customer |
 | | `GET /customers/{customerId}` | `@Access(CUSTOMER, customerId, READ)` |
-| | `PUT`, `DELETE /customers/{customerId}`, `POST …/disable`, `…/enable` | `@PlatformOnly` |
+| | `PUT`, `DELETE /customers/{customerId}`, `POST …/disable`, `…/enable`, `GET /customers/events` | `@PlatformOnly` |
+| | `GET /customers/{customerId}/events` | `@Access(CUSTOMER, customerId, READ, CUSTOMER_KEY)` |
 | | `POST /customers/{customerId}/projects` | `@Access(CUSTOMER, customerId, WRITE, CUSTOMER_KEY)` |
 | | `GET /customers/{customerId}/projects` | `@Access(CUSTOMER, customerId, READ)`: a project key sees its project only |
 | `ProjectController` | `GET /projects/{projectId}` | `@Access(PROJECT, projectId, READ)` |

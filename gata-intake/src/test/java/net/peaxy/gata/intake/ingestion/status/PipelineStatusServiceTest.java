@@ -81,6 +81,7 @@ class PipelineStatusServiceTest {
         when(repository.stateCounts(any())).thenReturn(List.of(
                 new StateCount(Step.PARSE_MINERU, State.RUNNING, 1),
                 new StateCount(Step.PARSE_MINERU, State.QUEUED, 3),
+                new StateCount(Step.PARSE_MINERU, State.DISABLED, 2),
                 new StateCount(Step.DESCRIBE_IMAGES, State.RUNNING, 2),
                 new StateCount(Step.DESCRIBE_IMAGES, State.RETRY_WAIT, 1),
                 new StateCount(Step.EXTRACT_TABLES, State.FAILED, 1),
@@ -90,13 +91,13 @@ class PipelineStatusServiceTest {
         Summary summary = service.summary(null, true);
 
         assertThat(summary.at()).isEqualTo(NOW);
-        assertThat(summary.total()).isEqualTo(24);
+        assertThat(summary.total()).isEqualTo(26);
         assertThat(summary.states()).containsEntry(State.COMPLETED, 12).containsEntry(State.COMPLETED_WITH_GAPS, 4)
                 .containsEntry(State.QUEUED, 3)
                 .containsEntry(State.HELD, 0).hasSize(State.values().length);
         assertThat(summary.steps()).as("completed runs, with gaps or not, wait at no step")
                 .extracting(StepQueue::step).containsExactly(Step.PARSE_MINERU, Step.DESCRIBE_IMAGES, Step.EXTRACT_TABLES);
-        assertThat(summary.steps().getFirst()).isEqualTo(new StepQueue(Step.PARSE_MINERU, 1, 3, 0, 0, 0, 1));
+        assertThat(summary.steps().getFirst()).isEqualTo(new StepQueue(Step.PARSE_MINERU, 1, 3, 0, 0, 2, 0, 1));
         assertThat(summary.steps().get(1).limit()).isEqualTo(2);
         assertThat(summary.steps().get(2).limit()).as("default concurrency").isEqualTo(4);
     }

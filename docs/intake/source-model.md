@@ -109,7 +109,7 @@ The limit exists because the most common causes of a short listing are an expire
 | `locked_by`, `lease_expires_at` | Lease of the sync in progress |
 | `deleted_at` | Soft delete; documents of a deleted source are retired, reason `MANUAL` |
 
-A source is claimed for a sync with `FOR UPDATE SKIP LOCKED` and a lease, the same way the worker claims runs, so several GATA instances can run the scheduler and a source never has two syncs at once. A sync renews its lease while it runs; a sync whose instance stopped is taken over when the lease expires.
+A source is claimed for a sync with `FOR UPDATE SKIP LOCKED` and a lease, the same way the worker claims runs, so several GATA instances can run the scheduler and a source never has two syncs at once. A sync renews its lease while it runs; a sync whose instance stopped is taken over when the lease expires. Sources of a disabled project or customer are not claimed; they keep `next_sync_at`, so an overdue sync starts soon after enabling.
 
 ### The inbox bucket
 

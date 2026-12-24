@@ -25,7 +25,8 @@ import java.util.UUID;
  * <p>A run waits for a lane when it has no slot and the step a claim would run
  * ({@code gata_claim_step}) is a lane step: exactly the runs {@link RunRepository#admit} chooses
  * from. Their order is the admission order, {@code created, id}, so position 1 is the next run to
- * enter. A run held at its hold point, FAILED, or completed waits for nothing.
+ * enter. A run held at its hold point, FAILED, or completed waits for nothing, and so does a run of
+ * a disabled project: it is not in any queue until the project is enabled.
  */
 @Repository
 public class RunQueue {
@@ -43,7 +44,8 @@ public class RunQueue {
                                                        r.lease_expires_at, r.hold_after_step) AS step) s
             WHERE r.lane IS NULL
               AND r.step_status <> 'FAILED'
-              AND s.step = ANY (CAST(:laneSteps AS integer[]))""";
+              AND s.step = ANY (CAST(:laneSteps AS integer[]))
+              AND\s""" + RunRepository.OF_LIVE_PROJECT;
 
     /**
      * A lane as one project sees it: only its own runs are counted.
@@ -93,15 +95,18 @@ public class RunQueue {
         Optional<Upcoming> found = jdbc.sql("""
                         SELECT r.lane, gata_claim_step(r.steps, r.current_step, r.step_status, r.next_attempt_at,
                                                        r.lease_expires_at, r.hold_after_step) AS claim_step,
-                               r.step_status, r.current_step
+                               r.step_status, r.current_step,
+                               """ + RunRepository.OF_LIVE_PROJECT + """
+                         AS live
                         FROM gata_ingestion_runs r
                         WHERE r.id = :runId
                         """)
                 .param("runId", status.runId())
                 .query((rs, n) -> new Upcoming(rs.getString("lane"), nullableStep(rs, "claim_step"),
-                        rs.getString("step_status"), Step.of(rs.getInt("current_step"))))
+                        rs.getString("step_status"), Step.of(rs.getInt("current_step")),
+                        rs.getBoolean("live")))
                 .optional();
-        if (found.isEmpty()) {
+        if (found.isEmpty() || !found.get().live()) {
             return status;
         }
         Upcoming u = found.get();
@@ -195,7 +200,8 @@ public class RunQueue {
         return out;
     }
 
-    private record Upcoming(@Nullable String lane, @Nullable Step claimStep, String stepStatus, Step currentStep) {
+    private record Upcoming(@Nullable String lane, @Nullable Step claimStep, String stepStatus, Step currentStep,
+                            boolean live) {
     }
 
     private static LaneRun laneRun(ResultSet rs, int n) throws SQLException {

@@ -46,6 +46,7 @@ public final class PipelineStatus {
         QUEUED("Queued", "Waiting for a free worker slot for its next step, or put back by a refresh."),
         RETRY_WAIT("Waiting to retry", "A temporary failure; tried again after retryInSeconds."),
         HELD("Held", "Stopped at holdAfterStep until released."),
+        DISABLED("Disabled", "Its project or customer is disabled; goes on from the same step once enabled."),
         FAILED("Failed", "Stopped until retriggered or refreshed; see error."),
         COMPLETED("Completed", "Every step's result is DONE."),
         COMPLETED_WITH_GAPS("Completed with gaps",
@@ -244,10 +245,12 @@ public final class PipelineStatus {
      * step), not the one it finished, so {@code queued} against {@code limit} shows where workers
      * are the bottleneck.
      *
-     * @param limit this instance's concurrency for the step (gata.worker.concurrency); with several
-     *              instances the cluster runs up to the sum of theirs
+     * @param disabled runs of a disabled project or customer; a DISABLED run counts at the step it goes on with
+     * @param limit    this instance's concurrency for the step (gata.worker.concurrency); with several
+     *                 instances the cluster runs up to the sum of theirs
      */
-    public record StepQueue(Step step, int running, int queued, int retryWait, int held, int failed, int limit) {
+    public record StepQueue(Step step, int running, int queued, int retryWait, int held, int disabled, int failed,
+                            int limit) {
 
         @JsonProperty
         public String stepCode() {

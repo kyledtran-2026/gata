@@ -50,15 +50,16 @@ public class ProjectController {
             whileDisabled = true)
     @PostMapping("/{projectId}/disable")
     public ProjectResponse disable(@PathVariable UUID projectId,
-                                   @Valid @RequestBody(required = false) TenantRequests.Disable request) {
-        return projects.disable(projectId, request == null ? null : request.note());
+                                   @Valid @RequestBody(required = false) TenantRequests.Disable request,
+                                   HttpServletRequest http) {
+        return projects.disable(projectId, request == null ? null : request.note(), http.getRemoteAddr());
     }
 
     @Access(type = ResourceType.PROJECT, param = "projectId", level = Level.WRITE, holder = Holder.CUSTOMER_KEY,
             whileDisabled = true)
     @PostMapping("/{projectId}/enable")
-    public ProjectResponse enable(@PathVariable UUID projectId) {
-        return projects.enable(projectId);
+    public ProjectResponse enable(@PathVariable UUID projectId, HttpServletRequest http) {
+        return projects.enable(projectId, http.getRemoteAddr());
     }
 
     /**
