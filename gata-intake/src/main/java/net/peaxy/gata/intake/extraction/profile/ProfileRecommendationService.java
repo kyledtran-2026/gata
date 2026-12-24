@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.extraction.profile;
 
+import net.peaxy.gata.intake.chunking.TextRepairInputSource;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ParsedDocument;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileRepository.ProfileRow;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileService.ProfileSummary;
@@ -38,6 +39,11 @@ import java.util.function.ToDoubleFunction;
  *
  * <p>Work is CPU-bound and runs in the request: about half a second per document and profile, so
  * a sample of 10 documents and 3 profiles takes some 15 seconds.
+ *
+ * <p>The previews build the document with its text-repair inputs ({@link TextRepairInputSource}:
+ * letter-spacing repair, project words, spacing and split-word decisions), so their outline shows the
+ * headings a run would store. The recommendation builds every sample under every profile to compare
+ * scores, and leaves the repair out: it would multiply that cost and the comparison does not need it.
  */
 @Service
 public class ProfileRecommendationService {
@@ -109,13 +115,16 @@ public class ProfileRecommendationService {
     private final ExtractionProfileService profiles;
     private final ContentLists contentLists;
     private final ExtractionProfileResolver resolver;
+    private final TextRepairInputSource textRepairInputs;
 
     public ProfileRecommendationService(ExtractionProfileRepository repository, ExtractionProfileService profiles,
-                                        ContentLists contentLists, ExtractionProfileResolver resolver) {
+                                        ContentLists contentLists, ExtractionProfileResolver resolver,
+                                        TextRepairInputSource textRepairInputs) {
         this.repository = repository;
         this.profiles = profiles;
         this.contentLists = contentLists;
         this.resolver = resolver;
+        this.textRepairInputs = textRepairInputs;
     }
 
     public Recommendation recommend(UUID projectId, @Nullable Integer sampleSize) {
@@ -180,7 +189,8 @@ public class ProfileRecommendationService {
             row = resolved.profile();
             source = resolved.source();
         }
-        ProfileEvaluation eval = ProfileEvaluation.of(list, profiles.conventions(row));
+        ProfileEvaluation eval = ProfileEvaluation.of(list, profiles.conventions(row),
+                textRepairInputs.forDocument(documentId));
         return new Preview(documentId, doc.filename(), ProfileSummary.of(row), source, eval.score(), eval.agreement(),
                 outline(eval.document()),
                 eval.document().diagnostics().stream().map(d -> describe(eval.document(), d)).toList());
@@ -200,7 +210,8 @@ public class ProfileRecommendationService {
         }
         ExtractionProfile profile = ProfileParser.parseYaml(yaml, YAML);
         Loaded loaded = load(documentId);
-        ProfileEvaluation eval = ProfileEvaluation.of(loaded.list(), new PatternConventions(profile));
+        ProfileEvaluation eval = ProfileEvaluation.of(loaded.list(), new PatternConventions(profile),
+                textRepairInputs.forDocument(documentId));
         return new DraftPreview(documentId, loaded.doc().filename(), profile.name(), eval.score(), eval.agreement(),
                 outline(eval.document()),
                 eval.document().diagnostics().stream().map(d -> describe(eval.document(), d)).toList());

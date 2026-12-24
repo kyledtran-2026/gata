@@ -277,4 +277,25 @@ class LetterSpacingTest {
         assertFalse(LetterSpacing.sameLetters("u nd erbody pa rts", "underbody part"));
         assertFalse(LetterSpacing.sameLetters("40 ° F", "40 °F."));
     }
+
+    @Test
+    void aWordSplitIntoPiecesThatPassForWordsIsASplit() {
+        // "Mai" is a dictionary word and "ntenance" is long enough for a name: no fragment, one split.
+        LetterSpacing.Counts c = LetterSpacing.count("Noise Control System - Mai ntenance Log", words);
+
+        assertEquals(0, c.fragments());
+        assertEquals(1, c.splits());
+        assertTrue(c.gated(SETTINGS, true), "repaired in a letter-spaced document");
+        assertFalse(c.gated(SETTINGS, false), "left alone in a clean one");
+        assertEquals("Noise Control System - Maintenance Log", repair("Noise Control System - Mai ntenance Log").text());
+    }
+
+    @Test
+    void cleanTextHasNoSplits() {
+        assertEquals(0, LetterSpacing.count("Check the brake fluid level before you drive the truck.", words).splits());
+        assertEquals(0, LetterSpacing.count("Add a part to the kit, then a second part.", words).splits(),
+                "two words that join into a word are both known: no split");
+        assertEquals(0, LetterSpacing.count("Peterbilt trucks (Mai) ntenance", words).splits(),
+                "a parenthesis between pieces keeps them apart");
+    }
 }

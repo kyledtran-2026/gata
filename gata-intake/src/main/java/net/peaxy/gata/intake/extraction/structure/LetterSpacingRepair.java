@@ -123,7 +123,6 @@ public final class LetterSpacingRepair {
             }
             gated[0]++;
             LetterSpacing.Result r = LetterSpacing.repair(text, element, full, settings, vocabulary, decisions);
-
             clauses.addAll(r.clauses());
             return r.text();
         });
@@ -168,7 +167,7 @@ public final class LetterSpacingRepair {
     }
 
     /**
-     * Names and terms of the texts without fragments: words the dictionary and the project lack, of
+     * Names and terms of the texts without fragments or splits: words the dictionary and the project lack, of
      * {@value #MIN_DOCUMENT_WORD_LENGTH} letters or more, lower case, seen often enough. Known words
      * need no help, and shorter unknown pieces ("stan dard", "WARN ING") are as often fragments of a
      * spaced heading as words.
@@ -176,7 +175,8 @@ public final class LetterSpacingRepair {
     static Set<String> documentWords(List<String> texts, WordTest test) {
         Map<String, Integer> counts = new HashMap<>();
         for (String text : texts) {
-            if (LetterSpacing.count(text, test).fragments() > 0) {
+            // A text with spaced pieces is no source of names: "ntenance" from "Mai ntenance" is not one.
+            if (LetterSpacing.count(text, test).pieces()) {
                 continue;
             }
             for (String w : LetterSpacing.words(text)) {

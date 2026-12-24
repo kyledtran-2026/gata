@@ -2,6 +2,7 @@ package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.core.llm.LlmException;
 import net.peaxy.gata.core.util.Hashes;
+import net.peaxy.gata.intake.chunking.TextRepairInputSource;
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.extraction.language.LanguageFilterSource;
@@ -66,8 +67,10 @@ import javax.imageio.ImageIO;
  * <p>It builds the same structure and classification as step 320 (both are pure and take a second
  * or two), normalizes the MinerU tables to find the unreliable ones, and reads the pages
  * {@link ReextractionTargets} selects. It is the first step to build the structure, so it records
- * the run's extraction profile; steps 320 and 400 then build the same one. Tables in another
- * language than the run's are left out of it ({@link LanguageFilterSource}), so they are not read.
+ * the run's extraction profile; steps 320 and 400 then build the same one, with the same text-repair
+ * inputs ({@link TextRepairInputSource}), so captions and section paths given to the vision model are
+ * the repaired text. Tables in another language than the run's are left out of it
+ * ({@link LanguageFilterSource}), so they are not read.
  *
  * <p><b>Reading.</b> Each page's table image (MinerU's crop of the table block, or the image block
  * read as a table) goes to {@link TableImageReader} as MinerU stored it. A table printed sideways
@@ -113,13 +116,14 @@ public class TableReextractionStepHandler implements StepHandler {
     private final RunRefreshRepository refreshes;
     private final ItemFailureProperties itemFailures;
     private final LanguageFilterSource languageFilters;
+    private final TextRepairInputSource textRepairInputs;
 
     public TableReextractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                         RunRepository runs, TableClassificationRepository classification,
                                         TableExtractionRepository extractions, TableImageReader reader,
                                         ObjectStoreService store, StepProgress progress,
                                         RunRefreshRepository refreshes, ItemFailureProperties itemFailures,
-                                        LanguageFilterSource languageFilters) {
+                                        LanguageFilterSource languageFilters, TextRepairInputSource textRepairInputs) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
@@ -131,6 +135,7 @@ public class TableReextractionStepHandler implements StepHandler {
         this.refreshes = refreshes;
         this.itemFailures = itemFailures;
         this.languageFilters = languageFilters;
+        this.textRepairInputs = textRepairInputs;
     }
 
     @Override
@@ -164,7 +169,8 @@ public class TableReextractionStepHandler implements StepHandler {
                 && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
             throw new CancellationException("Lease lost");
         }
-        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(), TextRepairInputs.NONE,
+        TextRepairInputs inputs = textRepairInputs.forDocument(ctx.documentId());
+        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(), inputs,
                 languageFilters.forRun(ctx.runId()));
         TableClassification classified = TableClassifier.classify(list, doc, classification.imageHints(ctx.runId()),
                 classification.imagesDescribed(ctx.runId()));

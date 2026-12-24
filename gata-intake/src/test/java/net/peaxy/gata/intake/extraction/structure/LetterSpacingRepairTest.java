@@ -147,4 +147,18 @@ class LetterSpacingRepairTest {
         assertEquals(1, r.summary().decided());
         assertEquals(0, r.summary().unresolved());
     }
+
+    @Test
+    void aSplitTitleOfASpacedDocumentIsRepairedAndNoName() {
+        Section root = root("Noise Control System - Mai ntenance Log",
+                prose(1, "I n cold weathe r, fast e ng i n e sta rti ng hel ps rel ieve the loads on the el ectri ca l syste m."),
+                prose(2, "Record the Mai ntenance checks in the Mai ntenance log."));
+
+        LetterSpacingRepair.Result r = LetterSpacingRepair.repair(root, words, SETTINGS);
+
+        assertEquals("Noise Control System - Maintenance Log", r.root().children().getFirst().title());
+        assertEquals("Record the Maintenance checks in the Maintenance log.", texts(r.root()).get(1));
+        assertFalse(LetterSpacingRepair.documentWords(List.of("Record the Mai ntenance checks in the Mai ntenance log."),
+                words).contains("ntenance"), "a text with a split gives no names");
+    }
 }

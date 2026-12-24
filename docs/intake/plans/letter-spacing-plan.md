@@ -367,6 +367,13 @@ Steps 310 and 320 and the extraction preview build the structure without the wor
 - Cost: figure context and section paths change in the letter-spaced manuals, so their figure descriptions, context lines and questions are written again on the next run (model time for every figure of those manuals), and the evaluation sample's figure questions lose their wording again.
 - The icon tables (page 3-22 of the medium duty manual names 5 of 10 icons "Engine, Ether Start") are a question of which text a figure takes as context, not of spacing; looked at with the new descriptions.
 - Done when the conventional operators manual's figure chunks carry repaired section paths ("Diesel Exhaust Fluid (DEF)", not "D iesel Exhaust F l u id (D E F)").
+- Built in `STAGE8C-CHANGES.md`: steps 310 and 320 build with `TextRepairInputSource.forDocument(ctx.documentId())`; the extraction previews (`ProfileRecommendationService.preview`, `previewDraft`) build with the document's inputs through `ProfileEvaluation.of(list, conventions, inputs)`. `recommend` builds without them: it builds every sample under every profile, and the comparison of scores does not need the repair.
+
+## Stage 8c: split pieces (built; build and tests on Windows pending)
+
+A letter-spaced document's text is repaired only when it has a fragment (a piece of 1 to 3 letters no word test knows). "Noise Control System - Mai ntenance Log" has none: "Mai" is a dictionary word and "ntenance" long enough to pass for a name. `LetterSpacing.Counts` counts splits (neighbouring pieces with nothing printed between them that join into a known word that at least one of them is not); in a letter-spaced document a text with a split is repaired, and gives no document words.
+
+- On MinerU's raw text of the conventional operators manual: 23 more texts repaired, all headings and short lines ("STAN DARD GAUGES", "Truck I nformation", "Transm ission Retarder", "I ndex").
 
 ## Bundled re-run
 
@@ -377,6 +384,24 @@ The fixes that change what steps 310 to 400 produce go into one run of the affec
 3. `POST …/spaced-clauses/decide` over the clauses the last run stored; add the reviewed word candidates as project words.
 4. Run the four letter-spaced manuals and the steer axle manual again (`incrementRun=true`).
 5. Check: step 400's `letterSpacing` (with `decided`), `language`, `terms` and `garbled`; `GET …/garbled-documents`; the stage 0 query; `…/spaced-fragments`; `other-language-chunks.sql`; `GET …/split-words?decision=JOIN` filtered to rule `SPELLED` (stage 7's check); a new question sample for search, since figure questions are written again.
+
+### Bundled re-run results (run 5 of each letter-spaced manual)
+
+`POST …/spaced-clauses/decide` over the 130 open clauses: 89 readings stored; the rest refused (readings that changed more than spaces) or left unread, asked twice; one chat call ran into the 10-minute request timeout.
+
+| Document | Decided | Repaired | Ambiguous | Unresolved (run 4 → 5) | Tables described again | Acronym pairs | Garbled texts |
+|---|---|---|---|---|---|---|---|
+| medium duty | 68 | 2,529 | 5 | 71 → 14 | – | 39 (33 short forms) | 3 of 3,877 |
+| conventional 2017 | 40 | 1,471 | 2 | 48 → 6 | 17 | 34 (28) | 4 of 2,400 |
+| conventional maintenance | 30 | 1,177 | 1 | 30 → 5 | 50 | 18 (17) | 1 of 1,611 |
+| auto start-stop | 5 | 54 | 0 | 7 → 4 | 0 | 4 (3) | 0 of 192 |
+
+- Unresolved clauses over the four manuals: 156 → 29.
+- Language filter, auto start-stop: 108 French and 105 Spanish texts and 7 tables dropped (one Spanish text named Portuguese); 61 chunks left, 2 flagged by the stage 0 rule.
+- Garble report: no manual has more than 4 garbled texts, so none is an OCR candidate.
+- No acronym came from a table (`fromTables` 0 in every manual).
+- Step 320 builds with the repair inputs (stage 8b in `TableExtractionStepHandler`): tables whose caption or section path the repair changed are described again (the content hash covers both), and no table-description chunk of the three manuals run after the fix starts with a spaced title.
+- Stage 0 rule, chunks flagged by kind: conventional 2017 TEXT 8 of 273, FIGURE 13 of 175, TABLE_DESCRIPTION 1 of 16; maintenance TEXT 41 of 210, TABLE_DESCRIPTION 24 of 48, TABLE_ROWS 6 of 10, FIGURE 2 of 36. A sample of the medium duty manual's 76 flagged chunks held one spaced text (a table title from step 320 before the fix); the rest were single letters that belong (VIN codes, "X" marks of maintenance schedules, "50° F", figure callouts).
 
 ## Stage 9: garbled-text report (built; build and tests on Windows pending)
 
@@ -413,6 +438,7 @@ The repair changes chunk text, so affected documents need a new run (`POST …/d
 - **License review.** The library and word-data choice above rests on the published license texts; have them confirmed by whoever signs off third-party components for Peaxy products.
 - **Automatic OCR choice.** Deferred with stage 4b: stage 3's numbers showed PDFBox fixes 93–95% of the letter-spaced blocks in three of the four spaced manuals, and stage 6 takes most of the rest.
 
+- **Lines spaced letter by letter.** A line printed one letter at a time ("t ra n s m i s s i o n i s n ot s h i ft i n g , t h e n i t") has readings of equal word count ("is not" / "i snot", "then it" / "the nit"); the ambiguity check compares the readings with the most and the fewest words and does not see them, and the tie is broken by the sum of vocabulary scores, which a very frequent word ("the") can tip. Step 205 removes most such lines; a tie-break on the rarest word, as the ambiguity rule uses, would settle the rest.
 - **Spaced numbers in running text.** Settled by the text-layer re-read where PDFBox reads them; the word repair never joins digits, because list numbers and values sit next to each other ("2 Check", "6 . 2").
 - **Table cells.** Letter-spaced cells are left as printed. If stage 0 finds them, a cell-level repair with stricter rules (no short words joined across a column value) is the next step.
 - **Acronym glossary.** Planned in `claude/acronym-glossary-plan.md`; its harvest runs at step 400 after the repairs.

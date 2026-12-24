@@ -96,16 +96,33 @@ public final class LetterSpacing {
     }
 
     /** Words and fragments of one text, for the gate. */
-    public record Counts(int words, int fragments) {
+    /**
+     * @param splits neighbouring pieces that join into a known word that at least one of them is not
+     *               ("Mai ntenance": "Mai" is a word, "ntenance" is not, "Maintenance" is). A split
+     *               without a fragment: both pieces are long enough to pass for words or names
+     */
+    public record Counts(int words, int fragments, int splits) {
+
+        public Counts(int words, int fragments) {
+            this(words, fragments, 0);
+        }
 
         /** Letter-spaced on its own: enough words, and enough of them fragments. */
         public boolean spaced(Settings s) {
             return words >= s.minWords() && fragments >= s.fragmentShare() * words;
         }
 
-        /** Whether the text is repaired: letter-spaced on its own, or any fragment in a letter-spaced document. */
+        /**
+         * Whether the text is repaired: letter-spaced on its own, or, in a letter-spaced document, any
+         * fragment or split ("Noise Control System - Mai ntenance Log" has no fragment).
+         */
         public boolean gated(Settings s, boolean documentSpaced) {
-            return spaced(s) || (documentSpaced && fragments > 0);
+            return spaced(s) || (documentSpaced && (fragments > 0 || splits > 0));
+        }
+
+        /** Whether anything in the text looks spaced: a fragment or a split. */
+        public boolean pieces() {
+            return fragments > 0 || splits > 0;
         }
     }
 
@@ -295,6 +312,8 @@ public final class LetterSpacing {
     public static Counts count(String text, Predicate<String> word) {
         int words = 0;
         int fragments = 0;
+        int splits = 0;
+        Token previous = null;
         for (String raw : text.split("\\s+")) {
             if (raw.isEmpty()) {
                 continue;
@@ -305,9 +324,23 @@ public final class LetterSpacing {
                 if (t.fragment(word)) {
                     fragments++;
                 }
+                if (previous != null && split(previous, t, word)) {
+                    splits++;
+                }
             }
+            // Only pieces with nothing printed between them can be one word.
+            previous = t.joinable() && t.trail().isEmpty() ? t : null;
         }
-        return new Counts(words, fragments);
+        return new Counts(words, fragments, splits);
+    }
+
+    /** Two neighbouring pieces that join into a known word that at least one of them is not. */
+    private static boolean split(Token a, Token b, Predicate<String> word) {
+        if (!b.lead().isEmpty() || known(a.core(), word) && known(b.core(), word)) {
+            return false;
+        }
+        String joined = a.core() + b.core();
+        return joined.length() <= WordTest.MAX_LENGTH && known(joined, word);
     }
 
     /** The letters-only words of a text, as they are printed: what a clean text adds to the document's words. */

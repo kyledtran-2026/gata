@@ -337,7 +337,7 @@ public class TableExtractionStepHandler implements StepHandler {
      * @return null when every table has a stored result; otherwise the Retry that stops the step
      */
     private @Nullable StepResult describeAll(RunContext ctx, List<ToDescribe> todo, TimeoutStreak timeouts,
-                                             StepProgress.Tracker tracker) {
+                                            StepProgress.Tracker tracker) {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>(todo.size());
             for (ToDescribe t : todo) {
