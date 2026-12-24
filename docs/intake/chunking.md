@@ -197,7 +197,7 @@ Primary key `(space_id, chunk_id, variant, variant_no)`. Deleting a question del
 |---|---|---|
 | Content | `CONTENT` vectors, `_content_hnsw` | Cosine distance |
 | Questions | `QUESTION` vectors, `_question_hnsw`, each chunk once at its closest question | Cosine distance |
-| Keywords | `gata_chunks.tsv` and trigram search on `text` | `ts_rank_cd` plus a weight per code found |
+| Keywords | `gata_chunks.tsv` and trigram search on `text` | BM25, mapped into [0, 1), plus 1 per code found |
 
 The query is embedded once per query instruction among the searched projects, through the space's query spec, and that vector serves both vector lists. The content search:
 
@@ -219,6 +219,14 @@ The question search is the same scan with `variant = 'QUESTION'` and `variant_no
 - **Settings.** Each search runs in its own read-only transaction that sets `hnsw.ef_search` (`gata.search.ef-search`, raised to the rows asked for, at most 1000) and `hnsw.iterative_scan` with `set_config(..., true)`, so the settings end with it and never stay on a pooled connection.
 - **Filtering.** `project_id = ANY (...)` is applied while the index is scanned. With `iterative_scan` the scan continues until enough matching rows are found, so searching a few projects out of many still returns them. `relaxed_order` is faster than `strict_order` and the outer `ORDER BY` restores the order.
 - **Distance.** Cosine (`<=>`).
+
+**Keywords.** `KeywordSearch` holds the one keyword statement, used for the live chunks and for the evaluation baselines:
+
+- A chunk matches when it holds any word of the query, stop words left out and the rest stemmed. People type whole questions, and hardly any passage holds every word of one.
+- BM25 (k1 1.2, b 0.75, length in tokens) orders the matches: a word counts more the fewer of the searched chunks hold it, and long chunks do not win by length.
+- A "quoted phrase" must be in the chunk and a `-word` must not. The other words then only order the result.
+- Each code of the query (`QueryCodes`: part numbers, labels, acronyms) found in `text` adds 1, so an exact part number outranks prose.
+- The cost grows with the chunks that hold a word of the query: about 50 µs each, so about a second when 20,000 chunks match.
 
 **Fusion.** The lists are fused by weighted reciprocal rank fusion (`gata.search.rrf-k`, 60):
 

@@ -89,6 +89,33 @@ class BaselineSearchRepositoryTest {
     }
 
     @Test
+    void aWholeQuestionFindsPassagesWithoutAllItsWords() {
+        assertThat(texts(repository.keyword("How often should a driver drain moisture from the air tanks?", List.of(),
+                List.of(project), SIMPLE, 10))).containsExactly("Drain the air tanks daily.");
+        assertThat(repository.keyword("How should they?", List.of(), List.of(project), SIMPLE, 10)).isEmpty();
+    }
+
+    @Test
+    void aRareWordOutranksACommonOne() {
+        UUID other = project("brakes");
+        store(run(other, "tm-3"), SIMPLE, "Peterbilt brake pedal.", "Peterbilt brake lamp.", "Peterbilt brake hose.",
+                "Caging the spring chamber.");
+
+        List<String> found = texts(repository.keyword("caging a Peterbilt brake", List.of(), List.of(other), SIMPLE, 10));
+
+        assertThat(found).hasSize(4).first().isEqualTo("Caging the spring chamber.");
+    }
+
+    @Test
+    void aPhraseMustHoldAndAnExcludedWordMustNot() {
+        assertThat(texts(repository.keyword("wash \"air tanks\"", List.of(), List.of(project), SIMPLE, 10)))
+                .containsExactly("Drain the air tanks daily.");
+        assertThat(repository.keyword("\"tanks air\"", List.of(), List.of(project), SIMPLE, 10)).isEmpty();
+        assertThat(texts(repository.keyword("drain wash -tanks", List.of(), List.of(project), SIMPLE, 10)))
+                .containsExactly("Wash the cab.");
+    }
+
+    @Test
     void onlyTheNamedProjectsAreRead() {
         UUID other = project("drawings");
         store(run(other, "tm-2"), SIMPLE, "Drain the oil.");

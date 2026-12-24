@@ -389,7 +389,7 @@ One query vector serves both retrievals: questions are embedded as documents, so
 |---|---|---|
 | `VECTOR` | Content and questions, fused | Fused reciprocal rank, higher is better |
 | `VECTOR`, weight 0 or no question found | Content | Cosine distance, lower is closer |
-| `KEYWORD` | Keywords | `ts_rank_cd` plus code matches |
+| `KEYWORD` | Keywords | BM25 in [0, 1) plus code matches |
 | `HYBRID` | Content, questions, keywords, fused (questions left out at weight 0) | Fused reciprocal rank |
 
 A project without questions therefore searches exactly as it did without them: no question is found, and `VECTOR` stays content distance.

@@ -10,8 +10,8 @@ import java.util.UUID;
  *
  * @param rank            1-based position in the result
  * @param score           the mode's score: cosine distance of the content vector (VECTOR without
- *                        questions, lower is closer), ts_rank_cd plus code matches (KEYWORD), or the
- *                        fused reciprocal rank (HYBRID, and VECTOR with questions; higher is better)
+ *                        questions, lower is closer), BM25 in [0, 1) plus code matches (KEYWORD), or
+ *                        the fused reciprocal rank (HYBRID, and VECTOR with questions; higher is better)
  * @param contentRank     rank in the content vector list; 0 when it was not there
  * @param questionRank    rank in the question vector list; 0 when it was not there or questions were
  *                        not searched

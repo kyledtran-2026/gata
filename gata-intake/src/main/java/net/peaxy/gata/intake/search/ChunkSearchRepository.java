@@ -57,8 +57,10 @@ public class ChunkSearchRepository {
     public record ImageFile(String imageKey, Instant updated) {
     }
 
-    /** Each code found in a chunk's text adds this much to its ts_rank_cd score (which is mostly below 1). */
-    static final double CODE_WEIGHT = 1.0;
+    /** The live chunks of the given projects, for {@link KeywordSearch}. */
+    static final String KEYWORD_ROWS = """
+            FROM gata_chunks c
+            WHERE c.active AND c.project_id = ANY (CAST(:projects AS uuid[]))""";
 
     /** pgvector's upper bound for hnsw.ef_search; a larger value is rejected. */
     static final int MAX_EF_SEARCH = 1000;
@@ -246,39 +248,9 @@ public class ChunkSearchRepository {
                 """;
     }
 
-    /**
-     * Active chunks matching the words of the query or containing one of its codes, best first.
-     * <p>
-     * Words: websearch_to_tsquery reads what people type ("quoted phrase", or, -not) without ever
-     * failing on syntax, against the tsv column (header and text, English stemming, GIN index).
-     * ts_rank_cd normalization 32 maps the rank into [0, 1) so long chunks do not win by length.
-     * <p>
-     * Codes: the English parser cuts "MS51957-28" into pieces that match other part numbers too,
-     * so each code is also looked up as a case-insensitive substring through the trigram index, and
-     * every code a chunk contains adds {@link #CODE_WEIGHT}: an exact part number outranks prose.
-     */
+    /** Active chunks with words of the query or one of its codes, best first; see {@link KeywordSearch}. */
     public List<Ranked> keyword(String query, List<String> codes, Collection<UUID> projects, int limit) {
-        String patterns = arrayLiteral(codes.stream().map(ChunkSearchRepository::likePattern).toList());
-        return jdbc.sql("""
-                        WITH q AS (SELECT websearch_to_tsquery('english', :query) AS tsq)
-                        SELECT c.id,
-                               ts_rank_cd(c.tsv, q.tsq, 32)
-                                 + :codeWeight * (SELECT count(*) FROM unnest(CAST(:patterns AS text[])) p
-                                                  WHERE c.text ILIKE p) AS score
-                        FROM gata_chunks c, q
-                        WHERE c.active
-                          AND c.project_id = ANY (CAST(:projects AS uuid[]))
-                          AND (c.tsv @@ q.tsq OR c.text ILIKE ANY (CAST(:patterns AS text[])))
-                        ORDER BY score DESC, c.id
-                        LIMIT :limit
-                        """)
-                .param("query", query)
-                .param("codeWeight", CODE_WEIGHT)
-                .param("patterns", patterns)
-                .param("projects", ids(projects))
-                .param("limit", limit)
-                .query((rs, n) -> new Ranked(rs.getObject("id", UUID.class), rs.getDouble("score")))
-                .list();
+        return KeywordSearch.of(query).run(jdbc, KEYWORD_ROWS, Map.of("projects", ids(projects)), codes, limit);
     }
 
     /** Details of the given chunks, by id; ids no longer present are absent. */

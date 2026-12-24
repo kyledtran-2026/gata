@@ -1,0 +1,80 @@
+# Peterbilt operator's and maintenance manuals, and the PACCAR component manuals bound with them.
+#
+# Two page layouts share this profile, because their rules never match the same text:
+#  - Newer manuals open each chapter with a title "Chapter 5 | MAINTENANCE" and number pages 1, 2, 3.
+#  - Older manuals (2016-2017) print no chapter title. Pages are labelled 5-11, and each chapter is
+#    divided into sections whose names are in capitals ("COOLING SYSTEM").
+# With one profile the project can pin it as its only candidate, so no score decides.
+#
+# No rule takes a number as a heading. The only numbers in these manuals are procedure steps and the
+# callouts of dashboard figures ("46. Power Take-off (PTO), Forward"). As numbered headings they
+# would hold every heading that follows them, up to the next number.
+
+name: peterbilt-manuals
+description: >-
+  Peterbilt operator's and maintenance manuals and PACCAR engine, transmission and axle operator's
+  manuals: "Chapter 5 | MAINTENANCE" titles or 5-11 page labels, capitalized section names, and
+  headings without numbers.
+
+structure:
+  headings:
+    # "Chapter 5 | MAINTENANCE"; the French and Spanish parts of trilingual manuals open their own.
+    - name: chapter
+      kind: CHAPTER
+      in: [TITLE]
+      pattern: '^(?i:chapter|chapitre|cap[ií]tulo)\s+(?<number>\d{1,2})\b[\s|.:\-–]*(?<title>.*)$'
+      depth: 1
+      heading: 'Chapter {number} {title}'
+
+    # Section names of the older manuals, listed so that a switch label in capitals ("PUMP MODE") does
+    # not open a section. They carry no number: the number group can never match, on purpose, because the
+    # SECTION kind (which keeps the headings below it together) requires the group.
+    - name: section-operation
+      kind: SECTION
+      in: [TITLE]
+      pattern: '^(?<number>(?!))?(?<title>INTRODUCTION|CAB AND FRAME ACCESS|GETTING TO YOUR ENGINE|SEATS AND RESTRAINTS|START-UP|WHAT TO DO IF\.*|JUMP STARTING VEHICLES|VEHICLE RECOVERY AND SPRING BRAKES|INSTRUMENT PANEL|WARNING SYMBOLS|DRIVER INFORMATION DISPLAY|STANDARD GAUGES|OPTIONAL GAUGES|SWITCHES|STEERING COLUMN-MOUNTED CONTROLS|DASH- AND DOOR-MOUNTED CONTROLS|HEATING AND AIR CONDITIONING|ACCESSORIES)$'
+      depth: 2
+      heading: '{title}'
+
+    - name: section-driving
+      kind: SECTION
+      in: [TITLE]
+      pattern: '^(?<number>(?!))?(?<title>STARTING & OPERATING|OPERATING THE (?:ENGINE|TRANSMISSION|BRAKE SYSTEM)|CRUISE CONTROL|AXLE|SUSPENSION|AFTER-TREATMENT SYSTEM|DRIVING TIPS AND TECHNIQUES|SLEEPER BUNKS|STOPPING THE ENGINE)$'
+      depth: 2
+      heading: '{title}'
+
+    - name: section-maintenance
+      kind: SECTION
+      in: [TITLE]
+      pattern: '^(?<number>(?!))?(?<title>PREVENTIVE MAINTENANCE SCHEDULE|LUBRICANT SPECIFICATIONS|(?:AIR|BRAKE|COOLING|FUEL|STEERING) SYSTEM|CAB|ELECTRICAL|ENGINE|FRAME|(?:FRONT|REAR) AXLE AND SUSPENSION|HEATER AND AIR CONDITIONER|NOISE (?:AND )?EMISSION CONTROL|DRIVELINE|TIRES AND WHEEL|WHEEL BEARING|TRANSMISSION MAINTENANCE|TRANSMISSION AND CLUTCH|CLUTCH|CONSUMER INFORMATION(?: AND VEHICLE IDENTIFICATION)?|VEHICLE EMISSIONS LIMITED EXPRESS WARRANTY(?: RELATED TO .*)?)$'
+      depth: 2
+      heading: '{title}'
+
+  # Titles that are text. They stay in the section they are printed in, and nothing is dropped.
+  bodyTitles:
+    # An alert label whose symbol was read as a letter: "i NOTE", "1 NOTE", "A WARN ING !".
+    - '^(?:[Ai1l△⚠¡]\s*)*(?:W\s*A\s*R\s*N\s*I\s*N\s*G|C\s*A\s*U\s*T\s*I\s*O\s*N|N\s*O\s*T\s*E)\s*!?$'
+    - '^(?:[Ai1l△⚠¡]\s*)*(?:AVERTISSEMENT|ATTENTION|REMARQUE|ADVERTENCIA|PRECAUCIÓN|NOTA)\s*!?$'
+    # A numbered step: a sentence of four words or more, or one that starts with an instruction. "19. Engine, Ether Start",
+    # a callout, stays a heading beside its neighbours.
+    - '^\d{1,2}\s?[.)]?\s+\S+(?:\s+\S+){3,}[.:]$'
+    - '^\d{1,2}\s?[.)]?\s+(?:Apply|Be|Begin|Check|Come|Depress|Do|Evaluate|Face|Gently|Install|Lift|Locate|Place|Press|Pull|Push|Reinstall|Release|Remove|Replace|Rotate|Set|Slide|Slow|Then|To|Turn(?! Signal)|Use|When|Wipe|After|Before|If)\b'
+    # Lead-ins and cross-reference labels.
+    - '^(?:Examples?|Exemples?|Ejemplos?|See Also|In this Chapter|Related (?:concepts|tasks|reference|information))\s*:?$'
+    - '^©'
+    # Dashboard symbols read as one to three characters of another script.
+    - '^[^\x00-\x7F]{1,3}$'
+
+  unnumberedTitles: HEADING
+
+  # The older manuals: chapter 5 opens where the labels change from 4-n to 5-n.
+  pageLabels:
+    chapterKey: '^(?<key>\d{1,2})-\d{1,4}$'
+    chapterHeading: 'Chapter {key}'
+
+chunking:
+  targetTokens: 400
+  maxTokens: 800
+  overlapTokens: 0
+  exclude: [NAVIGATION, DECORATIVE_IMAGES]
+  tableInlineMaxRows: 30

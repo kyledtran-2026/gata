@@ -23,7 +23,7 @@ import java.util.UUID;
  * vectors and keywords. Baselines have no questions and no images.
  *
  * <p>The scoring is the live index's, so a difference between two results comes from what is indexed:
- * the same distance on the same type, and the same text rank and weight per code. Only the vector scan
+ * the same distance on the same type, and the same keyword search. Only the vector scan
  * differs: it is exact, because these tables have no vector index.
  *
  * <p>Rows of the active runs of ACTIVE documents only, joined through gata_documents: the live
@@ -34,6 +34,12 @@ public class BaselineSearchRepository {
 
     /** gata_chunks.kind of running text, the only kind a baseline has. */
     static final String KIND = "TEXT";
+
+    /** The chunks of a level in the given projects, for {@link KeywordSearch}. */
+    static final String KEYWORD_ROWS = """
+            FROM gata_baseline_chunks c
+            JOIN gata_documents d ON d.active_run_id = c.ingestion_run_id AND d.status = 'ACTIVE'
+            WHERE c.level = :level AND c.project_id = ANY (CAST(:projects AS uuid[]))""";
 
     private final JdbcClient jdbc;
 
@@ -67,33 +73,11 @@ public class BaselineSearchRepository {
                 """.formatted(space.searchCast());
     }
 
-    /** Chunks of the level matching the query's words or containing one of its codes, best first. */
+    /** Chunks of the level with words of the query or one of its codes, best first; see {@link KeywordSearch}. */
     public List<Ranked> keyword(String query, List<String> codes, Collection<UUID> projects, BaselineLevel level,
                                 int limit) {
-        return jdbc.sql("""
-                        WITH q AS (SELECT websearch_to_tsquery('english', :query) AS tsq)
-                        SELECT c.id,
-                               ts_rank_cd(c.tsv, q.tsq, 32)
-                                 + :codeWeight * (SELECT count(*) FROM unnest(CAST(:patterns AS text[])) p
-                                                  WHERE c.text ILIKE p) AS score
-                        FROM gata_baseline_chunks c
-                        JOIN gata_documents d ON d.active_run_id = c.ingestion_run_id AND d.status = 'ACTIVE'
-                        CROSS JOIN q
-                        WHERE c.level = :level
-                          AND c.project_id = ANY (CAST(:projects AS uuid[]))
-                          AND (c.tsv @@ q.tsq OR c.text ILIKE ANY (CAST(:patterns AS text[])))
-                        ORDER BY score DESC, c.id
-                        LIMIT :limit
-                        """)
-                .param("query", query)
-                .param("codeWeight", ChunkSearchRepository.CODE_WEIGHT)
-                .param("patterns", ChunkSearchRepository.arrayLiteral(
-                        codes.stream().map(ChunkSearchRepository::likePattern).toList()))
-                .param("projects", ids(projects))
-                .param("level", level.code())
-                .param("limit", limit)
-                .query((rs, n) -> new Ranked(rs.getObject("id", UUID.class), rs.getDouble("score")))
-                .list();
+        return KeywordSearch.of(query).run(jdbc, KEYWORD_ROWS,
+                Map.of("projects", ids(projects), "level", level.code()), codes, limit);
     }
 
     /** Details of the given baseline chunks, by id; ids no longer present are absent. */
