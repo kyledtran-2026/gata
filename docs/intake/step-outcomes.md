@@ -10,13 +10,13 @@ Whether a step is optional depends on the document type: an image description en
 
 | Types | Steps | Optional |
 |---|---|---|
-| pdf | 100, 200, 205, 300, 310, 320, 400, 500, 600, 700, 1000 | 205, 300, 310, 320, 500, 600 |
-| doc, docx, ppt, pptx, odt, odp, rtf, epub, html, htm | 100, 200, 300, 310, 320, 400, 500, 600, 700, 1000 | 300, 310, 320, 500, 600 |
-| md, markdown, csv, tsv, xlsx, xls | 100, 210, 320, 400, 500, 600, 700, 1000 | 320, 500, 600 |
-| txt | 100, 210, 400, 500, 600, 700, 1000 | 500, 600 |
+| pdf | 100, 200, 205, 215, 300, 310, 320, 400, 500, 600, 700, 1000 | 205, 300, 310, 320, 500, 600 |
+| doc, docx, ppt, pptx, odt, odp, rtf, epub, html, htm | 100, 200, 215, 300, 310, 320, 400, 500, 600, 700, 1000 | 300, 310, 320, 500, 600 |
+| md, markdown, csv, tsv, xlsx, xls | 100, 210, 215, 320, 400, 500, 600, 700, 1000 | 320, 500, 600 |
+| txt | 100, 210, 215, 400, 500, 600, 700, 1000 | 500, 600 |
 | png, jpg, jpeg | 100, 300, 400, 600, 700, 1000 | 600 |
 
-Parsing (200, 210), chunking (400) and embedding (700) are always required: without them there is nothing to search. Step `reread_text` (205) reads a PDF's text layer again with PDFBox; when it cannot (a PDF PDFBox cannot open), the run goes on with MinerU's text. An uploaded image has no context lines (500): its one chunk is its own description, so there is no surrounding document to place it in. A type's actual step list is what `gata_map_ingestion_steps.steps` says; the optional column only marks which of its steps may be skipped.
+Parsing (200, 210), chunking (400) and embedding (700) are always required: without them there is nothing to search. The language check (215) is required so that it can stop a document that is in the wrong project before the optional model steps work on it. Step `reread_text` (205) reads a PDF's text layer again with PDFBox; when it cannot (a PDF PDFBox cannot open), the run goes on with MinerU's text. An uploaded image has no context lines (500): its one chunk is its own description, so there is no surrounding document to place it in. A type's actual step list is what `gata_map_ingestion_steps.steps` says; the optional column only marks which of its steps may be skipped.
 
 Step ids are defined in `net.peaxy.gata.intake.ingestion.step.Steps`; SQL names the first and last with `gata_first_step()` and `gata_last_step()`, and `StepsTest` checks that the code, the catalog and the functions agree.
 

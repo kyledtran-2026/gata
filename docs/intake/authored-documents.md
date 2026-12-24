@@ -21,11 +21,11 @@ Each rule below applies only when `ContentList.authored()` is true; MinerU docum
 
 | Types | Steps | Why |
 |---|---|---|
-| md, markdown | 100, 210, 320, 400, 500, 600, 700, 1000 | `extract_tables` stores Markdown tables |
-| txt | 100, 210, 400, 500, 600, 700, 1000 | No tables; column-aligned text stays preformatted |
-| csv, tsv, xlsx, xls | 100, 210, 320, 400, 500, 600, 700, 1000 | `extract_tables` stores and describes each sheet's table |
+| md, markdown | 100, 210, 215, 320, 400, 500, 600, 700, 1000 | `extract_tables` stores Markdown tables |
+| txt | 100, 210, 215, 400, 500, 600, 700, 1000 | No tables; column-aligned text stays preformatted |
+| csv, tsv, xlsx, xls | 100, 210, 215, 320, 400, 500, 600, 700, 1000 | `extract_tables` stores and describes each sheet's table |
 
-None has `describe_images` (300; no images) or `reread_table_pages` (310; no page images to read again). The doc types and step lists are in `V1_10__seed_data.sql`; the spreadsheet types accept the content types Tika reports (`text/csv`, `text/tab-separated-values`, `text/plain`, the spreadsheet types, `application/x-tika-ooxml`, `application/x-tika-msoffice`).
+None has `describe_images` (300; no images) or `reread_table_pages` (310; no page images to read again). `check_language` (215) stops a file that has nothing in its project's language (`claude/chunk-quality.md`, *Project language*). The doc types are in `V1_10__seed_data.sql`, the step lists there and in `V1_28__check_language_step.sql`; the spreadsheet types accept the content types Tika reports (`text/csv`, `text/tab-separated-values`, `text/plain`, the spreadsheet types, `application/x-tika-ooxml`, `application/x-tika-msoffice`).
 
 ## Structure and tables
 

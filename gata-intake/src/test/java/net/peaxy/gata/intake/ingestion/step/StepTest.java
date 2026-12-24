@@ -8,6 +8,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,8 +25,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class StepTest {
 
     private static final String SEED = "db/migration/V1_10__seed_data.sql";
+    private static final String REREAD_TEXT = "db/migration/V1_19__reread_text_step.sql";
+    private static final String CHECK_LANGUAGE = "db/migration/V1_28__check_language_step.sql";
     /** Steps added after the frozen baseline, each with its INSERT INTO gata_ingestion_steps. */
-    private static final List<String> STEP_MIGRATIONS = List.of("db/migration/V1_19__reread_text_step.sql");
+    private static final List<String> STEP_MIGRATIONS = List.of(REREAD_TEXT, CHECK_LANGUAGE);
     private static final String FUNCTIONS = "db/migration/V1_01__extensions_and_functions.sql";
     private static final String VIEWS = "db/migration/R__views.sql";
     private static final Pattern STEP_FUNCTION = Pattern.compile(
@@ -34,6 +37,10 @@ class StepTest {
     private static final Pattern VIEW_STEP = Pattern.compile("SELECT ingestion_run_id(?: AS run_id)?, (\\d+)");
     private static final Pattern CATALOG_ROW = Pattern.compile("\\(\\s*(\\d+)\\s*,\\s*'([a-z_]+)'");
     private static final Pattern STEP_LIST = Pattern.compile("'\\{([0-9,]+)}'");
+    /** A type's row in the seed: extension, step list, optional steps. */
+    private static final Pattern SEED_LIST = Pattern.compile("\\('([a-z]+)',\\s*'\\{([0-9,]+)}',\\s*'\\{([0-9,]*)}'\\)");
+    /** A step list V1_28 gives to types: the list, then the extensions. */
+    private static final Pattern LIST_UPDATE = Pattern.compile("SET steps = '\\{([0-9,]+)}'\\s+WHERE ext IN \\(([^)]+)\\)");
 
     @Test
     void constantsAreInIdOrder() {
@@ -97,6 +104,9 @@ class StepTest {
         // Before the last parsing step, so a run held at parse_authored has its text read again.
         assertThat(Step.REREAD_TEXT.isAfter(Step.PARSE_MINERU)).isTrue();
         assertThat(Step.REREAD_TEXT.isBefore(Step.PARSE_AUTHORED)).isTrue();
+        // After either parser, and before the first step that calls a model.
+        assertThat(Step.CHECK_LANGUAGE.isAfter(Step.PARSE_AUTHORED)).isTrue();
+        assertThat(Step.CHECK_LANGUAGE.isBefore(Step.DESCRIBE_IMAGES)).isTrue();
     }
 
     @Test
@@ -107,6 +117,7 @@ class StepTest {
         assertThat(ModelService.EMBEDDING.steps()).containsExactly(Step.EMBED);
         assertThat(Step.CHUNK.service()).isNull();
         assertThat(Step.REREAD_TEXT.service()).isNull();
+        assertThat(Step.CHECK_LANGUAGE.service()).isNull();
     }
 
     @Test
@@ -146,13 +157,16 @@ class StepTest {
     @Test
     void stepListsUseOnlyKnownSteps() throws IOException {
         // Arrays have no foreign key, so this is the build's check of the seeded and updated step lists.
+        List<String> texts = new ArrayList<>(List.of(insertBlock(SEED, "gata_map_ingestion_steps")));
+        for (String migration : STEP_MIGRATIONS) {
+            texts.add(resource(migration));
+        }
         int lists = 0;
-        for (String text : List.of(insertBlock(SEED, "gata_map_ingestion_steps"), resource(STEP_MIGRATIONS.getFirst()))) {
+        for (String text : texts) {
             Matcher list = STEP_LIST.matcher(text);
             while (list.find()) {
                 lists++;
-                List<Integer> ids = Arrays.stream(list.group(1).split(",")).map(Integer::parseInt).toList();
-                for (int id : ids) {
+                for (int id : ids(list.group(1))) {
                     assertThat(Step.find(id)).as("step %d in a step list", id).isPresent();
                 }
             }
@@ -162,10 +176,43 @@ class StepTest {
 
     @Test
     void theTextReReadIsAnOptionalStepOfPdfsOnly() throws IOException {
-        String update = resource(STEP_MIGRATIONS.getFirst());
+        String update = resource(REREAD_TEXT);
         assertThat(update).contains("WHERE ext = 'pdf'")
                 .contains("steps          = '{100,200,205,300,310,320,400,500,600,700,1000}'")
                 .contains("optional_steps = '{205,300,310,320,500,600}'");
+    }
+
+    /**
+     * V1_28 gives every type with a parsing step its earlier list plus the language check, and leaves
+     * optional_steps alone, which makes the check required: a failure of an optional step is skipped.
+     */
+    @Test
+    void theLanguageCheckIsARequiredStepOfEveryParsedType() throws IOException {
+        Map<String, List<Integer>> expected = new TreeMap<>();
+        Matcher seed = SEED_LIST.matcher(insertBlock(SEED, "gata_map_ingestion_steps"));
+        while (seed.find()) {
+            List<Integer> steps = new ArrayList<>(ids(seed.group(2)));
+            if (!steps.contains(Step.PARSE_MINERU.id()) && !steps.contains(Step.PARSE_AUTHORED.id())) {
+                continue; // an uploaded image: no text to check
+            }
+            if (seed.group(1).equals("pdf")) {
+                steps.add(Step.REREAD_TEXT.id()); // V1_19
+            }
+            steps.add(Step.CHECK_LANGUAGE.id());
+            expected.put(seed.group(1), steps.stream().sorted().toList());
+        }
+        assertThat(expected).isNotEmpty();
+
+        String migration = resource(CHECK_LANGUAGE);
+        Map<String, List<Integer>> updated = new TreeMap<>();
+        Matcher update = LIST_UPDATE.matcher(migration);
+        while (update.find()) {
+            for (String ext : update.group(2).split(",")) {
+                updated.put(ext.strip().replace("'", ""), ids(update.group(1)));
+            }
+        }
+        assertThat(updated).isEqualTo(expected);
+        assertThat(migration).doesNotContain("SET optional_steps").doesNotContain("optional_steps =");
     }
 
     @Test
@@ -193,6 +240,10 @@ class StepTest {
             found++;
         }
         assertThat(found).as("step ids found in " + VIEWS).isPositive();
+    }
+
+    private static List<Integer> ids(String list) {
+        return Arrays.stream(list.split(",")).map(Integer::parseInt).toList();
     }
 
     private static List<String> catalogMigrations() {

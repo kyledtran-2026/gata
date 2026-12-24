@@ -51,11 +51,13 @@ public class RunRefreshService {
     private static final Logger LOG = LoggerFactory.getLogger(RunRefreshService.class);
 
     /**
-     * The first step after parsing. Refreshing from parsing (MinerU or the authored-file converter)
-     * or earlier would change element indexes under the stored results, so fromStep must be at
-     * least this.
+     * The first step after the file has become a content list. Refreshing from parsing (MinerU or the
+     * authored-file converter) or earlier would change element indexes under the stored results, so
+     * fromStep must be at least this. The language check only reads the list, so a document that
+     * failed it goes on from there, without parsing again, once its project's language is corrected:
+     * the refresh gives the run the project's current language.
      */
-    static final Step FIRST_AFTER_PARSING = Step.DESCRIBE_IMAGES;
+    static final Step FIRST_AFTER_PARSING = Step.CHECK_LANGUAGE;
 
     /** A run of a project refresh that was put back to {@code fromStep}. */
     public record RequestedRun(UUID runId, UUID documentId, String document) {

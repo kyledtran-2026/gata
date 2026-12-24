@@ -47,7 +47,7 @@ The reset runs only when all three hold:
    ```
    gata.dev.reset: deleted N objects from bucket gata; dropping every object in schema(s) public
    Successfully applied N migrations to schema "public", now at version v1.14
-   Step catalog matches the Step enum: 11 steps, 100 (upload) to 1000 (completed)
+   Step catalog matches the Step enum: 13 steps, 100 (upload) to 1000 (completed)
    Coded values match their CHECK constraints: N enums, M columns
    Registered embedding space 1 (...) as ACTIVE: ... canaries
    Canary check REGISTER of embedding space 1 (...): passed
@@ -58,7 +58,7 @@ The reset runs only when all three hold:
 
 The first space registered on an empty database becomes ACTIVE by itself, so searches work as soon as documents reach step 700.
 
-Step ids leave gaps and their hundreds digit is the phase: 100 upload, 200 MinerU parse, 210 authored-file parse, 300 image descriptions, 310 table page re-reads, 320 table extraction, 400 chunking, 500 context lines, 600 questions, 700 embedding, 1000 completed. `gata_ingestion_steps` lists them, and `gata_map_ingestion_steps` gives each document type its steps and which of them are optional.
+Step ids leave gaps and their hundreds digit is the phase: 100 upload, 200 MinerU parse, 205 text read again (PDF), 210 authored-file parse, 215 language check, 300 image descriptions, 310 table page re-reads, 320 table extraction, 400 chunking, 500 context lines, 600 questions, 700 embedding, 1000 completed. `gata_ingestion_steps` lists them, and `gata_map_ingestion_steps` gives each document type its steps and which of them are optional.
 
 ## 2. Shell setup
 
@@ -130,7 +130,7 @@ curl -s -X PUT -H "$H" -H "$J" -d '{"holdAfterStep":null,"candidateProfileIds":[
   $GATA/api/v1/projects/$PROJECT_ID/ingestion-settings | jq '{language, holdAfterStep, profileSelection}'
 ```
 
-The PUT replaces the hold and the candidates, so send their current values with it; a PUT without `language` keeps the language. It can be changed while a learning session is open. A run copies the language when it is created, so documents already ingested take a changed one when they are uploaded again with `?incrementRun=true`. A refresh from step 400 is not enough: the tables read by steps 310 and 320 would still be those of the old language.
+The PUT replaces the hold and the candidates, so send their current values with it; a PUT without `language` keeps the language. It can be changed while a learning session is open. A run copies the language when it is created, so documents already ingested take a changed one when they are uploaded again with `?incrementRun=true`, or refreshed with `?fromStep=check_language`, which does not parse again. A refresh from step 400 is not enough: the tables read by steps 310 and 320 would still be those of the old language.
 
 ## 6. Upload
 
@@ -598,7 +598,13 @@ GATA compares the database with its enums after Flyway and before the worker sta
 
 ### `Document is fr, project is en`
 
-Step 400 found text in another language and none in the project's, so no chunks were stored and the run is FAILED. A retrigger gives the same answer. Upload the document to a project of its language.
+Step `check_language` (215) found text in another language and none in the project's, so the run is FAILED before any model step. A run whose step list has no step 215 fails at step 400 with the same message. A retrigger gives the same answer, because the run keeps its language. Upload the document to a project of its language.
+
+If the project's language was wrong, set it (section 5) and refresh the run from the check:
+
+```bash
+curl -s -X POST -H "$H" "$GATA/api/v1/runs/$RUN_ID/refresh?fromStep=check_language" | jq '{currentStep, stepStatus}'
+```
 
 If the document is in the project's language after all, the detector was wrong about nearly all of its text: look at what MinerU or step 205 made of it (`GET /api/v1/documents/{documentId}/text-layer-check`), because text broken into single letters no longer reads as any language.
 
@@ -612,7 +618,7 @@ A run whose worker kept dying mid-step fails with `Step N did not finish after M
 
 ### Required and optional steps
 
-Each document type marks some of its steps optional (`gata_map_ingestion_steps.optional_steps`): for a PDF, image descriptions (300), table page re-reads (310), table descriptions (320), context lines (500) and questions (600). Parsing, chunking and embedding are always required. What a step's outcome does to the run:
+Each document type marks some of its steps optional (`gata_map_ingestion_steps.optional_steps`): for a PDF, image descriptions (300), table page re-reads (310), table descriptions (320), context lines (500) and questions (600). Parsing, the language check, chunking and embedding are always required. What a step's outcome does to the run:
 
 | Step returns | Required step | Optional step |
 |---|---|---|

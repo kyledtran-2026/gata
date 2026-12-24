@@ -151,7 +151,7 @@ Four different operations. The UI should name them separately.
 | The same for every document of a project | `POST /projects/{projectId}/refresh?fromStep=&mode=&onlyGaps=` | `fromStep` is required here |
 | Start over from parsing, as a new run | `POST /projects/{projectId}/documents?incrementRun=true` with the file | No unfinished run, else 409 `IN_PROGRESS` |
 
-- `fromStep`: a step code or id, `describe_images` or later. Default for one run: `describe_images`. **That step and every later one run again.** A step the document type does not have is a 400.
+- `fromStep`: a step code or id, `check_language` or later. Default for one run: `describe_images`. A run that failed with `Document is fr, project is en` is refreshed from `check_language` after the project's language is corrected; a retrigger keeps the old language and fails again. **That step and every later one run again.** A step the document type does not have is a 400.
 - `mode`: `STALE` (default) redoes results written by another model or prompt version. `ALL` redoes every result. `FAILED` redoes only failed and missing results. Failed and missing results are redone in every mode. Labels: `GET /enums/refreshMode`.
 - All answer 202 (a new run: 201) and work in the background. During a refresh the document's existing data stays searchable.
 - A project refresh returns `{ requested, skipped, ... }`. Each skipped document has a `reason`: show the list.
@@ -259,7 +259,7 @@ A list of single feedback records: no operation.
 
 ## Steps, states and labels
 
-Do not keep a list of steps or labels in the UI. `GET /enums` returns every coded value with its label and description; `GET /enums/step` returns the steps. A PDF may also have `reread_text` (205), depending on the server's build. The steps are `upload`, `parse_mineru`, `parse_authored`, `describe_images`, `reread_table_pages`, `extract_tables`, `chunk`, `context_lines`, `questions`, `embed`, `completed`.
+Do not keep a list of steps or labels in the UI. `GET /enums` returns every coded value with its label and description; `GET /enums/step` returns the steps. A PDF may also have `reread_text` (205), and every parsed document `check_language` (215), depending on the server's build. The steps are `upload`, `parse_mineru`, `parse_authored`, `describe_images`, `reread_table_pages`, `extract_tables`, `chunk`, `context_lines`, `questions`, `embed`, `completed`.
 
 ## Operations that do not exist
 
@@ -294,7 +294,7 @@ Also without a screen: releasing all held runs of a project, question settings, 
 ## Rerun
 
 1. Name the action by what it does: **Retry** for a failed run, **Refresh** for a completed one.
-2. Refresh opens a dialog with the step to start from (from `GET /enums/step`, `describe_images` or later) and the mode.
+2. Refresh opens a dialog with the step to start from (from `GET /enums/step`, `check_language` or later) and the mode.
 3. Add **Refresh all documents** to the project, with the same choices and "Only documents with gaps". Show the skipped documents and their reasons.
 4. Add **Start over** on uploaded documents: it asks for the file again and sends `incrementRun=true`.
 5. After an upload, read `action` in the answer. The page says "1 document uploaded" and opens Runs even when nothing was started.

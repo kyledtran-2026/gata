@@ -104,6 +104,7 @@ A list of strings on a column that no enum claims stops startup, so a coded colu
 | 200 | `parse_mineru` | PARSING | MINERU |
 | 205 | `reread_text` | PARSING | |
 | 210 | `parse_authored` | PARSING | |
+| 215 | `check_language` | PARSING | |
 | 300 | `describe_images` | ENRICHMENT | VISION |
 | 310 | `reread_table_pages` | ENRICHMENT | VISION |
 | 320 | `extract_tables` | ENRICHMENT | CHAT |
@@ -130,7 +131,7 @@ The step catalog (gata_ingestion_steps) does not match the Step enum:
 The database was seeded by another build. Reset it (GATA_DEV_RESET=true) or align V1_10__seed_data.sql and Step.
 ```
 
-On success it logs `Step catalog matches the Step enum: 11 steps, 100 (upload) to 1000 (completed)`.
+On success it logs `Step catalog matches the Step enum: 13 steps, 100 (upload) to 1000 (completed)`.
 
 **`EnumCatalog`** scans `net.peaxy.gata` for `@Catalogued` types, nested enums included, and refuses: a type that is not an enum or does not implement `CodedValue`; a name that is not lower camel case or is used twice; a column that is not `table.column` in lower case or is claimed twice; an enum without constants; a constant without a code, label or description; two constants with one code.
 
@@ -254,7 +255,7 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 
 | Test | What it proves |
 |---|---|
-| `StepTest` | Declaration order is id order; phases follow the hundreds digit; lookups by id and code round-trip; JSON writes the id and reads either form; the enum equals the seeded catalog in `V1_10__seed_data.sql`, and seeded step lists use known steps only |
+| `StepTest` | Declaration order is id order; phases follow the hundreds digit; lookups by id and code round-trip; JSON writes the id and reads either form; the enum equals the catalog of `V1_10__seed_data.sql` and the later step migrations (V1_19, V1_28), and their step lists use known steps only |
 | `StepConvertersTest`, `StepCatalogVerifierTest` | Both input forms through MVC and property binding; every kind of catalog difference |
 | `EnumCatalogTest` | Each refusal of section 4, and declaration order kept |
 | `CheckConstraintParserTest` | `IN` lists, equalities, integer lists, the step log outcome check, lists inside function arguments ignored |

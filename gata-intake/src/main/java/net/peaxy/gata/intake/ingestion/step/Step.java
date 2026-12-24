@@ -30,8 +30,8 @@ import java.util.stream.Collectors;
  * <li>the <b>constant</b> ({@code CHUNK}) is what Java code uses.</li>
  * </ul>
  *
- * <p>The rows of {@code gata_ingestion_steps} (V1_10__seed_data.sql, and V1_19 for step 205) must
- * match this enum by id and code: {@code StepTest} checks those migrations in the build, and
+ * <p>The rows of {@code gata_ingestion_steps} (V1_10__seed_data.sql, V1_19 for step 205, and V1_28
+ * for step 215) must match this enum by id and code: {@code StepTest} checks those migrations in the build, and
  * {@code StepCatalogVerifier} checks the database at startup. Constants are declared in id order,
  * so {@link #compareTo} is pipeline order too.
  *
@@ -55,6 +55,8 @@ public enum Step implements CodedValue {
             "Text of MinerU's blocks read again from the PDF's text layer where the letters match and the word breaks are better"),
     PARSE_AUTHORED(210, "parse_authored", Phase.PARSING, null, "Parsing (authored file)",
             "Markdown, text, CSV, or spreadsheet converted to a content list"),
+    CHECK_LANGUAGE(215, "check_language", Phase.PARSING, null, "Language check",
+            "Document checked for text in the project's language, before any model step works on it"),
     DESCRIBE_IMAGES(300, "describe_images", Phase.ENRICHMENT, ModelService.VISION, "Image descriptions",
             "Images described by the vision model and stored in gata_images"),
     REREAD_TABLE_PAGES(310, "reread_table_pages", Phase.ENRICHMENT, ModelService.VISION, "Table pages read again",
@@ -111,7 +113,7 @@ public enum Step implements CodedValue {
         return phase;
     }
 
-    /** The outside service the step calls; null for steps that call none (upload, authored parsing, chunking). */
+    /** The outside service the step calls; null for steps that call none (upload, authored parsing, the language check, chunking). */
     public @Nullable ModelService service() {
         return service;
     }

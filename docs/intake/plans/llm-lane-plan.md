@@ -16,13 +16,13 @@ GATA parses documents with MinerU one after another and runs the model steps of 
 
 | Doc type | Steps | In the `llm` lane |
 |---|---|---|
-| pdf | 100, 200, 205, 300, 310, 320, 400, 500, 600, 700, 1000 | 300 to 600 |
-| docx, … | 100, 200, 300, 310, 320, 400, 500, 600, 700, 1000 | 300 to 600 |
+| pdf | 100, 200, 205, 215, 300, 310, 320, 400, 500, 600, 700, 1000 | 300 to 600 |
+| docx, … | 100, 200, 215, 300, 310, 320, 400, 500, 600, 700, 1000 | 300 to 600 |
 | png, jpg | 100, 300, 400, 600, 700, 1000 | 300 to 600 |
-| md, csv, xlsx | 100, 210, 320, 400, 500, 600, 700, 1000 | 320 to 600 |
-| txt | 100, 210, 400, 500, 600, 700, 1000 | 400 to 600 |
+| md, csv, xlsx | 100, 210, 215, 320, 400, 500, 600, 700, 1000 | 320 to 600 |
+| txt | 100, 210, 215, 400, 500, 600, 700, 1000 | 400 to 600 |
 
-Step 700 (embedding) is outside the lane: the embedding server is a separate vLLM container, so run A embeds while run B is in its model steps. Step 205 (`reread_text`) calls no service and runs before the lane, right after MinerU's parse.
+Step 700 (embedding) is outside the lane: the embedding server is a separate vLLM container, so run A embeds while run B is in its model steps. Steps 205 (`reread_text`) and 215 (`check_language`) call no service and run before the lane, so a document in the wrong language never takes a slot.
 
 **Lane membership is stored on the run** (`gata_ingestion_runs.lane`), not derived from its position. A run gets it only through admission, so a retriggered or refreshed run that lands on a lane step waits its turn like any other.
 

@@ -46,11 +46,11 @@ A French section with figures therefore stays, with its French title and the fig
 
 The letter-spacing repair runs only in English projects, because its dictionary is English.
 
-A document with nothing in the project's language fails step 400 with `Document is fr, project is en`: it is in the wrong project.
+A document with nothing in the project's language is in the wrong project. The required step `check_language` (215) fails it with `Document is fr, project is en`, before images and tables are described. Step 400 makes the same check for runs that did not pass through step 215.
 
 ### Reporting
 
-Step 400's details carry `language`:
+The details of steps 215 and 400 carry `language`:
 
 ```json
 { "project": "en",
