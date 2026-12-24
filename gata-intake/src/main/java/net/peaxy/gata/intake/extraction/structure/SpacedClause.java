@@ -15,7 +15,7 @@ import java.util.List;
  * @param outcome      what was done
  * @param spans        the spans left as printed: for AMBIGUOUS each span that reads as two or more sets
  *                     of words ("b e a t"); for UNRESOLVED also each run of pieces around a fragment no
- *                     word could be made of ("Pe te rb il t"); empty for REPAIRED
+ *                     word could be made of ("Pe te rb il t"); empty for REPAIRED and DECIDED
  * @param fragments    UNRESOLVED: the short pieces of the spans left as printed that are no word ("Pe",
  *                     "rb", "il"); empty otherwise
  */
@@ -25,8 +25,9 @@ public record SpacedClause(int elementIndex, String original, String repaired, O
     public SpacedClause {
         spans = List.copyOf(spans);
         fragments = List.copyOf(fragments);
-        if ((outcome == Outcome.REPAIRED) != spans.isEmpty()) {
-            throw new IllegalArgumentException("A REPAIRED clause, and only that, leaves no span as printed: " + outcome);
+        if (outcome.whole() != spans.isEmpty()) {
+            throw new IllegalArgumentException("A REPAIRED or DECIDED clause, and only that, leaves no span as printed: "
+                    + outcome);
         }
         if ((outcome == Outcome.UNRESOLVED) != !fragments.isEmpty()) {
             throw new IllegalArgumentException("An UNRESOLVED clause, and only that, has fragments: " + outcome);
@@ -48,7 +49,9 @@ public record SpacedClause(int elementIndex, String original, String repaired, O
         AMBIGUOUS("Ambiguous",
                 "Some span reads as two or more sets of words (\"b e a t\": beat, be at); those spans were left as printed and the rest repaired."),
         UNRESOLVED("Unresolved",
-                "A piece could not become part of any known word: it and the pieces joined next to it were left as printed, the rest repaired. Often a name the project's words lack.");
+                "A piece could not become part of any known word: it and the pieces joined next to it were left as printed, the rest repaired. Often a name the project's words lack."),
+        DECIDED("Decided",
+                "The project's stored reading of the clause was used (a model's or a reviewer's): spaces removed only, the letters as printed.");
 
         private final String label;
         private final String description;
@@ -56,6 +59,11 @@ public record SpacedClause(int elementIndex, String original, String repaired, O
         Outcome(String label, String description) {
             this.label = label;
             this.description = description;
+        }
+
+        /** Whether no span is left as printed. */
+        public boolean whole() {
+            return this == REPAIRED || this == DECIDED;
         }
 
         @Override

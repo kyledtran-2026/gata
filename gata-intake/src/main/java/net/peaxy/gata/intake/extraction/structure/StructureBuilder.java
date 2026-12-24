@@ -265,7 +265,7 @@ public final class StructureBuilder {
                     // Before the hyphen repair: "STA- TOR" is a candidate only between whole words,
                     // which letter-spaced text does not have.
                     LetterSpacingRepair.Result spaced = LetterSpacingRepair.repair(root, inputs.wordTest(),
-                            inputs.letterSpacing());
+                            inputs.letterSpacing(), inputs.spacingDecisions());
                     root = spaced.root();
                     spacedClauses = spaced.clauses();
                     letterSpacing = spaced.summary();

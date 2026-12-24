@@ -241,4 +241,40 @@ class LetterSpacingTest {
         assertEquals("See the operator' s manual for further information.", r.text());
         assertTrue(r.clauses().stream().allMatch(c -> c.outcome() == SpacedClause.Outcome.REPAIRED));
     }
+
+    private static final String UNDERBODY =
+            "accel e rated corrosion (rust) ca n occu r on u nd erbody pa rts su ch as fu el l i n es ,";
+
+    @Test
+    void aStoredReadingIsTakenFirstAndReportedDecided() {
+        // "underbody" is no dictionary word, so the repair alone leaves "u nd erbody" as printed.
+        String reading = "accelerated corrosion (rust) can occur on underbody parts such as fuel lines,";
+        assertEquals(SpacedClause.Outcome.UNRESOLVED, repair(UNDERBODY).clauses().getFirst().outcome());
+
+        LetterSpacing.Result r = LetterSpacing.repair(UNDERBODY, 12, words, SETTINGS, Map.of(),
+                Map.of(LetterSpacing.clauseKey(UNDERBODY), reading));
+
+        assertEquals(reading, r.text());
+        SpacedClause c = r.clauses().getFirst();
+        assertEquals(SpacedClause.Outcome.DECIDED, c.outcome());
+        assertEquals(UNDERBODY, c.original());
+        assertTrue(c.spans().isEmpty() && c.fragments().isEmpty());
+        assertEquals(12, c.elementIndex());
+    }
+
+    @Test
+    void aStoredReadingWithOtherLettersIsIgnored() {
+        LetterSpacing.Result r = LetterSpacing.repair(UNDERBODY, 12, words, SETTINGS, Map.of(),
+                Map.of(LetterSpacing.clauseKey(UNDERBODY), "accelerated corrosion can occur on the underbody"));
+
+        assertEquals(SpacedClause.Outcome.UNRESOLVED, r.clauses().getFirst().outcome());
+    }
+
+    @Test
+    void keysAndLettersIgnoreHowTheSpacesFell() {
+        assertEquals("u nd erbody pa rts,", LetterSpacing.clauseKey("  u  nd\terbody pa rts, "));
+        assertTrue(LetterSpacing.sameLetters("u nd erbody pa rts", "underbody parts"));
+        assertFalse(LetterSpacing.sameLetters("u nd erbody pa rts", "underbody part"));
+        assertFalse(LetterSpacing.sameLetters("40 ° F", "40 °F."));
+    }
 }

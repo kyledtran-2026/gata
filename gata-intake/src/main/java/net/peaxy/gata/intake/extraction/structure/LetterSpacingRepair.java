@@ -35,6 +35,10 @@ import java.util.regex.Pattern;
  * sections of bilingual manuals) are left out of every pass: their short words are no English
  * fragments.
  *
+ * <p>The project's spacing decisions (readings stored per clause, {@link LetterSpacing#clauseKey})
+ * are applied in the vocabulary pass and in the repair, so a decided clause's words also count as
+ * evidence for the spans around it.
+ *
  * <p>Runs before {@link TextRepair}: a hyphen split such as "STA- TOR" is a candidate only between
  * whole words, which letter-spaced text does not have.
  */
@@ -50,11 +54,12 @@ public final class LetterSpacingRepair {
      * @param texts          text fields read
      * @param gated          text fields repaired
      * @param documentWords  words taken from the document's clean texts
+     * @param decided        clauses that took the project's stored reading
      */
     public record Summary(boolean documentSpaced, int texts, int gated, int documentWords, long repaired,
-                          long ambiguous, long unresolved, int otherLanguage) {
+                          long ambiguous, long unresolved, int otherLanguage, long decided) {
 
-        public static final Summary NONE = new Summary(false, 0, 0, 0, 0, 0, 0, 0);
+        public static final Summary NONE = new Summary(false, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     /** The repaired tree, the clauses reported in document order, and the counts. */
@@ -69,6 +74,12 @@ public final class LetterSpacingRepair {
     }
 
     public static Result repair(Section root, WordTest test, LetterSpacing.Settings settings) {
+        return repair(root, test, settings, Map.of());
+    }
+
+    /** @param decisions the project's readings of clauses, by {@link LetterSpacing#clauseKey} */
+    public static Result repair(Section root, WordTest test, LetterSpacing.Settings settings,
+                                Map<String, String> decisions) {
         List<String> texts = new ArrayList<>();
         int[] otherLanguage = {0};
         TextFields.map(root, (text, element) -> {
@@ -101,7 +112,7 @@ public final class LetterSpacingRepair {
         }
         boolean documentSpaced = long_ > 0 && spaced >= settings.documentShare() * long_;
 
-        Map<String, Integer> vocabulary = vocabulary(texts, full, settings, documentSpaced);
+        Map<String, Integer> vocabulary = vocabulary(texts, full, settings, documentSpaced, decisions);
 
         List<SpacedClause> clauses = new ArrayList<>();
         int[] gated = {0};
@@ -111,13 +122,15 @@ public final class LetterSpacingRepair {
                 return text;
             }
             gated[0]++;
-            LetterSpacing.Result r = LetterSpacing.repair(text, element, full, settings, vocabulary);
+            LetterSpacing.Result r = LetterSpacing.repair(text, element, full, settings, vocabulary, decisions);
+
             clauses.addAll(r.clauses());
             return r.text();
         });
         Summary summary = new Summary(documentSpaced, texts.size(), gated[0], own.size(),
                 count(clauses, SpacedClause.Outcome.REPAIRED), count(clauses, SpacedClause.Outcome.AMBIGUOUS),
-                count(clauses, SpacedClause.Outcome.UNRESOLVED), otherLanguage[0]);
+                count(clauses, SpacedClause.Outcome.UNRESOLVED), otherLanguage[0],
+                count(clauses, SpacedClause.Outcome.DECIDED));
         return new Result(repaired, clauses, summary);
     }
 
@@ -128,11 +141,16 @@ public final class LetterSpacingRepair {
      */
     static Map<String, Integer> vocabulary(List<String> texts, WordTest test, LetterSpacing.Settings settings,
                                            boolean documentSpaced) {
+        return vocabulary(texts, test, settings, documentSpaced, Map.of());
+    }
+
+    static Map<String, Integer> vocabulary(List<String> texts, WordTest test, LetterSpacing.Settings settings,
+                                           boolean documentSpaced, Map<String, String> decisions) {
         Map<String, Integer> counts = new HashMap<>();
         for (String text : texts) {
             String read = text;
             if (LetterSpacing.count(text, test).gated(settings, documentSpaced)) {
-                LetterSpacing.Result r = LetterSpacing.repair(text, -1, test, settings);
+                LetterSpacing.Result r = LetterSpacing.repair(text, -1, test, settings, Map.of(), decisions);
                 read = r.text();
                 // Spans the word test alone could not settle are no evidence: "maxi m u m" left
                 // as printed would count "maxi" for the reading it competes with.

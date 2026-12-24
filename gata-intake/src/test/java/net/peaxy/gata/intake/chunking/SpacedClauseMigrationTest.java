@@ -14,23 +14,28 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * gata_run_spaced_clauses as V1_20 creates it: the outcome check holds the enum's codes, and every
- * column has a comment. CodedValueVerifier checks the codes against the database at startup; this
- * catches a mismatch in the build.
+ * gata_run_spaced_clauses as V1_20 creates it and V1_23 widens it: the outcome check holds the enum's
+ * codes, and every column has a comment. CodedValueVerifier checks the codes against the database at
+ * startup; this catches a mismatch in the build.
  */
 class SpacedClauseMigrationTest {
 
     private static String migration() throws IOException {
-        try (InputStream in = SpacedClauseMigrationTest.class
-                .getResourceAsStream("/db/migration/V1_20__run_spaced_clauses.sql")) {
-            assertThat(in).as("V1_20 on the classpath").isNotNull();
+        return read("/db/migration/V1_20__run_spaced_clauses.sql");
+    }
+
+    static String read(String path) throws IOException {
+        try (InputStream in = SpacedClauseMigrationTest.class.getResourceAsStream(path)) {
+            assertThat(in).as(path + " on the classpath").isNotNull();
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
     @Test
     void theOutcomeCheckHoldsTheEnumsCodes() throws IOException {
-        Matcher m = Pattern.compile("outcome IN \\(([^)]*)\\)").matcher(migration());
+        // The check as V1_23 last writes it.
+        Matcher m = Pattern.compile("CHECK \\(outcome IN \\(([^)]*)\\)\\)")
+                .matcher(read("/db/migration/V1_23__spacing_decisions_and_terms.sql"));
         assertThat(m.find()).isTrue();
         List<String> codes = Arrays.stream(m.group(1).split(",")).map(s -> s.strip().replace("'", "")).toList();
 

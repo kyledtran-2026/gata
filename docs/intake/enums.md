@@ -218,7 +218,9 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `referenceKind` | `gata_chunk_references.kind` | SECTION, TABLE, FIGURE, DOCUMENT |
 | `splitDecision`, `splitRule` | `gata_run_split_words.decision`, `.rule` | JOIN, KEEP, UNDECIDED; VOCABULARY … |
 | `projectSplitDecision`, `decisionSource` | `gata_split_word_decisions.decision`, `.source` | JOIN, KEEP; MODEL, REVIEWER |
-| `spacedClauseOutcome` | `gata_run_spaced_clauses.outcome` | REPAIRED, AMBIGUOUS, UNRESOLVED |
+| `spacedClauseOutcome` | `gata_run_spaced_clauses.outcome` | REPAIRED, AMBIGUOUS, UNRESOLVED, DECIDED |
+| `spacingDecisionSource` | `gata_spacing_decisions.source` | MODEL, REVIEWER |
+| `termSource` | `gata_run_terms.source` | TEXT, TABLE |
 | `generationStatus` | `gata_chunk_contexts.status`, `gata_chunk_question_sets.status` | DONE, FAILED |
 | `vectorVariant` | `gata_chunk_embeddings.variant` | CONTENT, QUESTION |
 | `failureItemType`, `failureKind` | `gata_llm_failures.item_type`, `.kind` | CHUNK, IMAGE, TABLE, TABLE_PAGE; TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, TIMED_OUT |

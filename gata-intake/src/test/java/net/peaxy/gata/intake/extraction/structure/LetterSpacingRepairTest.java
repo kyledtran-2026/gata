@@ -131,4 +131,20 @@ class LetterSpacingRepairTest {
         assertEquals(2, r.summary().otherLanguage());
         assertTrue(r.clauses().isEmpty());
     }
+
+    @Test
+    void theProjectsReadingsAreAppliedAndCounted() {
+        String spaced = "accel e rated corrosion (rust) ca n occu r on u nd erbody pa rts su ch as fu el l i n es .";
+        Section root = root("D iesel Exhaust F l u id",
+                prose(1, "I n cold weathe r, fast e ng i n e sta rti ng hel ps rel ieve the loads on the el ectri ca l syste m."),
+                prose(2, spaced));
+
+        LetterSpacingRepair.Result r = LetterSpacingRepair.repair(root, words, SETTINGS,
+                java.util.Map.of(LetterSpacing.clauseKey(spaced),
+                        "accelerated corrosion (rust) can occur on underbody parts such as fuel lines."));
+
+        assertEquals("accelerated corrosion (rust) can occur on underbody parts such as fuel lines.", texts(r.root()).get(1));
+        assertEquals(1, r.summary().decided());
+        assertEquals(0, r.summary().unresolved());
+    }
 }

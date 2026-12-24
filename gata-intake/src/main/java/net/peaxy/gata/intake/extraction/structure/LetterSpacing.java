@@ -1,5 +1,7 @@
 package net.peaxy.gata.intake.extraction.structure;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -337,6 +339,16 @@ public final class LetterSpacing {
      */
     public static Result repair(String text, int elementIndex, Predicate<String> word, Settings settings,
                                 Map<String, Integer> vocabulary) {
+        return repair(text, elementIndex, word, settings, vocabulary, Map.of());
+    }
+
+    /**
+     * @param decisions the project's readings of clauses, by {@link #clauseKey}: a clause with a
+     *                  reading of the same letters takes it before any reading of its own and is
+     *                  reported {@link SpacedClause.Outcome#DECIDED}
+     */
+    public static Result repair(String text, int elementIndex, Predicate<String> word, Settings settings,
+                                Map<String, Integer> vocabulary, Map<String, String> decisions) {
         List<SpacedClause> clauses = new ArrayList<>();
         List<String> undecided = new ArrayList<>();
         String[] lines = text.split("\n", -1);
@@ -345,7 +357,7 @@ public final class LetterSpacing {
             if (l > 0) {
                 out.append('\n');
             }
-            out.append(line(lines[l], elementIndex, word, settings, vocabulary, clauses, undecided));
+            out.append(line(lines[l], elementIndex, word, settings, vocabulary, decisions, clauses, undecided));
         }
         return new Result(out.toString(), clauses, undecided);
     }
@@ -353,8 +365,8 @@ public final class LetterSpacing {
     // ---------------------------------------------------------------- one line
 
     private static String line(String line, int element, Predicate<String> word, Settings settings,
-                               Map<String, Integer> vocabulary, List<SpacedClause> clauses,
-                               List<String> undecided) {
+                               Map<String, Integer> vocabulary, Map<String, String> decisions,
+                               List<SpacedClause> clauses, List<String> undecided) {
         // Tokens and the spaces between them, so spaces not removed are kept exactly as printed.
         List<String> raws = new ArrayList<>();
         List<String> gaps = new ArrayList<>();
@@ -397,7 +409,10 @@ public final class LetterSpacing {
                 b++;
             }
             b++;
-            Clause c = clause(tokens, gaps, a, b, word, settings, vocabulary);
+            Clause c = decided(tokens, gaps, a, b, decisions);
+            if (c == null) {
+                c = clause(tokens, gaps, a, b, word, settings, vocabulary);
+            }
             out.append(c.text());
             undecided.addAll(c.undecided());
             if (c.report() != null) {
@@ -411,6 +426,39 @@ public final class LetterSpacing {
 
     private record Clause(String text, SpacedClause report, List<String> undecided) {
     }
+
+    /**
+     * The project's reading of the clause, when it has one that changes the clause and keeps its
+     * letters; null otherwise. The table's check already refuses other letters; checking again here
+     * keeps a decision from changing text even if it came from somewhere else.
+     */
+    private static @Nullable Clause decided(Token[] all, List<String> gaps, int a, int b, Map<String, String> decisions) {
+        if (decisions.isEmpty()) {
+            return null;
+        }
+        String original = join(all, gaps, a, b);
+        String reading = decisions.get(clauseKey(original));
+        if (reading == null || reading.equals(original) || !sameLetters(original, reading)) {
+            return null;
+        }
+        return new Clause(reading, new SpacedClause(-1, original, reading, SpacedClause.Outcome.DECIDED, List.of(),
+                List.of()), List.of());
+    }
+
+    /**
+     * A clause as decisions are keyed: whitespace runs as one space, no space at either end. The
+     * same printed clause, spaced a little differently by the reader, gets the same key.
+     */
+    public static String clauseKey(String clause) {
+        return WHITESPACE.matcher(clause).replaceAll(" ").strip();
+    }
+
+    /** Whether two texts hold the same characters once all whitespace is removed: only spaces differ. */
+    public static boolean sameLetters(String a, String b) {
+        return WHITESPACE.matcher(a).replaceAll("").equals(WHITESPACE.matcher(b).replaceAll(""));
+    }
+
+    private static final java.util.regex.Pattern WHITESPACE = java.util.regex.Pattern.compile("\\s+");
 
     /**
      * A printed token cut at a slash between letters and at a hyphen on a word's edge, each a token
