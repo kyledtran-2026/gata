@@ -100,7 +100,7 @@ Conclusion: two candidate fixes for the whole-document group, compared before ch
 
 Decision: the PDFBox re-read is the main fix, checked on the whole corpus in stage 3 and built in stage 4; OCR is the second source for what it does not settle, and the OCR comparison (step 3) runs on the documents stage 3 leaves letter-spaced.
 
-## Stage 1: per-document parse override (built; build and tests on Windows pending)
+## Stage 1: per-document parse override (built and tested)
 
 | File | Change |
 |---|---|
@@ -118,7 +118,7 @@ Decision: the PDFBox re-read is the main fix, checked on the whole corpus in sta
 - The override applies to the next parse: a new run (`POST …/documents?incrementRun=true`) or a refresh from step 200. OCR changes the text of every chunk, so nothing is reused from the earlier run.
 - Done when `mvn test -pl gata-intake -am -Dtest="ParseOptionsTest,MineruTaskRequestTest,ParseStepHandlerTest,DocumentParseOptionsServiceTest,DocumentParseOptionsAccessTest,AccessRegistryTest,EnumCatalogTest"` passes, startup logs the coded values matching their checks, and the operator's manual, given `{"ocrMode": "OCR"}` and run again, has the page 4-6 block in clean words with the run showing `parse_ocr_mode = OCR`.
 
-## Stage 2: word test (built; build and tests on Windows pending)
+## Stage 2: word test (built and tested)
 
 | File | Content |
 |---|---|
@@ -135,7 +135,7 @@ Decision: the PDFBox re-read is the main fix, checked on the whole corpus in sta
 - Checked here: the dictionary's answers for every word the tests use, with another Hunspell implementation (spylls) on the same files; `WordTest` and the word and note validation run as plain Java. Not run here: Maven Central is not reachable from the workspace, so nothing was compiled against Lucene or Spring.
 - Done when `mvn test -pl gata-intake -am -Dtest="WordTestTest,SpellingVocabularyTest,ProjectWordServiceTest,AccessMatrixTest,AccessRegistryTest"` passes and the startup log shows the dictionary loaded.
 
-## Stage 3: text-layer check (read-only) (built; build and tests on Windows pending)
+## Stage 3: text-layer check (read-only) (built and tested)
 
 What PDFBox makes of each block compared with MinerU, before anything in the pipeline changes. It replaces the one-page dump.
 
@@ -152,7 +152,7 @@ What PDFBox makes of each block compared with MinerU, before anything in the pip
 - Checked here: `TextSourceComparison` compiled and run as plain Java (with a stand-in `StringCleaner` doing NFC, soft hyphens and ligatures) on every expectation of its test, and the line joining. Not run here: PDFBox and Spring are not reachable from the workspace, so `TextLayerReader`, the service and the tests that use them are first compiled in the build.
 - Done when the check on the conventional operators manual shows most blocks `SPACING` with no letter-spaced text left in PDFBox's version, and a run over the 15 documents of stage 0 says, per document, how many blocks PDFBox settles and how many stay for OCR.
 
-## Stage 4a: step `reread_text` (205), PDFBox as source (built; build and tests on Windows pending)
+## Stage 4a: step `reread_text` (205), PDFBox as source (built and tested)
 
 | File | Content |
 |---|---|
@@ -284,7 +284,7 @@ Deferred: stage 6 repairs what PDFBox leaves in the four letter-spaced manuals, 
 - **OCR.** A second MinerU parse with OCR (stage 1's options) for documents above a threshold of unsettled blocks, stored under `mineru-ocr/` and aligned to MinerU's blocks by page and box overlap. Whether this runs automatically or on request is decided from stage 3's numbers.
 - **Applying to ingested documents.** A refresh from step 205 keeps step 200's output; chunks change only where text changed.
 
-## Stage 5: page labels (built; build and tests on Windows pending)
+## Stage 5: page labels (built and tested)
 
 | File | Change |
 |---|---|
@@ -296,7 +296,7 @@ Deferred: stage 6 repairs what PDFBox leaves in the four letter-spaced manuals, 
 - Labels are computed when the structure is built (steps 300, 320, 400) and stored with chunks at step 400, so ingested documents get them with a new run, or a refresh from step 205 or 400.
 - Done when the conventional operators manual's chunks carry labels such as "4-6" and "3-41" only.
 
-## Stage 6: letter-spacing repair (built; build and tests on Windows pending)
+## Stage 6: letter-spacing repair (built and tested)
 
 | File | Content |
 |---|---|
@@ -317,7 +317,7 @@ Deferred: stage 6 repairs what PDFBox leaves in the four letter-spaced manuals, 
 - Run on MinerU's own text of the conventional operators manual (2,168 texts, before step 205, the hardest case): letter-spaced texts by the stage 0 rule 1,605 before, 324 after; 1,708 texts repaired; clauses 3,613 repaired, 14 ambiguous, 451 unresolved, mostly single letters of values and units ("L b", "N m") and abbreviations ("RKE", "ESC", "ATC", "kPa"). Remaining spacing: words joined by a slash ("ma rke r/cl ea ra n ce"), apostrophes ("you ’ l l"), unknown words ("i nte raxl e").
 - Done when the conventional operators manual, run again with step 205, stores the page 4-6 chunk as clean words, the stage 0 query reports few letter-spaced chunks for it, `GET …/spaced-fragments` shows the names and abbreviations to add as project words, and `gata-in search evaluate` on that manual's questions scores no worse.
 
-## Stage 7: `SPELLED` in the hyphen repair (built; build and tests on Windows pending)
+## Stage 7: `SPELLED` in the hyphen repair (built and tested; checked on the bundled re-run)
 
 | File | Change |
 |---|---|
@@ -331,7 +331,7 @@ Deferred: stage 6 repairs what PDFBox leaves in the four letter-spaced manuals, 
 - Checked here: `TextRepair` and `SplitWord` compiled against stand-ins and the new test cases run; V1_21 run twice on Postgres 16, `SPELLED` accepted and an unknown rule refused.
 - Done when a project's `GET …/split-words?decision=UNDECIDED` count drops on re-ingestion, and the forms it moved to JOIN by `SPELLED` are checked by hand on one manual.
 
-## Stage 8: model spacing decisions (built; build and tests on Windows pending)
+## Stage 8: model spacing decisions (built and tested)
 
 What the dictionary repair leaves (`UNRESOLVED` and `AMBIGUOUS` clauses) is given to the project's language model, which places the word breaks. The model only removes spaces: a reading whose letters differ from the clause's with whitespace removed is refused, by the code and by the table's check. Decisions are stored per project and applied by step 400, like split-word decisions, so chunking stays deterministic and works without the model server.
 
@@ -346,7 +346,7 @@ What the dictionary repair leaves (`UNRESOLVED` and `AMBIGUOUS` clauses) is give
 
 | File | Content |
 |---|---|
-| `V1_NN__spacing_decisions.sql` | `gata_spacing_decisions` (id, project, clause key, reading, source `MODEL`/`REVIEWER`, model, prompt version, created, updated; unique project and key; the same-letters CHECK). `gata_run_spaced_clauses.outcome` gains `DECIDED`. Comments; runs twice |
+| `V1_23__spacing_decisions_and_terms.sql` | `gata_spacing_decisions` (id, project, clause key, reading, source `MODEL`/`REVIEWER`, model, prompt version, created, updated; unique project and key; the same-letters CHECK). `gata_run_spaced_clauses.outcome` gains `DECIDED`. Comments; runs twice |
 | `SpacedClause.Outcome` | `DECIDED` |
 | `LetterSpacing`, `LetterSpacingRepair`, `TextRepairInputs` | The decisions map in the inputs; looked up per clause before the readings; a decided clause's words count toward the vocabulary |
 | `TextRepairInputSource` | Loads the project's decisions with its words |
@@ -372,21 +372,25 @@ Steps 310 and 320 and the extraction preview build the structure without the wor
 
 The fixes that change what steps 310 to 400 produce go into one run of the affected documents:
 
-1. Build and deploy: stage 6 rules (line-end hyphens, apostrophes), stage 8, stage 8b, the acronym harvest (`claude/acronym-glossary-plan.md`, stage 1) and the language filter (`claude/project-language-plan.md`).
+1. Build and deploy: stage 6 rules (line-end hyphens, apostrophes), stage 8, stage 8b, stage 9, the acronym harvest (`claude/acronym-glossary-plan.md`, stage 1) and the language filter (`claude/project-language-plan.md`).
 2. Add the project words (`claude/scripts/gata-add-project-words.ps1`).
 3. `POST …/spaced-clauses/decide` over the clauses the last run stored; add the reviewed word candidates as project words.
 4. Run the four letter-spaced manuals and the steer axle manual again (`incrementRun=true`).
-5. Check: step 400's `letterSpacing` (with `decided`), `language` and `terms`; the stage 0 query; `…/spaced-fragments`; `other-language-chunks.sql`; a new question sample for search, since figure questions are written again.
+5. Check: step 400's `letterSpacing` (with `decided`), `language`, `terms` and `garbled`; `GET …/garbled-documents`; the stage 0 query; `…/spaced-fragments`; `other-language-chunks.sql`; `GET …/split-words?decision=JOIN` filtered to rule `SPELLED` (stage 7's check); a new question sample for search, since figure questions are written again.
 
-## Stage 9: garbled-text report
+## Stage 9: garbled-text report (built; build and tests on Windows pending)
 
 | File | Content |
 |---|---|
-| `GarbleReport` | Per block after both repairs: share of words failing the word test (letters only, at least 3 letters, not capitalized, no digits); for blocks above `gata.text.garble.min-share` (0.2), each failing word with `suggest()` results (time-limited call) |
-| Step 400 | Details carry `garbled` (blocks, words); rows in `gata_run_garbled_words` (run, element index, word, suggestions) |
-| Endpoint | `GET /api/v1/runs/{runId}/garbled?top=` |
+| `GarbleReport` (`extraction.structure`) | Pure, over the tree after every repair. Counted words: letters only, at least 3 letters, no capital. A text field is garbled with at least `min-words` (5) counted words of which `min-share` (0.2) fail the word test (dictionary and project words; not the document's own words, which would take a misreading repeated on every page for a name). The failing words of garbled texts, the most frequent first; the first `max-words` get the dictionary's suggestions, and the suggestions that occur as words of the document's readable texts. French and Spanish texts are left out |
+| `GarbleProperties`, `GarbleReporter` (`chunking`) | `gata.garble-report.*`: `enabled` (true), `min-share` (0.2), `min-words` (5), `max-words` (200 per document), `max-suggestions` (5), `time-limit` (100ms per word); the project's word test and `SpellingVocabulary.suggest(word, timeLimitMs)` |
+| `V1_24__run_garbled_words.sql` | `gata_run_garbled_words`: run, word, occurrences, element indexes, suggestions, the document's suggestions (a subset, checked), whether suggestions were asked. Replaced on every attempt of step 400. Runs twice |
+| `GarbledWordRepository`, `GarbledWordController` | `GET /api/v1/runs/{runId}/garbled?top=`, `GET /api/v1/projects/{projectId}/garbled-documents` (documents ranked by garbled words over their active runs). READ. Rows in `claude/key-management-plan.md` |
+| Step 400 | Details `garbled`: texts, garbled texts, counted and failing words, words, suggested, words with exactly one suggestion the document uses. Edits by hand to `ChunkingStepHandler` and `SpellingVocabulary`, listed in `STAGE9-CHANGES.md` |
+| Tests | `GarbleReportTest` (a misread block with its suggestions and the one the document uses; readable text, names and short words; the word limit; French left out), `GarbleMigrationTest`, `GarbledWordAccessTest` |
 
-- Nothing in the text changes. Done when the report on the AWE and Peterbilt manuals shows which documents would gain from an OCR re-parse (stage 1) and how often a single suggestion found in the document's clean words would have been right, judged by hand on a sample. Whether to apply such suggestions is decided from that.
+- Nothing in the text changes. On the conventional operators manual's text after the letter-spacing repair: 5 garbled texts of 2,165, 12 words, all leftover fragments ("nte", "psh"): no OCR candidate.
+- Done when the report over the Peterbilt project ranks its documents, and on a sample of its words the share where the single suggestion the document uses is right is judged by hand. Whether to apply such suggestions is decided from that.
 
 ## Stage 10: documentation (in progress)
 

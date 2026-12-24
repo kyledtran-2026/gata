@@ -70,6 +70,15 @@ public class SpellingVocabulary {
     }
 
     /**
+     * Hunspell's suggestions for a word it does not accept, best first, computed for at most
+     * {@code timeLimitMs}: a partial list when the time runs out. For the garbled-text report only; a
+     * suggestion changes letters, so no repair uses one.
+     */
+    public List<String> suggest(String word, long timeLimitMs) {
+        return hunspell.suggest(word, timeLimitMs);
+    }
+
+    /**
      * The word test for one document: the dictionary, the document's clean words and the project's
      * words, both in lower case.
      */

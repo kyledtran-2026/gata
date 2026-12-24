@@ -372,6 +372,8 @@ For services and `@Unscoped` handlers:
 | | `GET /projects/{projectId}/spaced-clauses`, `GET …/spaced-fragments` | `@Access(PROJECT, projectId, READ)` |
 | `SpacingDecisionController` | `GET /projects/{projectId}/spacing-decisions`, `GET …/spacing-decisions/word-candidates` | `@Access(PROJECT, projectId, READ)` |
 | | `POST /projects/{projectId}/spaced-clauses/decide`, `PUT …/spacing-decisions`, `DELETE …/spacing-decisions/{decisionId}` | `@Access(PROJECT, projectId, WRITE)` |
+| `GarbledWordController` | `GET /runs/{runId}/garbled` | `@Access(RUN, runId, READ)` |
+| | `GET /projects/{projectId}/garbled-documents` | `@Access(PROJECT, projectId, READ)` |
 | `TermController` | `GET /runs/{runId}/terms` | `@Access(RUN, runId, READ)` |
 | | `GET /projects/{projectId}/terms` | `@Access(PROJECT, projectId, READ)` |
 | `ProjectWordController` | `GET /projects/{projectId}/words` | `@Access(PROJECT, projectId, READ)` |
@@ -496,6 +498,7 @@ Scope, level, expiry and project can't be changed after creation. A key with dif
 | `TextLayerCheckAccessTest` (`@WebMvcTest`) | The text-layer check with every kind of key: READ on the project's document, 404 for a sibling project's and another customer's document |
 | `SpacedClauseAccessTest` (`@WebMvcTest`) | A run's and a project's letter-spaced clauses and fragments with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's; an unknown outcome is 400 |
 | `SpacingDecisionAccessTest` (`@WebMvcTest`) | A project's spacing decisions and word candidates with every kind of key; deciding, reviewing and deleting need WRITE (403 for READ keys); 404 for a sibling project's and another customer's |
+| `GarbledWordAccessTest` (`@WebMvcTest`) | A run's garbled words and a project's ranked documents with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's |
 | `TermAccessTest` (`@WebMvcTest`) | A run's terms and a project's glossary with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's |
 | `SearchBodyAccessTest` (`@WebMvcTest`) | One foreign or sibling project id in a search or an evaluation set refuses the request before the search service is called; a null id is 400; an empty list is left to `SearchService.query` |
 | `FeedbackUploadAccessTest` | The sideload check: a bundle for another customer's project or a sibling project is 404 and a `READ` key 403, with nothing stored and the spooled file removed |

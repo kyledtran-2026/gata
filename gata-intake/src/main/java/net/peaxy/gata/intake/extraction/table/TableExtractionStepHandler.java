@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.extraction.table;
 
 import net.peaxy.gata.core.llm.LlmException;
+import net.peaxy.gata.intake.chunking.TextRepairInputSource;
 import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.extraction.language.LanguageFilterSource;
 import net.peaxy.gata.intake.extraction.profile.ContentLists;
@@ -64,7 +65,10 @@ import java.util.concurrent.Future;
  * images, and step 310, which reads the pages MinerU left without rows or read unreliably; and
  * before chunking (400), which serializes the stored rows with {@link TableRowSerializer}. The
  * structure is built with the run's extraction profile ({@link ExtractionProfileResolver#forRun}),
- * which step 310 recorded on the run, so steps 310, 320, and 400 build the same structure.
+ * which step 310 recorded on the run, and with the document's text-repair inputs
+ * ({@link TextRepairInputSource}: project words, split-word and spacing decisions), so steps 310,
+ * 320, and 400 build the same structure: captions and section paths given to the description model
+ * are the repaired text, as in the chunks.
  * Tables in another language than the run's are left out of it ({@link LanguageFilterSource}), so
  * they are neither stored nor described.
  *
@@ -91,7 +95,9 @@ import java.util.concurrent.Future;
  *
  * <p><b>Re-running.</b> Tables and rows are rewritten on every attempt; descriptions are kept when
  * the table's content hash is unchanged, so a retry or retrigger only pays for new, changed, and
- * FAILED tables. A table whose pages step 310 read again has new rows, so it is described again.
+ * FAILED tables. The hash covers the caption and section path, so a table whose caption the repair
+ * changed ("Standard G rade 8 U N F" read as "Standard Grade 8 UNF") is described again. A table
+ * whose pages step 310 read again has new rows, so it is described again.
  * After a refresh of the run ({@link Refresh}) descriptions it marks as outdated are written again
  * too: by another model or prompt version (STALE), or before the refresh was requested (ALL).
  * Tables no longer found are deleted.
@@ -124,13 +130,15 @@ public class TableExtractionStepHandler implements StepHandler {
     private final ItemFailureProperties itemFailures;
     private final JsonMapper json;
     private final LanguageFilterSource languageFilters;
+    private final TextRepairInputSource textRepairInputs;
 
     public TableExtractionStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver,
                                       RunRepository runs, TableClassificationRepository classification,
                                       TableRepository tables, TableExtractionRepository extractions,
                                       TableDescriber describer, StepProgress progress,
                                       RunRefreshRepository refreshes, ItemFailureProperties itemFailures,
-                                      JsonMapper json, LanguageFilterSource languageFilters) {
+                                      JsonMapper json, LanguageFilterSource languageFilters,
+                                      TextRepairInputSource textRepairInputs) {
         this.contentLists = contentLists;
         this.resolver = resolver;
         this.runs = runs;
@@ -143,6 +151,7 @@ public class TableExtractionStepHandler implements StepHandler {
         this.itemFailures = itemFailures;
         this.json = json;
         this.languageFilters = languageFilters;
+        this.textRepairInputs = textRepairInputs;
     }
 
     @Override
@@ -180,7 +189,8 @@ public class TableExtractionStepHandler implements StepHandler {
                 && !runs.setExtractionProfile(ctx.runId(), ctx.workerId(), resolved.profile().id())) {
             throw new CancellationException("Lease lost");
         }
-        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(), TextRepairInputs.NONE,
+        TextRepairInputs inputs = textRepairInputs.forDocument(ctx.documentId());
+        StructuredDocument doc = StructureBuilder.build(list, resolved.conventions(), inputs,
                 languageFilters.forRun(ctx.runId()));
         TableClassification classified = TableClassifier.classify(list, doc, classification.imageHints(ctx.runId()),
                 classification.imagesDescribed(ctx.runId()));
@@ -327,7 +337,7 @@ public class TableExtractionStepHandler implements StepHandler {
      * @return null when every table has a stored result; otherwise the Retry that stops the step
      */
     private @Nullable StepResult describeAll(RunContext ctx, List<ToDescribe> todo, TimeoutStreak timeouts,
-                                            StepProgress.Tracker tracker) {
+                                             StepProgress.Tracker tracker) {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>(todo.size());
             for (ToDescribe t : todo) {

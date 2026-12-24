@@ -13,7 +13,9 @@ import net.peaxy.gata.intake.extraction.profile.ContentLists;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
 import net.peaxy.gata.intake.extraction.profile.OutlineAgreement;
 import net.peaxy.gata.intake.extraction.profile.ProfileScore;
+import net.peaxy.gata.intake.extraction.structure.AcronymHarvester;
 import net.peaxy.gata.intake.extraction.structure.Diagnostic;
+import net.peaxy.gata.intake.extraction.structure.GarbleReport;
 import net.peaxy.gata.intake.extraction.structure.LetterSpacingRepair;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
 import net.peaxy.gata.intake.extraction.structure.StructureBuilder;
@@ -58,6 +60,10 @@ import net.peaxy.gata.intake.ingestion.step.Step;
  * <li>names chapters and appendices whose heading is only a label ({@code SectionNamer}); the
  *     names are listed in the step's details.</li>
  * </ul>
+ * From the built structure the step also harvests the acronyms the document defines
+ * ({@link AcronymHarvester}, gata_run_terms) and reports text that still reads as garble after every
+ * repair, with the dictionary's suggestions ({@link GarbleReporter}, gata_run_garbled_words). Both are
+ * reports: neither changes chunk text.
  * The section tree is stored in gata_sections ({@link SectionRows}), the references in each chunk's
  * text (sections, tables, figures, other volumes) in gata_chunk_references ({@link ReferenceFinder}),
  * and the document's printed id on the run, so other documents' references to it resolve.
@@ -94,15 +100,20 @@ public class ChunkingStepHandler implements StepHandler {
     private final SpacedClauseRepository spacedClauses;
     private final TextRepairInputSource repairInputs;
     private final LanguageFilterSource languageFilters;
+    private final RunTermRepository runTerms;
     private final ChunkReferenceRepository references;
     private final SectionRepository sections;
     private final HuggingFaceTokenCounter tokens;
     private final EmbeddingProperties embedding;
+    private final GarbleReporter garbleReporter;
+    private final GarbledWordRepository garbledWords;
 
     public ChunkingStepHandler(ContentLists contentLists, ExtractionProfileResolver resolver, RunRepository runs,
                                ChunkSourceRepository sources, ChunkRepository chunks, SplitWordRepository splitWords,
                                SpacedClauseRepository spacedClauses, TextRepairInputSource repairInputs,
-                               LanguageFilterSource languageFilters,
+                               LanguageFilterSource languageFilters, RunTermRepository runTerms,
+                               GarbleReporter garbleReporter,
+                               GarbledWordRepository garbledWords,
                                ChunkReferenceRepository references, SectionRepository sections,
                                HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
         this.contentLists = contentLists;
@@ -114,10 +125,13 @@ public class ChunkingStepHandler implements StepHandler {
         this.spacedClauses = spacedClauses;
         this.repairInputs = repairInputs;
         this.languageFilters = languageFilters;
+        this.runTerms = runTerms;
         this.references = references;
         this.sections = sections;
         this.tokens = tokens;
         this.embedding = embedding;
+        this.garbleReporter = garbleReporter;
+        this.garbledWords = garbledWords;
     }
 
     @Override
@@ -159,6 +173,10 @@ public class ChunkingStepHandler implements StepHandler {
 
         List<ChunkDraft> drafts = Chunker.chunk(doc, documentLine, sources.load(ctx.runId()), settings, tokens);
         Fit fit = fit(doc, list.pages().size());
+        List<AcronymHarvester.Term> terms = AcronymHarvester.harvest(doc.root());
+        // Before the lease check: the suggestions take up to gata.garble-report.time-limit per word, and
+        // a lost lease must not write rows after them.
+        GarbleReport.Result garble = garbleReporter.report(doc.root(), ctx.documentId());
         runs.setExtractionFit(ctx.runId(), ctx.workerId(), fit.score(), fit.agreement());
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
@@ -167,6 +185,8 @@ public class ChunkingStepHandler implements StepHandler {
         int sectionCount = sections.replace(ctx.runId(), SectionRows.of(doc, drafts));
         splitWords.replace(ctx.runId(), doc.splitWords());
         spacedClauses.replace(ctx.runId(), doc.spacedClauses());
+        runTerms.replace(ctx.runId(), terms);
+        garbledWords.replace(ctx.runId(), garble.words());
         // Replacing the chunks deleted their references; the new ones join the new chunks by ordinal.
         Map<Integer, List<ReferenceFinder.Reference>> refs = findReferences(doc, drafts);
         references.insert(ctx.runId(), refs);
@@ -176,6 +196,8 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("language", doc.language().details());
         details.put("letterSpacing", letterSpacingSummary(doc.letterSpacing(), repairInputs.describe()));
         details.put("splitWords", splitWordSummary(doc.splitWords()));
+        details.put("terms", termSummary(terms));
+        details.put("garbled", garbleReporter.details(garble));
         details.put("sections", sectionCount);
         details.put("references", referenceSummary(refs));
         details.put("sectionsNamed", doc.diagnostics().stream()
@@ -187,11 +209,12 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("extractionAgreement", fit.agreement() == null ? null : round(fit.agreement()));
         details.put("chunker", Chunker.VERSION);
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), letter spacing {}, split words {}, profile {} "
-                        + "(score {}, agreement {})",
+        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), letter spacing {}, split words {}, terms {}, "
+                        + "garbled {}, profile {} (score {}, agreement {})",
                 ctx.runId(), stored, details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"),
-                details.get("tokensAvg"), details.get("letterSpacing"), details.get("splitWords"), details.get("profile"),
-                details.get("extractionScore"), details.get("extractionAgreement"));
+                details.get("tokensAvg"), details.get("letterSpacing"), details.get("splitWords"), details.get("terms"),
+                details.get("garbled"), details.get("profile"), details.get("extractionScore"),
+                details.get("extractionAgreement"));
         return StepResult.done(details);
     }
 
@@ -322,8 +345,8 @@ public class ChunkingStepHandler implements StepHandler {
     /**
      * What the letter-spacing repair did: whether the document as a whole is letter-spaced, how many
      * text fields it repaired and how many it left alone as French or Spanish, and the clauses per
-     * outcome. {@code dictionary} is "off" when the
-     * repair is switched off.
+     * outcome ({@code decided}: the project's stored reading was used). {@code dictionary} is "off"
+     * when the repair is switched off.
      */
     static Map<String, Object> letterSpacingSummary(LetterSpacingRepair.Summary s, String dictionary) {
         Map<String, Object> summary = new LinkedHashMap<>();
@@ -335,6 +358,16 @@ public class ChunkingStepHandler implements StepHandler {
         summary.put("repaired", s.repaired());
         summary.put("ambiguous", s.ambiguous());
         summary.put("unresolved", s.unresolved());
+        summary.put("decided", s.decided());
+        return summary;
+    }
+
+    /** Acronym pairs harvested, distinct short forms, and pairs from abbreviation tables. */
+    static Map<String, Object> termSummary(List<AcronymHarvester.Term> terms) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("pairs", terms.size());
+        summary.put("shortForms", terms.stream().map(AcronymHarvester.Term::shortForm).distinct().count());
+        summary.put("fromTables", terms.stream().filter(t -> t.source() == AcronymHarvester.Source.TABLE).count());
         return summary;
     }
 

@@ -410,6 +410,30 @@ gata:
     allow-insecure: ${SYNC_ALLOW_INSECURE:false}
     last-used-resolution: 1m
 
+  spacing-decisions:
+    # Clauses per chat call. Each answer repeats its clause, so a call costs about twice its
+    # clauses in output tokens. Smaller batches lose less when one call hangs.
+    batch-size: ${LLM_SPACING_BATCH_SIZE:10}
+    # Output limit of one call, reasoning included; a cut-off call is retried once with another seed.
+    max-tokens: ${LLM_SPACING_MAX_TOKENS:8192}
+    # Clauses one POST .../spaced-clauses/decide reads at most; call again for the rest.
+    max-clauses: 500
+    # Stored clauses read to find the open ones.
+    scan-limit: 20000
+
+  garble-report:
+    # Step 400's garbled-text report; changes no text.
+    enabled: ${GARBLE_REPORT_ENABLED:true}
+    # A text is garbled when this share of its words (letters only, 3+ letters, no capital) is unknown...
+    min-share: 0.2
+    # ...and it has at least this many such words.
+    min-words: 5
+    # Distinct unknown words per document given suggestions, the most frequent first.
+    max-words: 200
+    max-suggestions: 5
+    # Time Hunspell may spend on one word's suggestions; a partial list after it.
+    time-limit: 100ms
+
   language:
     # When a text counts as another language than its project's. A doubt keeps the text.
     # Fewer letters than this are never judged (part numbers, names, short labels).
@@ -418,3 +442,4 @@ gata:
     min-gap: 0.10
     # A sentence or a side of a slash this long in the project's language keeps the whole text.
     part-min-letters: 15
+
