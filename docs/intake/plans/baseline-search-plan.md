@@ -156,7 +156,13 @@ Texts per embedding request: `gata.llm.embedding.batch-size`, as for step 700.
 
 ## 7. Search and evaluation
 
-**Search.** `SearchRequest.corpus`: `ENRICHED` (default), `SIMPLE`, `STRUCTURE`. A baseline corpus gets its content list from `BaselineSearchRepository` (exact scan) and its keyword list from the same full-text and code matching as `ChunkSearchRepository.keyword`, over `gata_baseline_chunks` of that level; questions are never searched (`questionWeight` 0). Fusion is the same `Ranking.rank`. Hits use `SearchHit` with kind TEXT, the baseline's section path and no images.
+**Search.** `SearchRequest.corpus`: `ENRICHED` (default), `SIMPLE`, `STRUCTURE` (enum `Corpus`, catalogued as `searchCorpus`). `SearchService.search(query, corpus)` embeds the query as for the live index and hands the vectors to `BaselineSearch`:
+
+- **Content:** `BaselineSearchRepository.content`, an exact scan with the live search's distance and cast (`EmbeddingSpace.searchCast`).
+- **Keywords:** the full-text and code matching of `ChunkSearchRepository.keyword`, over `gata_baseline_chunks` of the level.
+- **Questions:** never searched. The result reports `questionWeight` and `maxQuestions` as 0, whatever the request gave.
+- **Fusion:** the same `Ranking.rank`. Hits have kind TEXT, the baseline's section path and no images.
+- **Gaps:** the result's `baselineGaps` names every document whose baseline is missing or out of date, with the reason; uploaded images are always among them. A project with documents but nothing of the level to search in the ACTIVE space is 409 (`SearchException.NotBuilt`), naming the request that builds it. KEYWORD needs no vectors, so it searches a baseline of any space.
 
 **Evaluation.** `EvaluationSet.baselines` (`@Nullable List<BaselineLevel>`, default none). Each level adds `<LEVEL> VECTOR`, `<LEVEL> KEYWORD` and `<LEVEL> HYBRID` for the modes of the set. Each question is embedded once, and every index is read with the same vector. The report adds:
 
@@ -205,14 +211,25 @@ Each stage builds, passes its tests, and leaves the pipeline working.
 - Checked here: compiled on Java 21 with stand-ins; `BaselineBuildTest`, `BaselineBuildServiceTest` and `BaselineIndexerTest` pass against them; the repository's statements and the lock run on Postgres 16 with a stand-in for `vector` (replacing a level of 3,000 chunks at 1,024 dimensions takes about 2 s). Not run here: Maven, Spring, Java 25, pgvector, `BaselineRepositoryTest`, `BaselineAccessTest`.
 - Done when `mvn test -pl gata-intake -am` and, against the stack, `BaselineRepositoryTest` pass, and a build of the Peterbilt Trucks project finishes without problems.
 
-### Stage 3: search
+### Stage 3: search (built; build and tests on Windows pending)
 
-- `SearchRequest.corpus`, `BaselineSearchRepository`, routing in `SearchService`.
-- Tests: a baseline never searches questions; only the requested level's rows are read; inactive runs are not returned; codes match by keyword; the exact scan with a project filter returns only that project's rows.
+| File (package `net.peaxy.gata.intake.search` unless named) | Content |
+|---|---|
+| `Corpus` | The index a search reads, with its baseline level |
+| `BaselineSearch`, `BaselineSearchRepository` | A baseline's candidate lists, gaps and chunk details |
+| `SearchService` | `search(query, corpus)`; `embed` gives one query vector per instruction for any corpus; `SearchResult` has `corpus` and `baselineGaps` |
+| `SearchController`, `SearchException`, `SearchExceptionHandler` | `corpus` in the request; `NotBuilt` as 409 |
+| `BaselineSearchTest`, `SearchCorpusTest` | Gaps and refusals; the lists each mode reads; no questions, no live index |
+| `BaselineSearchRepositoryTest` (tag `integration`) | Level, projects, active runs, stemming and codes against the stack |
+| `security.web.SearchCorpusAccessTest` | `corpus` in the request, foreign projects, 400 and 409 |
+
+- `SearchController`, `SearchException`, `SearchExceptionHandler` and `SearchService` change in place; the rest is new. No migration.
+- Checked here: compiled on Java 21 with stand-ins; `BaselineSearchTest` and `SearchCorpusTest` pass against them; the statements run on Postgres 16 with a stand-in for `vector` and its distance. Not run here: Maven, Spring, Java 25, pgvector, `BaselineSearchRepositoryTest`, `SearchCorpusAccessTest`.
+- Done when `mvn test -pl gata-intake -am` and, against the stack, `BaselineSearchRepositoryTest` pass, and the same query answers on all three corpora of the Peterbilt Trucks project.
 
 ### Stage 4: evaluation
 
-- `EvaluationSet.baselines`, the extra settings, `comparable`, `notComparable`, `comparableSummary`, per-question baseline ranks.
+- `EvaluationSet.baselines`, the extra settings, `comparable`, `notComparable`, `comparableSummary`, per-question baseline ranks, and each level's gaps in the report's context: a document missing from a baseline lowers its score without saying why.
 - `claude/scripts/proposal-eval.ps1`: `-Baselines SIMPLE,STRUCTURE`, and a level table: `SIMPLE VECTOR` (L0), `STRUCTURE VECTOR` (L1), `VECTOR w0` (L2), `HYBRID w0` (L3), `HYBRID w0.9 q10` (L4), over the comparable questions.
 - Tests: a sections-only question is comparable without SIMPLE and not with it; every index graded by the same `Relevance` rules; 409 for a level not built.
 
@@ -220,7 +237,7 @@ Each stage builds, passes its tests, and leaves the pipeline working.
 
 - `claude/chunking.md`: a "Baseline indexes" section with the level table and sections 3 and 4.
 - `claude/dev-runbook.md`: building baselines and evaluating by level.
-- `claude/enums.md`: `baselineLevel`.
+- `claude/enums.md`: `baselineLevel`, `searchCorpus`.
 - `claude/tenancy-readiness.md`: the baseline tables are project data and never released.
 - `release-format.md`: unchanged; the export reads `gata_chunks` only.
 

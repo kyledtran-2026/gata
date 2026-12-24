@@ -15,7 +15,8 @@ public class SearchExceptionHandler {
         HttpStatus status = switch (e) {
             case SearchException.Invalid _ -> HttpStatus.BAD_REQUEST;
             case SearchException.ProjectNotFound _, SearchException.ImageNotFound _ -> HttpStatus.NOT_FOUND;
-            case SearchException.NoActiveSpace _, SearchException.SpaceNotServed _ -> HttpStatus.CONFLICT;
+            case SearchException.NoActiveSpace _, SearchException.SpaceNotServed _, SearchException.NotBuilt _ ->
+                    HttpStatus.CONFLICT;
         };
         return ProblemDetail.forStatusAndDetail(status, e.getMessage());
     }

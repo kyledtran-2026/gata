@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.core.search.*;
+import net.peaxy.gata.intake.baseline.BaselineLevel;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.intake.embedding.EmbeddingService;
 import net.peaxy.gata.core.embedding.QuerySpec;
@@ -42,6 +43,9 @@ import java.util.UUID;
  * <b>Images.</b> Each hit carries the images that come with its chunk (gata_chunk_images), read
  * once for the final hits: the view the release export reads, so a search here shows the pictures
  * GATA-CHAT will show.
+ * <p>
+ * <b>Corpus.</b> A search that names a baseline ({@link Corpus}) reads that index instead, through
+ * {@link BaselineSearch}: the same query vectors and the same ranking, without questions and images.
  */
 @Service
 public class SearchService {
@@ -69,9 +73,14 @@ public class SearchService {
     public record ProjectInstruction(UUID projectId, String instructionSha256, boolean projectDefault) {
     }
 
+    /**
+     * @param questionWeight 0 for a baseline, which has no questions; so is {@code maxQuestions}
+     * @param corpus         the index searched
+     * @param baselineGaps   documents whose baseline is missing or out of date; empty for the live index
+     */
     public record SearchResult(String query, SearchMode mode, int limit, double questionWeight, int maxQuestions,
                                @Nullable SpaceInfo space, List<ProjectInstruction> instructions, List<String> codes,
-                               List<SearchHit> hits, long tookMs) {
+                               List<SearchHit> hits, long tookMs, Corpus corpus, List<BaselineSearch.Gap> baselineGaps) {
     }
 
     /** The candidate lists of one query; a list is empty when its retrieval did not run. */
@@ -104,17 +113,27 @@ public class SearchService {
         }
     }
 
+    /** A query embedded with one instruction, for the projects that have it. */
+    record QueryVector(float[] vector, List<UUID> projects) {
+    }
+
+    /** A query embedded for its projects, one vector per distinct instruction. Serves every corpus. */
+    record QueryVectors(EmbeddingSpace space, List<ProjectInstruction> instructions, List<QueryVector> vectors) {
+    }
+
     private final ChunkSearchRepository repository;
+    private final BaselineSearch baselines;
     private final EmbeddingSpaceService spaces;
     private final EmbeddingService embeddings;
     private final EmbeddingProperties embeddingProps;
     private final ProjectQueryInstructionRepository instructions;
     private final SearchProperties props;
 
-    public SearchService(ChunkSearchRepository repository, EmbeddingSpaceService spaces, EmbeddingService embeddings,
-                         EmbeddingProperties embeddingProps, ProjectQueryInstructionRepository instructions,
-                         SearchProperties props) {
+    public SearchService(ChunkSearchRepository repository, BaselineSearch baselines, EmbeddingSpaceService spaces,
+                         EmbeddingService embeddings, EmbeddingProperties embeddingProps,
+                         ProjectQueryInstructionRepository instructions, SearchProperties props) {
         this.repository = repository;
+        this.baselines = baselines;
         this.spaces = spaces;
         this.embeddings = embeddings;
         this.embeddingProps = embeddingProps;
@@ -165,6 +184,7 @@ public class SearchService {
         return new Query(text.strip(), projects, mode == null ? SearchMode.HYBRID : mode, k, weight, max);
     }
 
+    /** Searches the live index. */
     public SearchResult search(Query query) {
         long start = System.nanoTime();
         Retrieval retrieval = retrieve(query.text(), query.projectIds(), query.mode(),
@@ -176,7 +196,32 @@ public class SearchService {
         return new SearchResult(query.text(), query.mode(), query.limit(), query.questionWeight(), query.maxQuestions(),
                 retrieval.space() == null ? null : SpaceInfo.of(retrieval.space()), retrieval.instructions(),
                 retrieval.codes(), hits(ranked, details, matchedQuestions(retrieval), images),
-                (System.nanoTime() - start) / 1_000_000);
+                (System.nanoTime() - start) / 1_000_000, Corpus.ENRICHED, List.of());
+    }
+
+    /**
+     * Searches the named index; null is the live one. A baseline has no questions, so the query's
+     * question settings do not apply to it: its result is what a question weight of 0 gives.
+     *
+     * @throws SearchException.NotBuilt when a project has nothing of the baseline to search
+     */
+    public SearchResult search(Query query, @Nullable Corpus corpus) {
+        BaselineLevel level = corpus == null ? null : corpus.level();
+        if (level == null) {
+            return search(query);
+        }
+        long start = System.nanoTime();
+        // Both checks before the query is embedded, so a search that cannot run fails without work.
+        EmbeddingSpace space = query.mode() == SearchMode.KEYWORD ? null : servedActiveSpace();
+        List<BaselineSearch.Gap> gaps = baselines.gaps(query.projectIds(), level, query.mode());
+        Retrieval retrieval = baselines.retrieve(query.text(), query.projectIds(), query.mode(),
+                candidates(query.mode(), 0, query.limit()), level,
+                space == null ? null : embed(space, query.text(), query.projectIds()));
+        List<Rrf.Fused> ranked = rank(query.mode(), retrieval, query.limit(), props.rrfK(), 0);
+        Map<UUID, ChunkDetail> details = baselines.details(ranked.stream().map(Rrf.Fused::chunkId).toList());
+        return new SearchResult(query.text(), query.mode(), query.limit(), 0, 0,
+                space == null ? null : SpaceInfo.of(space), retrieval.instructions(), retrieval.codes(),
+                hits(ranked, details, Map.of(), Map.of()), (System.nanoTime() - start) / 1_000_000, corpus, gaps);
     }
 
     /**
@@ -222,34 +267,42 @@ public class SearchService {
         EmbeddingSpace space = servedActiveSpace();
         List<Ranked> keyword = mode == SearchMode.VECTOR ? List.of()
                 : repository.keyword(text, codes, projects, candidates);
-        Map<String, List<UUID>> byInstruction = new LinkedHashMap<>();
-        List<ProjectInstruction> used = new ArrayList<>();
-        for (UUID project : projects) {
-            var own = instructions.current(project);
-            String instruction = own.map(ProjectQueryInstructionRepository.InstructionRow::instruction)
-                    .orElse(embeddingProps.defaultQueryInstruction());
-            byInstruction.computeIfAbsent(instruction, i -> new ArrayList<>()).add(project);
-            used.add(new ProjectInstruction(project, QuerySpec.instructionSha256(instruction), own.isEmpty()));
-        }
+        QueryVectors query = embed(space, text, projects);
         int questionRows = candidates * props.questionOverfetch();
         Set<Integer> counts = new TreeSet<>(questionCounts);
         List<Ranked> content = new ArrayList<>();
         Map<Integer, List<QuestionHit>> questions = new LinkedHashMap<>();
         counts.forEach(n -> questions.put(n, new ArrayList<>()));
-        byInstruction.forEach((instruction, group) -> {
-            float[] q = embeddings.embedQuery(space.querySpec(instruction), text);
-            content.addAll(repository.content(space, q, group, candidates));
+        for (QueryVector q : query.vectors()) {
+            content.addAll(repository.content(space, q.vector(), q.projects(), candidates));
             for (int n : counts) {
-                questions.get(n).addAll(repository.questions(space, q, group, candidates, questionRows, n,
+                questions.get(n).addAll(repository.questions(space, q.vector(), q.projects(), candidates, questionRows, n,
                         excludeSha256));
             }
-        });
+        }
         Map<Integer, List<QuestionHit>> merged = new LinkedHashMap<>();
         questions.forEach((n, rows) -> merged.put(n,
                 Ranking.closest(rows, QuestionHit::chunkId, QuestionHit::distance, candidates)));
-        Retrieval base = new Retrieval(space, List.copyOf(used), codes,
+        Retrieval base = new Retrieval(space, query.instructions(), codes,
                 Ranking.closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword);
         return new Retrievals(base, merged);
+    }
+
+    /** Embeds the query once per distinct instruction among the projects. */
+    QueryVectors embed(EmbeddingSpace space, String text, List<UUID> projects) {
+        Map<String, List<UUID>> byInstruction = new LinkedHashMap<>();
+        List<ProjectInstruction> used = new ArrayList<>();
+        for (UUID project : projects) {
+            var own = instructions.current(project);
+            String instruction = own.map(ProjectQueryInstructionRepository.InstructionRow::instruction)
+                    .orElseGet(() -> embeddingProps.defaultQueryInstruction());
+            byInstruction.computeIfAbsent(instruction, i -> new ArrayList<>()).add(project);
+            used.add(new ProjectInstruction(project, QuerySpec.instructionSha256(instruction), own.isEmpty()));
+        }
+        List<QueryVector> vectors = new ArrayList<>();
+        byInstruction.forEach((instruction, group) -> vectors.add(
+                new QueryVector(embeddings.embedQuery(space.querySpec(instruction), text), List.copyOf(group))));
+        return new QueryVectors(space, List.copyOf(used), List.copyOf(vectors));
     }
 
     /** Ranks one retrieval for a mode; see {@link Ranking#rank} for what the scores mean. */

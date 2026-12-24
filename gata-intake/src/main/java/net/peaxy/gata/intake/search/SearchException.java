@@ -1,5 +1,6 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.intake.baseline.BaselineLevel;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 
 import java.util.UUID;
@@ -7,7 +8,7 @@ import java.util.UUID;
 /** Why a search, an evaluation, or an image request cannot be served. Sealed, so the exception handler maps every case. */
 public sealed abstract class SearchException extends RuntimeException
         permits SearchException.Invalid, SearchException.ProjectNotFound, SearchException.NoActiveSpace,
-        SearchException.SpaceNotServed, SearchException.ImageNotFound {
+        SearchException.SpaceNotServed, SearchException.ImageNotFound, SearchException.NotBuilt {
 
     private SearchException(String message) {
         super(message);
@@ -48,6 +49,14 @@ public sealed abstract class SearchException extends RuntimeException
     public static final class ImageNotFound extends SearchException {
         public ImageNotFound(UUID imageId) {
             super("Image " + imageId + " not found");
+        }
+    }
+
+    /** The baseline a search names has nothing of the project to search in the ACTIVE space. */
+    public static final class NotBuilt extends SearchException {
+        public NotBuilt(UUID projectId, BaselineLevel level) {
+            super("Baseline " + level + " of project " + projectId + " is not built in the ACTIVE embedding space;"
+                    + " POST /api/v1/projects/" + projectId + "/baseline?levels=" + level + " builds it");
         }
     }
 }
