@@ -12,6 +12,7 @@ import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver;
 import net.peaxy.gata.intake.extraction.profile.ExtractionProfileResolver.Resolved;
 import net.peaxy.gata.intake.extraction.structure.StructureBuilder;
 import net.peaxy.gata.intake.extraction.structure.StructuredDocument;
+import net.peaxy.gata.intake.ingestion.settings.DocumentSubjectRepository;
 import net.peaxy.gata.intake.mineru.content.ContentList;
 import org.springframework.stereotype.Component;
 
@@ -40,16 +41,18 @@ public class BaselineIndexer {
     private final ExtractionProfileResolver profiles;
     private final ReviewedRepairInputs repairInputs;
     private final LanguageFilterSource languageFilters;
+    private final DocumentSubjectRepository subjects;
     private final TokenCounter tokens;
     private final BaselineProperties props;
 
     public BaselineIndexer(ContentLists contentLists, ExtractionProfileResolver profiles,
                            ReviewedRepairInputs repairInputs, LanguageFilterSource languageFilters,
-                           TokenCounter tokens, BaselineProperties props) {
+                           DocumentSubjectRepository subjects, TokenCounter tokens, BaselineProperties props) {
         this.contentLists = contentLists;
         this.profiles = profiles;
         this.repairInputs = repairInputs;
         this.languageFilters = languageFilters;
+        this.subjects = subjects;
         this.tokens = tokens;
         this.props = props;
     }
@@ -93,8 +96,8 @@ public class BaselineIndexer {
         ChunkSettings settings = ChunkSettings.of(source.resolved().conventions().profile().chunking(),
                 space.budget(tokens));
         return new Index(BaselineRecipe.structure(new Profile(profile.id(), profile.name(), profile.version())),
-                StructureBaseline.chunk(doc, DocumentLine.of(doc, source.run().filename()),
-                        settings, tokens));
+                StructureBaseline.chunk(doc, DocumentLine.of(doc, source.run().filename(),
+                        subjects.find(source.run().documentId())), settings, tokens));
     }
 
     private SimpleChunker.Settings simpleSettings(EmbeddingSpace space) {

@@ -108,7 +108,15 @@ The input is the `StructuredDocument` section tree. A document without recognize
 
 ### Header
 
-Every chunk is embedded as `header + "\n\n" + text`. The header is the document line (document id and title, "SG818-SZ-MMM-030 Platform Maintenance Manual") and the section breadcrumb ("CHAPTER 6 CORRECTIVE MAINTENANCE > 6-4 GENERAL PROCEDURES FOR CORRECTIVE MAINTENANCE > 6-4.3 Platform Maintenance Extension (PME) Installation - (Organizational)"). A chunk that says only "Torque to 45 in-lb" then matches a search for the assembly it belongs to.
+Every chunk is embedded as `header + "\n\n" + text`. The header is the document line ("SG818-SZ-MMM-030 Platform Maintenance Manual") and the section breadcrumb ("CHAPTER 6 CORRECTIVE MAINTENANCE > 6-4 GENERAL PROCEDURES FOR CORRECTIVE MAINTENANCE > 6-4.3 Platform Maintenance Extension (PME) Installation - (Organizational)"). A chunk that says only "Torque to 45 in-lb" then matches a search for the assembly it belongs to.
+
+**Document line** (`DocumentLine`). It says what the document is about, because the printed title often does not: the operator's manuals of five trucks all print "OPERATOR'S MANUAL".
+
+1. The document's subject, when one is set: "Peterbilt Model 520: OPERATOR'S MANUAL".
+2. Else, for a document without a printed id, the file name in words, without extension, upload number and separators: `1637661855_model_520_operators_manual.pdf` gives "model 520 operators manual". A single word, numbers only, or a UUID says nothing and is left out.
+3. The printed id and title follow, unless they only repeat words already there. A title that holds every word of the file name stands alone.
+
+`PUT /api/v1/documents/{documentId}/subject` with `{"subject": "Peterbilt Model 520"}` sets the subject (at most 200 characters), `DELETE` removes it, `GET` shows it. It applies the next time step 400 runs for the document. Step 400's details carry `documentLine`. The `STRUCTURE` baseline uses the same line; `SIMPLE` has the plain file name.
 
 Table and drawing chunks already name their table, section, and pages, so their header is the document line only.
 
@@ -132,7 +140,7 @@ A png or jpg upload skips MinerU: its step list is `{100,300,400,600,700,1000}`.
 
 | Field | Value |
 |---|---|
-| `header` | The file name without its extension. An image has no printed id, title, or breadcrumb |
+| `header` | The file name without its extension, after the document's subject when one is set. An image has no printed id, title, or breadcrumb |
 | `text` | `Image`, then the step 300 title, description, text in the image, and callouts, written by `Chunker.figureText` exactly as for a document's figure, so an uploaded picture and the same picture in a manual match the same words |
 | `section_no`, `section_path` | 0 and empty: the root of an empty section tree, stored in `gata_sections` like any run's |
 | `element_indexes` | `{0}`, so `gata_chunk_images` links the chunk to the image as `DESCRIBES` and a hit brings the picture |

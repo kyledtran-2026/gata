@@ -356,6 +356,8 @@ For services and `@Unscoped` handlers:
 | | `PUT`, `DELETE /documents/{documentId}/extraction-profile` | `@Access(DOCUMENT, documentId, WRITE)` |
 | `DocumentParseOptionsController` | `GET /documents/{documentId}/parse-options` | `@Access(DOCUMENT, documentId, READ)` |
 | | `PUT`, `DELETE /documents/{documentId}/parse-options` | `@Access(DOCUMENT, documentId, WRITE)` |
+| `DocumentSubjectController` | `GET /documents/{documentId}/subject` | `@Access(DOCUMENT, documentId, READ)` |
+| | `PUT`, `DELETE /documents/{documentId}/subject` | `@Access(DOCUMENT, documentId, WRITE)` |
 | `TextLayerCheckController` | `GET /documents/{documentId}/text-layer-check` | `@Access(DOCUMENT, documentId, READ)`: read-only; stores nothing |
 | `RunRefreshController` | `POST /runs/{runId}/refresh` | `@Access(RUN, runId, WRITE)` |
 | | `POST /projects/{projectId}/refresh` | `@Access(PROJECT, projectId, WRITE)` |
@@ -511,6 +513,7 @@ Scope, level, expiry and project can't be changed after creation. A key with dif
 | `TenantDeleteKeysTest` (tag `integration`) | Deleting a project ends its project and sync keys only; deleting a customer ends every key and records who did it; an unrevoked key of a deleted owner does not authenticate |
 | `AccessMatrixTest` (`@WebMvcTest`) | One endpoint per annotation shape (project, child run, child document, customer, shared profile, unscoped list, platform-only, key administration), each called with a platform key and customer and project keys at both levels and of another customer, through the real filter chain, interceptor and exception handlers, with mocked services. Every cell of the access table; the `sha256:` platform key; a non-UUID id is a 400 problem detail; refusals name nothing outside the caller's reach |
 | `DocumentParseOptionsAccessTest` (`@WebMvcTest`) | The parse-options endpoints with every kind of key: READ and WRITE on the project's document, 403 for READ keys on PUT and DELETE, 404 for a sibling project's and another customer's document |
+| `DocumentSubjectAccessTest` (`@WebMvcTest`) | The subject endpoints with every kind of key, as the parse options |
 | `TextLayerCheckAccessTest` (`@WebMvcTest`) | The text-layer check with every kind of key: READ on the project's document, 404 for a sibling project's and another customer's document |
 | `SpacedClauseAccessTest` (`@WebMvcTest`) | A run's and a project's letter-spaced clauses and fragments with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's; an unknown outcome is 400 |
 | `SpacingDecisionAccessTest` (`@WebMvcTest`) | A project's spacing decisions and word candidates with every kind of key; deciding, reviewing and deleting need WRITE (403 for READ keys); 404 for a sibling project's and another customer's |

@@ -259,7 +259,7 @@ class BaselineBuildServiceTest {
         SimpleChunker.Settings simple = new SimpleChunker.Settings(400, 60);
 
         Indexer() {
-            super(null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null);
         }
 
         @Override

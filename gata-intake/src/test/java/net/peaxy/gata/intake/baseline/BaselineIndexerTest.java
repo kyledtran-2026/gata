@@ -13,6 +13,7 @@ import net.peaxy.gata.intake.extraction.structure.Section;
 import net.peaxy.gata.intake.extraction.structure.SectionKind;
 import net.peaxy.gata.intake.extraction.structure.StructuredDocument;
 import net.peaxy.gata.intake.extraction.structure.Unit;
+import net.peaxy.gata.intake.ingestion.settings.DocumentSubjectRepository;
 import net.peaxy.gata.intake.mineru.content.BBox;
 import net.peaxy.gata.intake.mineru.content.Block;
 import net.peaxy.gata.intake.mineru.content.ContentList;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static net.peaxy.gata.intake.baseline.BaselineFixtures.PROFILE;
 import static net.peaxy.gata.intake.baseline.BaselineFixtures.run;
@@ -58,7 +60,13 @@ class BaselineIndexerTest {
                 return original;
             }
         };
-        return new BaselineIndexer(lists, null, null, null, EstimatingTokenCounter.INSTANCE,
+        DocumentSubjectRepository subjects = new DocumentSubjectRepository(null) {
+            @Override
+            public String find(UUID documentId) {
+                return "Peterbilt Model 520";
+            }
+        };
+        return new BaselineIndexer(lists, null, null, null, subjects, EstimatingTokenCounter.INSTANCE,
                 new BaselineProperties(new BaselineProperties.Simple(400, 60)));
     }
 
@@ -75,12 +83,12 @@ class BaselineIndexerTest {
     }
 
     @Test
-    void structureIsTheRepairedTextUnderTitleAndSectionWithTheRunsProfile() {
+    void structureIsTheRepairedTextUnderSubjectTitleAndSectionWithTheRunsProfile() {
         Index structure = indexer(Optional.empty()).index(source(), BaselineLevel.STRUCTURE, space(1));
 
         assertEquals(1, structure.drafts().size());
         BaselineDraft d = structure.drafts().getFirst();
-        assertEquals("Operator's Manual\nCHAPTER 4 BRAKES", d.header());
+        assertEquals("Peterbilt Model 520: Operator's Manual\nCHAPTER 4 BRAKES", d.header());
         assertEquals("Drain the air tanks daily.", d.text());
         assertEquals(List.of("4-6"), d.pageLabels());
         assertEquals(BaselineRecipe.structure(PROFILE), structure.recipe());

@@ -2,7 +2,6 @@ package net.peaxy.gata.intake.chunking;
 
 import net.peaxy.gata.core.release.ChunkKind;
 import net.peaxy.gata.intake.common.util.ContentTypeUtil;
-import net.peaxy.gata.intake.common.util.FileNames;
 import net.peaxy.gata.intake.common.util.StringCleaner;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
 import net.peaxy.gata.core.embedding.EmbeddingSpec;
@@ -20,6 +19,7 @@ import net.peaxy.gata.intake.extraction.structure.LetterSpacingRepair;
 import net.peaxy.gata.intake.extraction.structure.SplitWord;
 import net.peaxy.gata.intake.extraction.structure.StructureBuilder;
 import net.peaxy.gata.intake.extraction.structure.StructuredDocument;
+import net.peaxy.gata.intake.ingestion.settings.DocumentSubjectRepository;
 import net.peaxy.gata.intake.ingestion.step.RunContext;
 import net.peaxy.gata.intake.ingestion.step.StepHandler;
 import net.peaxy.gata.intake.ingestion.step.StepResult;
@@ -69,7 +69,8 @@ import net.peaxy.gata.intake.ingestion.step.Step;
  * and the document's printed id on the run, so other documents' references to it resolve.
  * Tables come from step 320 and image descriptions from step 300. Chunk sizes come from the
  * profile's chunking rules, capped by the embedding model's input limit, and tokens are counted
- * with the model's own tokenizer.
+ * with the model's own tokenizer. Every chunk's header starts with what the document is about
+ * ({@link DocumentLine}); the line is in the step's details.
  *
  * <p><b>Fit.</b> The structure chunked is measured as recommendations and learning sessions measure
  * a profile ({@link ProfileScore}, {@link OutlineAgreement}), and the measures are recorded on the
@@ -103,6 +104,7 @@ public class ChunkingStepHandler implements StepHandler {
     private final RunTermRepository runTerms;
     private final ChunkReferenceRepository references;
     private final SectionRepository sections;
+    private final DocumentSubjectRepository subjects;
     private final HuggingFaceTokenCounter tokens;
     private final EmbeddingProperties embedding;
     private final GarbleReporter garbleReporter;
@@ -115,6 +117,7 @@ public class ChunkingStepHandler implements StepHandler {
                                GarbleReporter garbleReporter,
                                GarbledWordRepository garbledWords,
                                ChunkReferenceRepository references, SectionRepository sections,
+                               DocumentSubjectRepository subjects,
                                HuggingFaceTokenCounter tokens, EmbeddingProperties embedding) {
         this.contentLists = contentLists;
         this.resolver = resolver;
@@ -128,6 +131,7 @@ public class ChunkingStepHandler implements StepHandler {
         this.runTerms = runTerms;
         this.references = references;
         this.sections = sections;
+        this.subjects = subjects;
         this.tokens = tokens;
         this.embedding = embedding;
         this.garbleReporter = garbleReporter;
@@ -169,7 +173,7 @@ public class ChunkingStepHandler implements StepHandler {
             return StepResult.fail("Document is " + other.code() + ", project is " + doc.language().project().code());
         }
         ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
-        String documentLine = documentLine(doc, ctx.originalFilename());
+        String documentLine = DocumentLine.of(doc, ctx.originalFilename(), subjects.find(ctx.documentId()));
 
         List<ChunkDraft> drafts = Chunker.chunk(doc, documentLine, sources.load(ctx.runId()), settings, tokens);
         Fit fit = fit(doc, list.pages().size());
@@ -193,6 +197,7 @@ public class ChunkingStepHandler implements StepHandler {
         references.setPrintedDocumentId(ctx.runId(), doc.documentId());
 
         Map<String, Object> details = sizeDetails(drafts, stored, settings);
+        details.put("documentLine", documentLine);
         details.put("language", doc.language().details());
         details.put("letterSpacing", letterSpacingSummary(doc.letterSpacing(), repairInputs.describe()));
         details.put("splitWords", splitWordSummary(doc.splitWords()));
@@ -209,9 +214,9 @@ public class ChunkingStepHandler implements StepHandler {
         details.put("extractionAgreement", fit.agreement() == null ? null : round(fit.agreement()));
         details.put("chunker", Chunker.VERSION);
         details.put("durationMs", (System.nanoTime() - start) / 1_000_000);
-        LOG.info("Run {}: {} chunks {} (tokens {}-{}, avg {}), letter spacing {}, split words {}, terms {}, "
+        LOG.info("Run {}: \"{}\", {} chunks {} (tokens {}-{}, avg {}), letter spacing {}, split words {}, terms {}, "
                         + "garbled {}, profile {} (score {}, agreement {})",
-                ctx.runId(), stored, details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"),
+                ctx.runId(), documentLine, stored, details.get("kinds"), details.get("tokensMin"), details.get("tokensMax"),
                 details.get("tokensAvg"), details.get("letterSpacing"), details.get("splitWords"), details.get("terms"),
                 details.get("garbled"), details.get("profile"), details.get("extractionScore"),
                 details.get("extractionAgreement"));
@@ -261,10 +266,11 @@ public class ChunkingStepHandler implements StepHandler {
         ExtractionProfileResolver.Resolved resolved = resolver.forUploadedImage(ctx.runId());
         recordProfile(ctx, resolved);
         ChunkSettings settings = ChunkSettings.of(resolved.conventions().profile().chunking(), budget());
+        String documentLine = DocumentLine.ofImage(ctx.originalFilename(), subjects.find(ctx.documentId()));
 
         Optional<ChunkSources.UploadedImage> image = sources.uploadedImage(ctx.runId());
         List<ChunkDraft> drafts = image.map(ChunkSources.UploadedImage::described)
-                .map(d -> Chunker.uploadedImage(FileNames.stem(ctx.originalFilename()), d, settings, tokens))
+                .map(d -> Chunker.uploadedImage(documentLine, d, settings, tokens))
                 .orElse(List.of());
         if (!ctx.leaseHeld().getAsBoolean()) {
             throw new CancellationException("Lease lost");
@@ -275,6 +281,7 @@ public class ChunkingStepHandler implements StepHandler {
 
         String noChunk = image.isEmpty() ? "step 300 wrote no row for the image" : image.get().noChunkReason();
         Map<String, Object> details = sizeDetails(drafts, stored, settings);
+        details.put("documentLine", documentLine);
         details.put("uploadedImage", image.map(ChunkSources.UploadedImage::status).orElse("NONE"));
         if (noChunk != null) {
             details.put("noChunk", noChunk);
@@ -392,22 +399,8 @@ public class ChunkingStepHandler implements StepHandler {
         return embedding.maxInputTokens() - embedding.specialTokens() - tokens.count(templateText);
     }
 
-    /**
-     * "SG818-SZ-MMM-030 Platform Maintenance Manual": the id printed on most pages and the title,
-     * either alone when the other is missing or already contains it, else the file name.
-     */
+    /** The line of a document without a subject. */
     static String documentLine(StructuredDocument doc, String originalFilename) {
-        String id = doc.documentId() == null ? "" : doc.documentId().strip();
-        String title = doc.title() == null ? "" : doc.title().strip();
-        if (id.isEmpty() && title.isEmpty()) {
-            return FileNames.stem(originalFilename);
-        }
-        if (id.isEmpty() || title.contains(id)) {
-            return title;
-        }
-        if (title.isEmpty()) {
-            return id;
-        }
-        return id + " " + title;
+        return DocumentLine.of(doc, originalFilename, null);
     }
 }

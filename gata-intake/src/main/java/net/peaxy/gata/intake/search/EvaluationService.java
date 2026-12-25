@@ -52,6 +52,11 @@ import java.util.UUID;
  * sections there, which SIMPLE does not have, would count an advantage of the grading as one of
  * retrieval.
  * <p>
+ * <b>Misses.</b> A question that is not answered in the first results says why ({@link MissReason}),
+ * from two ranks in the setting's whole candidate list, before it is cut to k: the first chunk that
+ * answers, and the first chunk of a document that should. {@code misses} counts the reasons, so a
+ * change to retrieval is aimed at the step that fails.
+ * <p>
  * The report carries what the numbers depend on (space fingerprint, instruction hashes, chunker
  * versions, k, fusion constant, the grid, the holdout, the documents a baseline lacks), so two
  * reports can be compared knowing what changed between them.
@@ -62,6 +67,8 @@ public class EvaluationService {
     static final int DEFAULT_K = 20;
     static final int MAX_QUESTIONS = 1000;
     static final int TOP_SHOWN = 3;
+    /** Results in which {@link MissSummary#documentInTop3} looks for an expected document. */
+    static final int DOCUMENT_TOP = 3;
     /** Weights and counts per evaluation; each count adds a question query per question. */
     static final int MAX_WEIGHTS = 8;
     static final int MAX_COUNTS = 4;
@@ -139,10 +146,31 @@ public class EvaluationService {
      * @param comparableRank the same, graded as {@code comparableSummary} grades it; empty when the question
      *                       is not comparable or the report has no baselines
      * @param top            per setting name, the first results
+     * @param candidateRank  per setting name, rank of the first relevant chunk among all candidates of the
+     *                       setting, graded as {@code firstRelevant}; 0 when none is. A reranker of the
+     *                       first n candidates can only answer questions with a rank of 1 to n
+     * @param documentRank   per setting name, rank of the first chunk of an expected document among all
+     *                       candidates, 0 when none is; empty when the expectation names no document
+     * @param missReason     per setting name, why the question is not answered in the first results
      */
     public record QuestionReport(String id, String question, @Nullable String group,
                                  Map<String, Integer> firstRelevant, Map<String, Integer> comparableRank,
-                                 Map<String, List<ShownHit>> top) {
+                                 Map<String, List<ShownHit>> top, Map<String, Integer> candidateRank,
+                                 Map<String, Integer> documentRank, Map<String, MissReason> missReason) {
+    }
+
+    /**
+     * Why one setting misses questions, over all of them or one group's.
+     *
+     * @param setting           the setting's name
+     * @param group             the group; null for every question of the set
+     * @param questions         questions counted
+     * @param reasons           questions per reason, every reason present
+     * @param documentQuestions questions that name an expected document
+     * @param documentInTop3    how many of those have a chunk of it in the first 3 results
+     */
+    public record MissSummary(String setting, @Nullable String group, int questions, Map<MissReason, Integer> reasons,
+                              int documentQuestions, int documentInTop3) {
     }
 
     /**
@@ -152,10 +180,13 @@ public class EvaluationService {
      *                          without baselines, as are the next two
      * @param notComparable     ids of the others
      * @param comparableSummary every setting, the baselines' first, over the comparable questions
+     * @param misses            every setting, the baselines' first, over every question, then the same per
+     *                          group; graded as {@code firstRelevant}
      */
     public record EvaluationReport(Context context, List<SettingSummary> summary, List<GroupSummary> groups,
                                    List<QuestionReport> questions, long tookMs, List<String> comparable,
-                                   List<String> notComparable, List<SettingSummary> comparableSummary) {
+                                   List<String> notComparable, List<SettingSummary> comparableSummary,
+                                   List<MissSummary> misses) {
     }
 
     private final SearchService search;
@@ -227,18 +258,21 @@ public class EvaluationService {
                 baselines.put(level, search.retrieveBaseline(text, base.projectIds(), retrieveMode, candidates, level,
                         retrievals.query()));
             }
-            Map<Setting, List<Rrf.Fused>> ranked = new LinkedHashMap<>();
+            Map<Setting, List<Rrf.Fused>> pools = new LinkedHashMap<>();
             Map<Setting, Map<UUID, String>> matched = new LinkedHashMap<>();
             Set<UUID> ids = new HashSet<>();
             Set<UUID> baselineIds = new HashSet<>();
             for (Setting s : settings) {
                 SearchService.Retrieval retrieval = s.baseline() == null ? retrievals.forMax(s.maxQuestions())
                         : baselines.get(s.baseline());
-                List<Rrf.Fused> list = SearchService.rank(s.mode(), retrieval, k, search.rrfK(), s.questionWeight());
-                ranked.put(s, list);
+                // Every candidate, not k: the first k are what a search returns, the rest tell a
+                // ranking miss from a passage that no list found.
+                List<Rrf.Fused> pool = SearchService.rank(s.mode(), retrieval, Integer.MAX_VALUE, search.rrfK(),
+                        s.questionWeight());
+                pools.put(s, pool);
                 matched.put(s, SearchService.matchedQuestions(retrieval));
                 Set<UUID> into = s.baseline() == null ? ids : baselineIds;
-                list.forEach(f -> into.add(f.chunkId()));
+                pool.forEach(f -> into.add(f.chunkId()));
             }
             Map<UUID, ChunkDetail> details = new HashMap<>(repository.details(ids));
             if (!baselineIds.isEmpty()) {
@@ -251,8 +285,21 @@ public class EvaluationService {
             Map<String, Integer> first = new LinkedHashMap<>();
             Map<String, Integer> firstComparable = new LinkedHashMap<>();
             Map<String, List<ShownHit>> top = new LinkedHashMap<>();
+            Map<String, Integer> candidateRanks = new LinkedHashMap<>();
+            Map<String, Integer> documentRanks = new LinkedHashMap<>();
+            Map<String, MissReason> reasons = new LinkedHashMap<>();
+            Expect document = documentOnly(q.expect());
             for (Setting s : settings) {
-                List<Rrf.Fused> list = ranked.get(s).stream().filter(f -> details.containsKey(f.chunkId())).toList();
+                List<Rrf.Fused> pool = pools.get(s);
+                List<ChunkDetail> all = pool.stream().map(f -> details.get(f.chunkId())).filter(Objects::nonNull).toList();
+                int candidateRank = Relevance.firstRelevant(all, q.expect());
+                Integer documentRank = document == null ? null : Relevance.firstRelevant(all, document);
+                candidateRanks.put(s.name(), candidateRank);
+                if (documentRank != null) {
+                    documentRanks.put(s.name(), documentRank);
+                }
+                reasons.put(s.name(), MissReason.of(candidateRank, documentRank));
+                List<Rrf.Fused> list = pool.stream().limit(k).filter(f -> details.containsKey(f.chunkId())).toList();
                 List<ChunkDetail> chunks = list.stream().map(f -> details.get(f.chunkId())).toList();
                 int rank = Relevance.firstRelevant(chunks, q.expect());
                 first.put(s.name(), rank);
@@ -271,7 +318,8 @@ public class EvaluationService {
                 }
                 top.put(s.name(), shown);
             }
-            reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, firstComparable, top));
+            reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, firstComparable, top,
+                    candidateRanks, documentRanks, reasons));
         }
         SearchService.Retrieval lastBase = last == null ? null : last.base();
         Context context = new Context(base.projectIds(), k, search.rrfK(), weights, counts,
@@ -280,7 +328,51 @@ public class EvaluationService {
                 holdout, gaps);
         return new EvaluationReport(context, summarize(live, ranks, k), groups(questions, live, ranks, k), reports,
                 (System.nanoTime() - start) / 1_000_000, comparable, notComparable,
-                levels.isEmpty() ? List.of() : summarize(settings, comparableRanks, k));
+                levels.isEmpty() ? List.of() : summarize(settings, comparableRanks, k), misses(settings, reports));
+    }
+
+    /** The expectation "any chunk of these documents", or null when the question names none. */
+    static @Nullable Expect documentOnly(Expect expect) {
+        return expect.documents().isEmpty() ? null : new Expect(null, null, null, expect.documents());
+    }
+
+    /**
+     * The reasons counted per setting: over every question, then per group in the order the groups
+     * first appear, with {@link #UNGROUPED} last; no groups when no question has one.
+     */
+    static List<MissSummary> misses(List<Setting> settings, List<QuestionReport> reports) {
+        List<MissSummary> misses = new ArrayList<>();
+        settings.forEach(s -> misses.add(misses(s.name(), null, reports)));
+        if (reports.stream().allMatch(q -> q.group() == null)) {
+            return List.copyOf(misses);
+        }
+        Map<String, List<QuestionReport>> members = new LinkedHashMap<>();
+        reports.stream().filter(q -> q.group() != null)
+                .forEach(q -> members.computeIfAbsent(q.group(), g -> new ArrayList<>()).add(q));
+        List<QuestionReport> ungrouped = reports.stream().filter(q -> q.group() == null).toList();
+        if (!ungrouped.isEmpty()) {
+            members.put(UNGROUPED, ungrouped);
+        }
+        members.forEach((group, mine) -> settings.forEach(s -> misses.add(misses(s.name(), group, mine))));
+        return List.copyOf(misses);
+    }
+
+    private static MissSummary misses(String setting, @Nullable String group, List<QuestionReport> reports) {
+        Map<MissReason, Integer> reasons = new EnumMap<>(MissReason.class);
+        for (MissReason reason : MissReason.values()) {
+            reasons.put(reason, 0); // a reason that never occurs is reported as 0, not left out
+        }
+        int named = 0;
+        int inTop3 = 0;
+        for (QuestionReport q : reports) {
+            reasons.merge(q.missReason().get(setting), 1, Integer::sum);
+            Integer rank = q.documentRank().get(setting);
+            if (rank != null) {
+                named++;
+                inTop3 += rank >= 1 && rank <= DOCUMENT_TOP ? 1 : 0;
+            }
+        }
+        return new MissSummary(setting, group, reports.size(), reasons, named, inTop3);
     }
 
     private static List<SettingSummary> summarize(List<Setting> settings, Map<String, List<Integer>> ranks, int k) {
