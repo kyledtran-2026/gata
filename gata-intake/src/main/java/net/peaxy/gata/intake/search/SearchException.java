@@ -8,7 +8,8 @@ import java.util.UUID;
 /** Why a search, an evaluation, or an image request cannot be served. Sealed, so the exception handler maps every case. */
 public sealed abstract class SearchException extends RuntimeException
         permits SearchException.Invalid, SearchException.ProjectNotFound, SearchException.NoActiveSpace,
-        SearchException.SpaceNotServed, SearchException.ImageNotFound, SearchException.NotBuilt {
+        SearchException.SpaceNotServed, SearchException.ImageNotFound, SearchException.NotBuilt,
+        SearchException.RerankerUnusable {
 
     private SearchException(String message) {
         super(message);
@@ -49,6 +50,13 @@ public sealed abstract class SearchException extends RuntimeException
     public static final class ImageNotFound extends SearchException {
         public ImageNotFound(UUID imageId) {
             super("Image " + imageId + " not found");
+        }
+    }
+
+    /** An evaluation asks for the reranker, whose scores mean nothing. A search keeps the fused order instead. */
+    public static final class RerankerUnusable extends SearchException {
+        public RerankerUnusable(String message) {
+            super(message);
         }
     }
 

@@ -16,7 +16,57 @@ import java.util.function.Function;
  */
 public final class Ranking {
 
+    /**
+     * The candidate lists of one query, best first; a list is empty when its retrieval did not run.
+     *
+     * @param content   content vector list, with distances
+     * @param questions chunks of the question vector list
+     * @param keyword   keyword list, with scores
+     */
+    public record Lists(List<Ranked> content, List<UUID> questions, List<Ranked> keyword) {
+
+        public static final Lists NONE = new Lists(List.of(), List.of(), List.of());
+    }
+
     private Ranking() {
+    }
+
+    /**
+     * As {@link #rank(SearchMode, List, List, List, int, int, double)}, with the lists read a second
+     * time within the documents the query names ({@link net.peaxy.gata.core.facet.FacetScope}).
+     *
+     * <p>A scoped list weighs {@code facetWeight} times what the same list weighs without a scope. The
+     * scope adds to the ranking and removes nothing: a question about a 579 may be answered in the
+     * engine's manual, and a wrong facet must not hide the right passage.
+     *
+     * <p>Without a scope, or at weight 0, the result is exactly that of the other method. With one, every
+     * mode fuses, so scores are reciprocal ranks in every mode.
+     *
+     * @param scoped the lists within the scope; {@link Lists#NONE} when the query names no equipment
+     */
+    public static List<Rrf.Fused> rank(SearchMode mode, Lists all, Lists scoped, int limit, int rrfK,
+                                       double questionWeight, double facetWeight) {
+        List<UUID> content = mode == SearchMode.KEYWORD ? List.of() : ids(scoped.content());
+        List<UUID> questions = mode == SearchMode.KEYWORD || questionWeight == 0 ? List.of() : scoped.questions();
+        List<UUID> keyword = mode == SearchMode.VECTOR ? List.of() : ids(scoped.keyword());
+        if (facetWeight == 0 || content.isEmpty() && questions.isEmpty() && keyword.isEmpty()) {
+            return rank(mode, all.content(), all.questions(), all.keyword(), limit, rrfK, questionWeight);
+        }
+        return Rrf.fuse(List.of(
+                        new Rrf.RankList(mode == SearchMode.KEYWORD ? List.of() : ids(all.content()), 1),
+                        new Rrf.RankList(mode == SearchMode.KEYWORD || questionWeight == 0 ? List.of() : all.questions(),
+                                questionWeight),
+                        new Rrf.RankList(mode == SearchMode.VECTOR ? List.of() : ids(all.keyword()), 1),
+                        new Rrf.RankList(content, facetWeight),
+                        new Rrf.RankList(questions, facetWeight * questionWeight),
+                        new Rrf.RankList(keyword, facetWeight)), rrfK, limit).stream()
+                .map(m -> new Rrf.Fused(m.chunkId(), m.score(), m.ranks().get(0), m.ranks().get(1), m.ranks().get(2),
+                        new Rrf.ScopedRanks(m.ranks().get(3), m.ranks().get(4), m.ranks().get(5))))
+                .toList();
+    }
+
+    private static List<UUID> ids(List<Ranked> list) {
+        return list.stream().map(Ranked::chunkId).toList();
     }
 
     /**

@@ -23,6 +23,8 @@ import org.springframework.validation.annotation.Validated;
  *                          search off: the question query does not run
  * @param questionOverfetch question rows fetched per candidate chunk, so that after keeping each
  *                          chunk once (it has up to 20 questions) enough chunks remain
+ * @param facetWeight       weight of the lists read within the documents a query names, relative to
+ *                          the same lists over all documents, 0 to 2. 0 turns facets off
  */
 @Validated
 @ConfigurationProperties("gata.search")
@@ -34,7 +36,8 @@ public record SearchProperties(
         @Positive @DefaultValue("100") int maxLimit,
         @Positive @DefaultValue("3") int candidates,
         @DecimalMin("0") @DecimalMax("1") @DefaultValue("0.9") double questionWeight,
-        @Positive @DefaultValue("5") int questionOverfetch) {
+        @Positive @DefaultValue("5") int questionOverfetch,
+        @DecimalMin("0") @DecimalMax("2") @DefaultValue("0") double facetWeight) {
 
     public SearchProperties {
         iterativeScan = iterativeScan == null || iterativeScan.isBlank() ? "off" : iterativeScan.strip();

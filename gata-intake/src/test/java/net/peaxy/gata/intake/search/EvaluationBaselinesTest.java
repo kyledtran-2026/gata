@@ -56,7 +56,7 @@ class EvaluationBaselinesTest {
     private final Baselines baselines = new Baselines();
     private final Embeddings embeddings = new Embeddings();
     private final EvaluationService evaluation = new EvaluationService(new SearchService(live, baselines, new Spaces(),
-            embeddings, null, new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5)), live);
+            embeddings, null, new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0), null, null), live);
 
     @Test
     void everyLevelIsScoredInOneSummary() {

@@ -53,7 +53,7 @@ class SearchBodyAccessTest {
     void oneForeignProjectRefusesTheWholeSearch() throws Exception {
         assertThat(search(CUSTOMER_READ, MANUALS, FOREIGN)).isEqualTo(404);
         assertThat(search(PROJECT_READ, MANUALS, DRAWINGS)).as("a sibling project").isEqualTo(404);
-        verify(search, never()).query(any(), any(), any(), any(), any(), any());
+        verify(search, never()).query(any(), any(), any(), any(), any(), any(), any(), any());
         verify(search, never()).search(any());
     }
 
@@ -73,7 +73,7 @@ class SearchBodyAccessTest {
         assertThat(nullEntry).isEqualTo(400);
 
         search(CUSTOMER_READ);
-        verify(search).query(eq("torque"), eq(List.of()), any(), any(), any(), any());
+        verify(search).query(eq("torque"), eq(List.of()), any(), any(), any(), any(), any(), any());
     }
 
     @Test

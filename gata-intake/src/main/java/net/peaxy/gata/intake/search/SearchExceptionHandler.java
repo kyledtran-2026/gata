@@ -17,11 +17,12 @@ public class SearchExceptionHandler {
             case SearchException.ProjectNotFound _, SearchException.ImageNotFound _ -> HttpStatus.NOT_FOUND;
             case SearchException.NoActiveSpace _, SearchException.SpaceNotServed _, SearchException.NotBuilt _ ->
                     HttpStatus.CONFLICT;
+            case SearchException.RerankerUnusable _ -> HttpStatus.SERVICE_UNAVAILABLE;
         };
         return ProblemDetail.forStatusAndDetail(status, e.getMessage());
     }
 
-    /** The embedding server is down or overloaded: try again later, or search by KEYWORD meanwhile. */
+    /** The embedding server, or the reranker of an evaluation, is down or overloaded: try again later. */
     @ExceptionHandler(LlmException.Unavailable.class)
     ProblemDetail unavailable(LlmException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());

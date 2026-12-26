@@ -385,6 +385,9 @@ gata:
     candidates: 3
     question-weight: ${SEARCH_QUESTION_WEIGHT:0.9}
     question-overfetch: ${SEARCH_QUESTION_OVERFETCH:5}
+    # A query that names equipment ("520 dash lights") is also searched within the documents that cover
+    # it. Weight of those lists, 0 to 2; 0 is off.
+    facet-weight: ${SEARCH_FACET_WEIGHT:0}
 
   questions:
     default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}

@@ -39,3 +39,4 @@ build/
 .flattened-pom.xml
 
 /scripts/gata-in.toml
+/gata-remote/

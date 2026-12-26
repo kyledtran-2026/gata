@@ -52,6 +52,14 @@ import java.util.UUID;
  * sections there, which SIMPLE does not have, would count an advantage of the grading as one of
  * retrieval.
  * <p>
+ * <b>Facets.</b> At a facet weight above 0, a question that names equipment is also retrieved once
+ * within the documents that cover it, with the same vectors and holdout. Each question reports what was
+ * recognized, so a wrong facet is seen where it does harm.
+ * <p>
+ * <b>Reranking.</b> At a depth above 0, that many of a setting's first candidates are put in the
+ * reranker's order ({@link EvaluationReranking}). Ranks and miss reasons are those of the new order.
+ * Baselines have neither facets nor reranking.
+ * <p>
  * <b>Misses.</b> A question that is not answered in the first results says why ({@link MissReason}),
  * from two ranks in the setting's whole candidate list, before it is cut to k: the first chunk that
  * answers, and the first chunk of a document that should. {@code misses} counts the reasons, so a
@@ -72,38 +80,54 @@ public class EvaluationService {
     /** Weights and counts per evaluation; each count adds a question query per question. */
     static final int MAX_WEIGHTS = 8;
     static final int MAX_COUNTS = 4;
+    /** Facet weights and rerank depths per evaluation. */
+    static final int MAX_FACET_WEIGHTS = 4;
+    static final int MAX_DEPTHS = 4;
+    /** The most candidates a search may rerank (gata.llm.rerank.candidates). */
+    static final int MAX_DEPTH = 200;
     /** The group of questions that have none, reported only when other questions have one. */
     static final String UNGROUPED = "(ungrouped)";
 
     /**
      * One point of the grid.
      *
-     * @param name           "HYBRID w0.9 q10", "VECTOR w0", "KEYWORD", "SIMPLE VECTOR": the key of the
-     *                       report's maps
+     * @param name           "HYBRID w0.9 q10 f1 rr20", "VECTOR w0", "KEYWORD", "SIMPLE VECTOR": the key of
+     *                       the report's maps. Facets and reranking are named only when used
      * @param questionWeight 0 when questions are not searched
      * @param maxQuestions   questions per chunk searched; 0 when questions are not searched
      * @param baseline       the baseline searched; null for the live index
+     * @param facetWeight    0 when facets are not used
+     * @param rerankDepth    candidates the reranker orders; 0 for the fused order
      */
     public record Setting(String name, SearchMode mode, double questionWeight, int maxQuestions,
-                          @Nullable BaselineLevel baseline) {
+                          @Nullable BaselineLevel baseline, double facetWeight, int rerankDepth) {
 
         static Setting of(SearchMode mode, double weight, int count) {
             if (mode == SearchMode.KEYWORD) {
-                return new Setting("KEYWORD", mode, 0, 0, null);
+                return new Setting("KEYWORD", mode, 0, 0, null, 0, 0);
             }
             if (weight == 0) {
-                return new Setting(mode + " w0", mode, 0, 0, null);
+                return new Setting(mode + " w0", mode, 0, 0, null, 0, 0);
             }
-            return new Setting(mode + " w" + BigDecimal.valueOf(weight).stripTrailingZeros().toPlainString()
-                    + " q" + count, mode, weight, count, null);
+            return new Setting(mode + " w" + plain(weight) + " q" + count, mode, weight, count, null, 0, 0);
+        }
+
+        /** The setting with facets at this weight and the reranker at this depth; 0 leaves either out. */
+        Setting with(double facets, int depth) {
+            return new Setting(name + (facets == 0 ? "" : " f" + plain(facets)) + (depth == 0 ? "" : " rr" + depth), mode,
+                    questionWeight, maxQuestions, baseline, facets, depth);
         }
 
         static Setting of(BaselineLevel baseline, SearchMode mode) {
-            return new Setting(baseline + " " + mode, mode, 0, 0, baseline);
+            return new Setting(baseline + " " + mode, mode, 0, 0, baseline, 0, 0);
         }
 
         boolean searchesQuestions() {
             return maxQuestions > 0;
+        }
+
+        private static String plain(double weight) {
+            return BigDecimal.valueOf(weight).stripTrailingZeros().toPlainString();
         }
     }
 
@@ -111,11 +135,13 @@ public class EvaluationService {
      * @param excludeOwnQuestion whether each question's own stored text was left out of its question lists
      * @param baselineGaps       per baseline in the report, the documents it lacks or holds out of date;
      *                           each lowers that baseline's scores for a reason that is not retrieval
+     * @param reranker           the reranker and its times; null when no setting uses it
      */
     public record Context(List<UUID> projects, int k, int rrfK, List<Double> questionWeights,
                           List<Integer> maxQuestions, @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
                           List<String> chunkerVersions, boolean excludeOwnQuestion,
-                          Map<BaselineLevel, List<BaselineSearch.Gap>> baselineGaps) {
+                          Map<BaselineLevel, List<BaselineSearch.Gap>> baselineGaps, List<Double> facetWeights,
+                          List<Integer> rerankDepths, EvaluationReranking.@Nullable Use reranker) {
     }
 
     public record SettingSummary(Setting setting, ModeSummary scores) {
@@ -148,15 +174,19 @@ public class EvaluationService {
      * @param top            per setting name, the first results
      * @param candidateRank  per setting name, rank of the first relevant chunk among all candidates of the
      *                       setting, graded as {@code firstRelevant}; 0 when none is. A reranker of the
-     *                       first n candidates can only answer questions with a rank of 1 to n
+     *                       first n candidates can only answer questions with a rank of 1 to n in the
+     *                       same setting without it
      * @param documentRank   per setting name, rank of the first chunk of an expected document among all
      *                       candidates, 0 when none is; empty when the expectation names no document
      * @param missReason     per setting name, why the question is not answered in the first results
+     * @param facets         the equipment the question names and the documents searched for it; null when no
+     *                       setting uses facets
      */
     public record QuestionReport(String id, String question, @Nullable String group,
                                  Map<String, Integer> firstRelevant, Map<String, Integer> comparableRank,
                                  Map<String, List<ShownHit>> top, Map<String, Integer> candidateRank,
-                                 Map<String, Integer> documentRank, Map<String, MissReason> missReason) {
+                                 Map<String, Integer> documentRank, Map<String, MissReason> missReason,
+                                 SearchFacets.@Nullable Scope facets) {
     }
 
     /**
@@ -222,7 +252,9 @@ public class EvaluationService {
         int k = base.limit();
         List<Double> weights = weights(set.questionWeights(), base.questionWeight());
         List<Integer> counts = counts(set.maxQuestions());
-        List<Setting> live = settings(modes, weights, counts);
+        List<Double> facetWeights = facetWeights(set.facetWeights());
+        List<Integer> depths = rerankDepths(set.rerankDepths());
+        List<Setting> live = settings(modes, weights, counts, facetWeights, depths);
         List<BaselineLevel> levels = levels(set.baselines());
         List<Setting> settings = new ArrayList<>(baselineSettings(levels, modes));
         settings.addAll(live);
@@ -237,6 +269,14 @@ public class EvaluationService {
         // Before the first question, so a baseline that is not built is refused without work.
         Map<BaselineLevel, List<BaselineSearch.Gap>> gaps = levels.isEmpty() ? Map.of()
                 : search.baselineGaps(base.projectIds(), levels, retrieveMode);
+        boolean useFacets = facetWeights.stream().anyMatch(w -> w > 0);
+        int largestDepth = depths.stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (largestDepth > 0) {
+            search.requireReranker();
+        }
+        SearchFacets.Known known = useFacets || largestDepth > 0 ? search.knownFacets(base.projectIds()) : null;
+        EvaluationReranking reranking = largestDepth > 0
+                ? EvaluationReranking.start(search.reranker(), known, largestDepth) : null;
 
         Map<String, List<Integer>> ranks = new LinkedHashMap<>();
         Map<String, List<Integer>> comparableRanks = new LinkedHashMap<>();
@@ -253,6 +293,10 @@ public class EvaluationService {
             SearchService.Retrievals retrievals = search.retrieveAll(text, base.projectIds(), retrieveMode,
                     candidates, questionCounts, holdout ? holdout(text) : null);
             last = retrievals;
+            SearchFacets.Scope scope = useFacets ? known.scope(text) : null;
+            SearchService.Retrievals within = scope == null || scope.isEmpty() ? null
+                    : search.retrieveWithin(text, base.projectIds(), retrieveMode, candidates, questionCounts,
+                    holdout ? holdout(text) : null, retrievals.query(), scope.documents());
             Map<BaselineLevel, SearchService.Retrieval> baselines = new EnumMap<>(BaselineLevel.class);
             for (BaselineLevel level : levels) {
                 baselines.put(level, search.retrieveBaseline(text, base.projectIds(), retrieveMode, candidates, level,
@@ -265,18 +309,23 @@ public class EvaluationService {
             for (Setting s : settings) {
                 SearchService.Retrieval retrieval = s.baseline() == null ? retrievals.forMax(s.maxQuestions())
                         : baselines.get(s.baseline());
+                SearchService.Retrieval scoped = within == null || s.facetWeight() == 0 ? null
+                        : within.forMax(s.maxQuestions());
                 // Every candidate, not k: the first k are what a search returns, the rest tell a
                 // ranking miss from a passage that no list found.
-                List<Rrf.Fused> pool = SearchService.rank(s.mode(), retrieval, Integer.MAX_VALUE, search.rrfK(),
-                        s.questionWeight());
+                List<Rrf.Fused> pool = SearchService.rank(s.mode(), retrieval, scoped, Integer.MAX_VALUE, search.rrfK(),
+                        s.questionWeight(), s.facetWeight());
                 pools.put(s, pool);
-                matched.put(s, SearchService.matchedQuestions(retrieval));
+                matched.put(s, SearchService.matchedQuestions(retrieval, scoped));
                 Set<UUID> into = s.baseline() == null ? ids : baselineIds;
                 pool.forEach(f -> into.add(f.chunkId()));
             }
             Map<UUID, ChunkDetail> details = new HashMap<>(repository.details(ids));
             if (!baselineIds.isEmpty()) {
                 details.putAll(search.baselineDetails(baselineIds));
+            }
+            if (reranking != null) {
+                rerank(text, pools, details, reranking);
             }
             Expect common = levels.isEmpty() ? null : comparable(q.expect(), levels);
             if (!levels.isEmpty()) {
@@ -312,23 +361,38 @@ public class EvaluationService {
                 List<ShownHit> shown = new ArrayList<>();
                 for (int i = 0; i < Math.min(TOP_SHOWN, chunks.size()); i++) {
                     ChunkDetail d = chunks.get(i);
-                    String question = list.get(i).questionRank() > 0 ? matched.get(s).get(d.chunkId()) : null;
+                    String question = SearchService.byQuestion(list.get(i)) ? matched.get(s).get(d.chunkId()) : null;
                     shown.add(new ShownHit(i + 1, d.document(), d.pageLabels(), d.sectionPath(), d.kind(),
                             Relevance.relevant(d, q.expect()), question));
                 }
                 top.put(s.name(), shown);
             }
             reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, firstComparable, top,
-                    candidateRanks, documentRanks, reasons));
+                    candidateRanks, documentRanks, reasons, scope));
         }
         SearchService.Retrieval lastBase = last == null ? null : last.base();
         Context context = new Context(base.projectIds(), k, search.rrfK(), weights, counts,
                 lastBase == null || lastBase.space() == null ? null : SpaceInfo.of(lastBase.space()),
                 lastBase == null ? List.of() : lastBase.instructions(), repository.chunkerVersions(base.projectIds()),
-                holdout, gaps);
+                holdout, gaps, facetWeights, depths, reranking == null ? null : reranking.use());
         return new EvaluationReport(context, summarize(live, ranks, k), groups(questions, live, ranks, k), reports,
                 (System.nanoTime() - start) / 1_000_000, comparable, notComparable,
                 levels.isEmpty() ? List.of() : summarize(settings, comparableRanks, k), misses(settings, reports));
+    }
+
+    /**
+     * Replaces the candidates of every reranked setting by the reranker's order. A chunk replaced by a
+     * newer run since it was retrieved has no text to score and leaves the list.
+     */
+    private static void rerank(String question, Map<Setting, List<Rrf.Fused>> pools, Map<UUID, ChunkDetail> details,
+                               EvaluationReranking reranking) {
+        Set<UUID> ids = new LinkedHashSet<>();
+        pools.replaceAll((s, pool) -> s.rerankDepth() == 0 ? pool
+                : pool.stream().filter(f -> details.containsKey(f.chunkId())).toList());
+        pools.forEach((s, pool) -> pool.stream().limit(s.rerankDepth()).forEach(f -> ids.add(f.chunkId())));
+        Map<UUID, Double> scores = reranking.score(question, ids, details);
+        pools.replaceAll((s, pool) -> s.rerankDepth() == 0 ? pool
+                : EvaluationReranking.order(pool, scores, s.rerankDepth()));
     }
 
     /** The expectation "any chunk of these documents", or null when the question names none. */
@@ -437,14 +501,17 @@ public class EvaluationService {
 
     /**
      * The grid, in the order of the set's modes, then weights, then counts. KEYWORD appears once;
-     * a weight of 0 once per mode, since it searches no questions and no count changes it.
+     * a weight of 0 once per mode, since it searches no questions and no count changes it. Each of these
+     * is followed by itself at the other facet weights, and at every rerank depth.
      */
-    static List<Setting> settings(List<SearchMode> modes, List<Double> weights, List<Integer> counts) {
+    static List<Setting> settings(List<SearchMode> modes, List<Double> weights, List<Integer> counts,
+                                  List<Double> facetWeights, List<Integer> rerankDepths) {
         Set<Setting> settings = new LinkedHashSet<>();
         for (SearchMode mode : modes) {
             for (double w : weights) {
                 for (int n : counts) {
-                    settings.add(Setting.of(mode, w, n));
+                    Setting setting = Setting.of(mode, w, n);
+                    facetWeights.forEach(f -> rerankDepths.forEach(d -> settings.add(setting.with(f, d))));
                 }
             }
         }
@@ -501,6 +568,42 @@ public class EvaluationService {
             throw new SearchException.Invalid("At most " + MAX_COUNTS + " maxQuestions values per evaluation");
         }
         return List.copyOf(counts);
+    }
+
+    /** The set's facet weights, each 0 to 2, duplicates dropped; 0 alone when none are given. */
+    static List<Double> facetWeights(@Nullable List<Double> given) {
+        if (given == null || given.isEmpty()) {
+            return List.of(0.0);
+        }
+        Set<Double> weights = new LinkedHashSet<>();
+        for (Double w : given) {
+            if (w == null) {
+                throw new SearchException.Invalid("facetWeights must not contain an empty value");
+            }
+            weights.add(SearchService.checkFacetWeight(w) == 0 ? 0.0 : w);
+        }
+        if (weights.size() > MAX_FACET_WEIGHTS) {
+            throw new SearchException.Invalid("At most " + MAX_FACET_WEIGHTS + " facetWeights per evaluation");
+        }
+        return List.copyOf(weights);
+    }
+
+    /** The set's rerank depths, each 0 to 200, duplicates dropped; 0 alone when none are given. */
+    static List<Integer> rerankDepths(@Nullable List<Integer> given) {
+        if (given == null || given.isEmpty()) {
+            return List.of(0);
+        }
+        Set<Integer> depths = new LinkedHashSet<>();
+        for (Integer d : given) {
+            if (d == null || d < 0 || d > MAX_DEPTH) {
+                throw new SearchException.Invalid("rerankDepths must be between 0 and " + MAX_DEPTH);
+            }
+            depths.add(d);
+        }
+        if (depths.size() > MAX_DEPTHS) {
+            throw new SearchException.Invalid("At most " + MAX_DEPTHS + " rerankDepths per evaluation");
+        }
+        return List.copyOf(depths);
     }
 
     /**

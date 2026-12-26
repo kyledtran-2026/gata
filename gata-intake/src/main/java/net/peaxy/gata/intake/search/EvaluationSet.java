@@ -17,6 +17,8 @@ import java.util.UUID;
  * maxQuestions: [5, 10]              # default 20 (every stored question)
  * excludeOwnQuestion: true           # default false; see below
  * baselines: [SIMPLE, STRUCTURE]     # default none; see below
+ * facetWeights: [0, 0.5, 1]          # default 0; see below
+ * rerankDepths: [0, 20, 50]          # default 0, the fused order; see below
  * questions:
  *   - id: torque-1
  *     group: pdf                 # optional: scores are also reported per group
@@ -51,11 +53,26 @@ import java.util.UUID;
  * graded on. SIMPLE has no sections, so with SIMPLE in the set that summary grades no index by
  * sections, and a question that can only be graded by them is left out of it. A stored evaluation set
  * never uses it either: baselines are not released.
+ * <p>
+ * {@code facetWeights} and {@code rerankDepths} join the grid for the live index: each other setting is
+ * scored with the documents a question names searched a second time at that weight, and with that many
+ * of its first candidates reordered by the reranker. Absent means 0 and not what searches are
+ * configured with, so reports stay comparable when a default changes, and a project's stored set is
+ * scored the way GATA-CHAT retrieves: without either.
  */
 public record EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
                             @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
                             @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion,
-                            @Nullable List<BaselineLevel> baselines) {
+                            @Nullable List<BaselineLevel> baselines, @Nullable List<Double> facetWeights,
+                            @Nullable List<Integer> rerankDepths) {
+
+    /** A set without facets and reranking. */
+    public EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
+                         @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
+                         @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion,
+                         @Nullable List<BaselineLevel> baselines) {
+        this(projects, k, modes, questionWeights, maxQuestions, questions, excludeOwnQuestion, baselines, null, null);
+    }
 
     /** A set without the holdout and baselines, as the release's stored set and most hand-written sets are. */
     public EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,

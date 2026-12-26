@@ -62,6 +62,9 @@ public class ChunkSearchRepository {
             FROM gata_chunks c
             WHERE c.active AND c.project_id = ANY (CAST(:projects AS uuid[]))""";
 
+    /** The same within some documents, reached through the index on their id. */
+    static final String KEYWORD_ROWS_WITHIN = KEYWORD_ROWS + " AND c.document_id = ANY (CAST(:documents AS uuid[]))";
+
     /** pgvector's upper bound for hnsw.ef_search; a larger value is rejected. */
     static final int MAX_EF_SEARCH = 1000;
 
@@ -160,6 +163,51 @@ public class ChunkSearchRepository {
         });
     }
 
+    /**
+     * As {@link #content}, within the given documents and exact: every vector of theirs is compared.
+     * A few manuals hold thousands of vectors, while an index walk with so selective a filter would
+     * pass most of the index before it had enough rows.
+     */
+    public List<Ranked> contentWithin(EmbeddingSpace space, float[] query, Collection<UUID> projects,
+                                      Collection<UUID> documents, int limit) {
+        return jdbc.sql(vectorSql.computeIfAbsent(space.id() + "/CONTENT/WITHIN", key -> contentWithinSql(space)))
+                .param("query", Vectors.literal(query))
+                .param("projects", ids(projects))
+                .param("documents", ids(documents))
+                .param("limit", limit)
+                .query((rs, n) -> new Ranked(rs.getObject("chunk_id", UUID.class), rs.getDouble("distance")))
+                .list();
+    }
+
+    /** As {@link #questions}, holdout included, within the given documents and exact. */
+    public List<QuestionHit> questionsWithin(EmbeddingSpace space, float[] query, Collection<UUID> projects,
+                                             Collection<UUID> documents, int chunks, int maxQuestions,
+                                             @Nullable String excludeSha256) {
+        boolean holdout = excludeSha256 != null;
+        String sql = vectorSql.computeIfAbsent(space.id() + "/QUESTION/WITHIN" + (holdout ? "/HOLDOUT" : ""),
+                key -> questionHitsWithin(space) + (holdout ? CLOSEST_QUESTION_HOLDOUT : CLOSEST_QUESTION));
+        JdbcClient.StatementSpec statement = jdbc.sql(sql)
+                .param("query", Vectors.literal(query))
+                .param("projects", ids(projects))
+                .param("documents", ids(documents))
+                .param("maxQuestions", maxQuestions)
+                .param("chunks", chunks);
+        if (holdout) {
+            statement = statement.param("exclude", excludeSha256);
+        }
+        return statement
+                .query((rs, n) -> new QuestionHit(rs.getObject("chunk_id", UUID.class), rs.getDouble("distance"),
+                        rs.getInt("variant_no"), rs.getString("question")))
+                .list();
+    }
+
+    /** As {@link #keyword}, within the given documents; how rare a word is, is counted among theirs. */
+    public List<Ranked> keywordWithin(String query, List<String> codes, Collection<UUID> projects,
+                                      Collection<UUID> documents, int limit) {
+        return KeywordSearch.of(query).run(jdbc, KEYWORD_ROWS_WITHIN,
+                Map.of("projects", ids(projects), "documents", ids(documents)), codes, limit);
+    }
+
     /** ef_search at least the rows asked for, within pgvector's bound; iterative scan as configured. */
     private void tune(int rows) {
         jdbc.sql("SELECT set_config('hnsw.ef_search', :value, true)")
@@ -190,6 +238,42 @@ public class ChunkSearchRepository {
     }
 
     /**
+     * The chunks lead the join, because the document is theirs. The distance is computed in a
+     * materialized part: ordered by the indexed expression, the planner could walk the HNSW index after
+     * all and return what it happens to pass.
+     */
+    static String contentWithinSql(EmbeddingSpace space) {
+        return """
+                WITH hits AS MATERIALIZED (
+                    SELECT e.chunk_id, e.embedding::%1$s <=> CAST(:query AS %1$s) AS distance
+                    %2$s AND e.variant = 'CONTENT'
+                )
+                SELECT chunk_id, distance
+                FROM hits
+                ORDER BY distance, chunk_id
+                LIMIT :limit
+                """.formatted(space.searchCast(), embeddingsWithin(space));
+    }
+
+    /** Every question of the documents; the counterpart of {@link #questionHits} without the index. */
+    static String questionHitsWithin(EmbeddingSpace space) {
+        return """
+                WITH hits AS MATERIALIZED (
+                    SELECT e.chunk_id, e.variant_no, e.embedding::%1$s <=> CAST(:query AS %1$s) AS distance
+                    %2$s AND e.variant = 'QUESTION'
+                      AND e.variant_no <= :maxQuestions
+                )""".formatted(space.searchCast(), embeddingsWithin(space));
+    }
+
+    private static String embeddingsWithin(EmbeddingSpace space) {
+        return """
+                FROM gata_chunks c
+                    JOIN gata_chunk_embeddings e ON e.chunk_id = c.id AND e.space_id = %d AND e.active
+                    WHERE c.active AND c.project_id = ANY (CAST(:projects AS uuid[]))
+                      AND c.document_id = ANY (CAST(:documents AS uuid[]))""".formatted(space.id());
+    }
+
+    /**
      * The index scan of both question statements, materialized so the planner cannot push the
      * grouping (or the holdout's join) into it.
      */
@@ -211,8 +295,7 @@ public class ChunkSearchRepository {
      * {@code best} keeps each chunk's closest question (the lower number on a tie, as the more
      * likely question); the outer query orders by distance, which relaxed_order does not guarantee.
      */
-    static String questionSql(EmbeddingSpace space) {
-        return questionHits(space) + """
+    static final String CLOSEST_QUESTION = """
                 , best AS (
                     SELECT DISTINCT ON (chunk_id) chunk_id, variant_no, distance
                     FROM hits
@@ -224,16 +307,18 @@ public class ChunkSearchRepository {
                 ORDER BY b.distance, b.chunk_id
                 LIMIT :chunks
                 """;
+
+    static String questionSql(EmbeddingSpace space) {
+        return questionHits(space) + CLOSEST_QUESTION;
     }
 
     /**
-     * As {@link #questionSql}, with each hit's question read before the reduction so a question
+     * As {@link #CLOSEST_QUESTION}, with each hit's question read before the reduction so a question
      * whose hash is {@code :exclude} cannot be a chunk's closest. {@code IS DISTINCT FROM} keeps a hit
      * whose question was deleted after the scan, as the search keeps it. The other questions of the
      * same chunk still count: a chunk found through a different question of its own is a fair hit.
      */
-    static String questionHoldoutSql(EmbeddingSpace space) {
-        return questionHits(space) + """
+    static final String CLOSEST_QUESTION_HOLDOUT = """
                 , best AS (
                     SELECT DISTINCT ON (h.chunk_id) h.chunk_id, h.variant_no, h.distance, q.question
                     FROM hits h
@@ -246,6 +331,9 @@ public class ChunkSearchRepository {
                 ORDER BY distance, chunk_id
                 LIMIT :chunks
                 """;
+
+    static String questionHoldoutSql(EmbeddingSpace space) {
+        return questionHits(space) + CLOSEST_QUESTION_HOLDOUT;
     }
 
     /** Active chunks with words of the query or one of its codes, best first; see {@link KeywordSearch}. */
@@ -327,7 +415,7 @@ public class ChunkSearchRepository {
                 .list();
     }
 
-    private static String ids(Collection<UUID> ids) {
+    static String ids(Collection<UUID> ids) {
         return arrayLiteral(ids.stream().map(UUID::toString).toList());
     }
 

@@ -1,5 +1,8 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.rerank.RerankPassage;
+import net.peaxy.gata.core.rerank.Reranking;
+import net.peaxy.gata.core.rerank.Reranking.Reranked;
 import net.peaxy.gata.core.search.*;
 import net.peaxy.gata.intake.baseline.BaselineLevel;
 import net.peaxy.gata.intake.embedding.EmbeddingProperties;
@@ -8,6 +11,7 @@ import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.intake.embedding.instruction.ProjectQueryInstructionRepository;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpaceService;
+import net.peaxy.gata.intake.rerank.RerankService;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.ChunkDetail;
 import net.peaxy.gata.intake.search.ChunkSearchRepository.QuestionHit;
 import org.jspecify.annotations.Nullable;
@@ -20,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -40,12 +45,21 @@ import java.util.UUID;
  * both, so a question alone ranks lower than agreement. Weight 0 skips the question query, which
  * makes VECTOR exactly content distance and HYBRID exactly content plus keywords.
  * <p>
+ * <b>Facets.</b> A query that names equipment is also searched within the documents that cover it
+ * ({@link SearchFacets}), and those lists are fused with weight {@code facetWeight}. Weight 0, or a query
+ * that names none, gives exactly the search without facets.
+ * <p>
+ * <b>Reranking.</b> With a reranker, the first fused candidates are reordered by how well each passage
+ * answers the query ({@link RerankService}). When it does not answer, the result keeps the fused order
+ * and says so.
+ * <p>
  * <b>Images.</b> Each hit carries the images that come with its chunk (gata_chunk_images), read
  * once for the final hits: the view the release export reads, so a search here shows the pictures
  * GATA-CHAT will show.
  * <p>
  * <b>Corpus.</b> A search that names a baseline ({@link Corpus}) reads that index instead, through
- * {@link BaselineSearch}: the same query vectors and the same ranking, without questions and images.
+ * {@link BaselineSearch}: the same query vectors and the same ranking, without
+ * questions, images, facets and reranking.
  */
 @Service
 public class SearchService {
@@ -58,9 +72,16 @@ public class SearchService {
      *
      * @param questionWeight weight of the question list in fusion; 0 does not search questions
      * @param maxQuestions   only questions numbered up to this are searched (1–20)
+     * @param facetWeight    weight of the lists within the documents the query names; 0 uses no facets
+     * @param rerank         whether the reranker orders the first candidates
      */
     public record Query(String text, List<UUID> projectIds, SearchMode mode, int limit, double questionWeight,
-                        int maxQuestions) {
+                        int maxQuestions, double facetWeight, boolean rerank) {
+
+        /** A search without facets and reranking. */
+        Query(String text, List<UUID> projectIds, SearchMode mode, int limit, double questionWeight, int maxQuestions) {
+            this(text, projectIds, mode, limit, questionWeight, maxQuestions, 0, false);
+        }
     }
 
     public record SpaceInfo(short id, String name, String fingerprint) {
@@ -77,10 +98,15 @@ public class SearchService {
      * @param questionWeight 0 for a baseline, which has no questions; so is {@code maxQuestions}
      * @param corpus         the index searched
      * @param baselineGaps   documents whose baseline is missing or out of date; empty for the live index
+     * @param facetWeight    0 for a baseline, which has no facets
+     * @param facets         the equipment the query names and the documents searched for it; empty at weight 0
+     * @param reranked       whether the reranker ordered the hits; false when it was not asked or did not
+     *                       answer
      */
     public record SearchResult(String query, SearchMode mode, int limit, double questionWeight, int maxQuestions,
                                @Nullable SpaceInfo space, List<ProjectInstruction> instructions, List<String> codes,
-                               List<SearchHit> hits, long tookMs, Corpus corpus, List<BaselineSearch.Gap> baselineGaps) {
+                               List<SearchHit> hits, long tookMs, Corpus corpus, List<BaselineSearch.Gap> baselineGaps,
+                               double facetWeight, SearchFacets.Scope facets, boolean reranked) {
     }
 
     /** The candidate lists of one query; a list is empty when its retrieval did not run. */
@@ -89,6 +115,10 @@ public class SearchService {
 
         Retrieval withQuestions(List<QuestionHit> list) {
             return new Retrieval(space, instructions, codes, content, list, keyword);
+        }
+
+        Ranking.Lists lists() {
+            return new Ranking.Lists(content, questions.stream().map(QuestionHit::chunkId).toList(), keyword);
         }
     }
 
@@ -135,10 +165,13 @@ public class SearchService {
     private final EmbeddingProperties embeddingProps;
     private final ProjectQueryInstructionRepository instructions;
     private final SearchProperties props;
+    private final SearchFacets facets;
+    private final RerankService reranker;
 
     public SearchService(ChunkSearchRepository repository, BaselineSearch baselines, EmbeddingSpaceService spaces,
                          EmbeddingService embeddings, EmbeddingProperties embeddingProps,
-                         ProjectQueryInstructionRepository instructions, SearchProperties props) {
+                         ProjectQueryInstructionRepository instructions, SearchProperties props, SearchFacets facets,
+                         RerankService reranker) {
         this.repository = repository;
         this.baselines = baselines;
         this.spaces = spaces;
@@ -146,6 +179,8 @@ public class SearchService {
         this.embeddingProps = embeddingProps;
         this.instructions = instructions;
         this.props = props;
+        this.facets = facets;
+        this.reranker = reranker;
     }
 
     /** Rejects a question weight outside 0 to 1 (NaN included); shared with the evaluation grid. */
@@ -164,12 +199,28 @@ public class SearchService {
         return max;
     }
 
-    /**
-     * Fills defaults and validates: text present, projects present and not deleted, limit in
-     * range, question weight 0 to 1, maxQuestions 1 to 20.
-     */
+    /** Rejects a facet weight outside 0 to 2 (NaN included); shared with the evaluation grid. */
+    static double checkFacetWeight(double weight) {
+        if (!(weight >= 0 && weight <= 2)) {
+            throw new SearchException.Invalid("facetWeight must be between 0 and 2");
+        }
+        return weight;
+    }
+
+    /** As the method below, without facets and reranking: an evaluation sets both itself. */
     public Query query(@Nullable String text, @Nullable List<UUID> projectIds, @Nullable SearchMode mode,
                        @Nullable Integer limit, @Nullable Double questionWeight, @Nullable Integer maxQuestions) {
+        return query(text, projectIds, mode, limit, questionWeight, maxQuestions, 0.0, false);
+    }
+
+    /**
+     * Fills defaults and validates: text present, projects present and not deleted, limit in
+     * range, question weight 0 to 1, maxQuestions 1 to 20, facet weight 0 to 2, and a reranker configured
+     * when one is asked for.
+     */
+    public Query query(@Nullable String text, @Nullable List<UUID> projectIds, @Nullable SearchMode mode,
+                       @Nullable Integer limit, @Nullable Double questionWeight, @Nullable Integer maxQuestions,
+                       @Nullable Double facetWeight, @Nullable Boolean rerank) {
         if (text == null || text.isBlank()) {
             throw new SearchException.Invalid("query is required");
         }
@@ -188,22 +239,68 @@ public class SearchService {
         }
         double weight = checkQuestionWeight(questionWeight == null ? props.questionWeight() : questionWeight);
         int max = checkMaxQuestions(maxQuestions == null ? MAX_QUESTIONS : maxQuestions);
-        return new Query(text.strip(), projects, mode == null ? SearchMode.HYBRID : mode, k, weight, max);
+        double facet = checkFacetWeight(facetWeight == null ? props.facetWeight() : facetWeight);
+        if (Boolean.TRUE.equals(rerank)) {
+            requireReranker();
+        }
+        return new Query(text.strip(), projects, mode == null ? SearchMode.HYBRID : mode, k, weight, max, facet,
+                rerank == null ? reranker.enabled() : rerank);
     }
 
     /** Searches the live index. */
     public SearchResult search(Query query) {
         long start = System.nanoTime();
-        Retrieval retrieval = retrieve(query.text(), query.projectIds(), query.mode(),
-                candidates(query.mode(), query.questionWeight(), query.limit()), query.questionWeight(),
-                query.maxQuestions());
-        List<Rrf.Fused> ranked = rank(query.mode(), retrieval, query.limit(), props.rrfK(), query.questionWeight());
-        Map<UUID, ChunkDetail> details = repository.details(ranked.stream().map(Rrf.Fused::chunkId).toList());
-        Map<UUID, List<ChunkImage>> images = repository.images(details.keySet());
+        SearchFacets.@Nullable Known known = query.facetWeight() > 0 || query.rerank()
+                ? facets.known(query.projectIds()) : null;
+        SearchFacets.Scope scope = query.facetWeight() > 0 ? known.scope(query.text()) : SearchFacets.Scope.NONE;
+        // A reranker can only raise what it is given, so the lists then reach at least as deep as it reads.
+        int depth = query.rerank() ? Math.max(query.limit(), reranker.candidates()) : query.limit();
+        int candidates = scope.isEmpty() ? candidates(query.mode(), query.questionWeight(), query.limit())
+                : query.limit() * props.candidates();
+        candidates = query.rerank() ? Math.max(candidates, reranker.candidates()) : candidates;
+        Set<Integer> counts = query.questionWeight() > 0 ? Set.of(query.maxQuestions()) : Set.of();
+        Retrievals retrievals = retrieveAll(query.text(), query.projectIds(), query.mode(), candidates, counts);
+        Retrieval retrieval = retrievals.forMax(query.maxQuestions());
+        Retrieval scoped = scope.isEmpty() ? null : retrieveWithin(query.text(), query.projectIds(), query.mode(),
+                candidates, counts, null, retrievals.query(), scope.documents()).forMax(query.maxQuestions());
+
+        List<Rrf.Fused> fused = rank(query.mode(), retrieval, scoped, depth, props.rrfK(), query.questionWeight(),
+                query.facetWeight());
+        Map<UUID, ChunkDetail> details = repository.details(fused.stream().map(Rrf.Fused::chunkId).toList());
+        Optional<List<Reranked<Rrf.Fused>>> reranked = query.rerank()
+                ? rerank(query.text(), fused, details, known) : Optional.empty();
+        List<Reranked<Rrf.Fused>> ranked = reranked.orElseGet(() -> unranked(fused)).stream()
+                .limit(query.limit()).toList();
+        Map<UUID, List<ChunkImage>> images = repository.images(ranked.stream().map(r -> r.item().chunkId())
+                .filter(details::containsKey).toList());
         return new SearchResult(query.text(), query.mode(), query.limit(), query.questionWeight(), query.maxQuestions(),
                 retrieval.space() == null ? null : SpaceInfo.of(retrieval.space()), retrieval.instructions(),
-                retrieval.codes(), hits(ranked, details, matchedQuestions(retrieval), images),
-                (System.nanoTime() - start) / 1_000_000, Corpus.ENRICHED, List.of());
+                retrieval.codes(), rerankedHits(ranked, details, matchedQuestions(retrieval, scoped), images),
+                (System.nanoTime() - start) / 1_000_000, Corpus.ENRICHED, List.of(), query.facetWeight(), scope,
+                reranked.isPresent());
+    }
+
+    /** The candidates in the reranker's order; empty when it gives no scores. */
+    private Optional<List<Reranked<Rrf.Fused>>> rerank(String text, List<Rrf.Fused> fused,
+                                                       Map<UUID, ChunkDetail> details, SearchFacets.Known known) {
+        List<Rrf.Fused> present = fused.stream().filter(f -> details.containsKey(f.chunkId())).toList();
+        List<String> passages = present.stream().limit(reranker.candidates())
+                .map(f -> passage(details.get(f.chunkId()), known)).toList();
+        return reranker.scoreForSearch(text, passages)
+                .map(scores -> Reranking.order(present, scores, reranker.candidates()));
+    }
+
+    /** What the reranker reads of a chunk; the same text in a search and in an evaluation. */
+    static String passage(ChunkDetail chunk, SearchFacets.Known known) {
+        return RerankPassage.of(known.of(chunk.documentId()), chunk.header(), chunk.text());
+    }
+
+    private static List<Reranked<Rrf.Fused>> unranked(List<Rrf.Fused> fused) {
+        List<Reranked<Rrf.Fused>> out = new ArrayList<>(fused.size());
+        for (Rrf.Fused f : fused) {
+            out.add(new Reranked<>(f, null, out.size() + 1));
+        }
+        return out;
     }
 
     /**
@@ -228,7 +325,8 @@ public class SearchService {
         Map<UUID, ChunkDetail> details = baselines.details(ranked.stream().map(Rrf.Fused::chunkId).toList());
         return new SearchResult(query.text(), query.mode(), query.limit(), 0, 0,
                 space == null ? null : SpaceInfo.of(space), retrieval.instructions(), retrieval.codes(),
-                hits(ranked, details, Map.of(), Map.of()), (System.nanoTime() - start) / 1_000_000, corpus, gaps);
+                hits(ranked, details, Map.of(), Map.of()), (System.nanoTime() - start) / 1_000_000, corpus, gaps, 0,
+                SearchFacets.Scope.NONE, false);
     }
 
     /**
@@ -238,13 +336,6 @@ public class SearchService {
     int candidates(SearchMode mode, double questionWeight, int limit) {
         boolean fused = mode == SearchMode.HYBRID || mode == SearchMode.VECTOR && questionWeight > 0;
         return fused ? limit * props.candidates() : limit;
-    }
-
-    /** Runs the retrievals the mode needs; questions only when {@code questionWeight} is above 0. */
-    Retrieval retrieve(String text, List<UUID> projects, SearchMode mode, int candidates, double questionWeight,
-                       int maxQuestions) {
-        return retrieveAll(text, projects, mode, candidates, questionWeight > 0 ? Set.of(maxQuestions) : Set.of())
-                .forMax(maxQuestions);
     }
 
     /**
@@ -293,6 +384,52 @@ public class SearchService {
         Retrieval base = new Retrieval(space, query.instructions(), codes,
                 Ranking.closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword);
         return new Retrievals(base, merged, query);
+    }
+
+    /**
+     * The lists of {@link #retrieveAll}, read within the documents a query names.
+     *
+     * @param query     the vectors those lists were read with; null for KEYWORD, which embeds nothing
+     * @param documents not empty
+     */
+    Retrievals retrieveWithin(String text, List<UUID> projects, SearchMode mode, int candidates,
+                              Collection<Integer> questionCounts, @Nullable String excludeSha256,
+                              @Nullable QueryVectors query, Set<UUID> documents) {
+        List<String> codes = QueryCodes.of(text);
+        List<Ranked> keyword = mode == SearchMode.VECTOR ? List.of()
+                : repository.keywordWithin(text, codes, projects, documents, candidates);
+        List<Ranked> content = new ArrayList<>();
+        Map<Integer, List<QuestionHit>> questions = new LinkedHashMap<>();
+        if (query != null) {
+            for (QueryVector q : query.vectors()) {
+                content.addAll(repository.contentWithin(query.space(), q.vector(), q.projects(), documents, candidates));
+                for (int n : new TreeSet<>(questionCounts)) {
+                    questions.computeIfAbsent(n, key -> new ArrayList<>()).addAll(repository.questionsWithin(
+                            query.space(), q.vector(), q.projects(), documents, candidates, n, excludeSha256));
+                }
+            }
+        }
+        questions.replaceAll((n, rows) ->
+                Ranking.closest(rows, QuestionHit::chunkId, QuestionHit::distance, candidates));
+        return new Retrievals(new Retrieval(query == null ? null : query.space(), List.of(), codes,
+                Ranking.closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword),
+                questions, query);
+    }
+
+    RerankService reranker() {
+        return reranker;
+    }
+
+    /** What the documents of the projects cover; an evaluation reads it once. */
+    SearchFacets.Known knownFacets(List<UUID> projects) {
+        return facets.known(projects);
+    }
+
+    /** Rejects a request for a reranker that is not configured. */
+    void requireReranker() {
+        if (!reranker.enabled()) {
+            throw new SearchException.Invalid("Reranking is switched off; set RERANK_ENABLED and RERANK_URL");
+        }
     }
 
     /**
@@ -346,6 +483,22 @@ public class SearchService {
                 retrieval.keyword(), limit, rrfK, questionWeight);
     }
 
+    /** The same with the lists read within the documents the query names; null when it names none. */
+    static List<Rrf.Fused> rank(SearchMode mode, Retrieval retrieval, @Nullable Retrieval scoped, int limit, int rrfK,
+                                double questionWeight, double facetWeight) {
+        return Ranking.rank(mode, retrieval.lists(), scoped == null ? Ranking.Lists.NONE : scoped.lists(), limit, rrfK,
+                questionWeight, facetWeight);
+    }
+
+    /** Matched questions of both retrievals: a chunk can be found through a question in the scope alone. */
+    static Map<UUID, String> matchedQuestions(Retrieval retrieval, @Nullable Retrieval scoped) {
+        Map<UUID, String> matched = matchedQuestions(retrieval);
+        if (scoped != null) {
+            matchedQuestions(scoped).forEach(matched::putIfAbsent);
+        }
+        return matched;
+    }
+
     /** Each chunk of the question list with the text of its closest question. */
     static Map<UUID, String> matchedQuestions(Retrieval retrieval) {
         Map<UUID, String> matched = new HashMap<>();
@@ -375,17 +528,28 @@ public class SearchService {
      */
     static List<SearchHit> hits(List<Rrf.Fused> ranked, Map<UUID, ChunkDetail> details, Map<UUID, String> matched,
                                 Map<UUID, List<ChunkImage>> images) {
+        return rerankedHits(unranked(ranked), details, matched, images);
+    }
+
+    static List<SearchHit> rerankedHits(List<Reranked<Rrf.Fused>> ranked, Map<UUID, ChunkDetail> details,
+                                        Map<UUID, String> matched, Map<UUID, List<ChunkImage>> images) {
         List<SearchHit> hits = new ArrayList<>(ranked.size());
-        for (Rrf.Fused f : ranked) {
+        for (Reranked<Rrf.Fused> r : ranked) {
+            Rrf.Fused f = r.item();
             ChunkDetail d = details.get(f.chunkId());
             if (d == null) {
                 continue; // replaced by a newer run between retrieval and details
             }
-            hits.add(new SearchHit(hits.size() + 1, f.score(), f.contentRank(), f.questionRank(), f.keywordRank(),
-                    f.questionRank() > 0 ? matched.get(f.chunkId()) : null, d.chunkId(), d.documentId(), d.document(),
-                    d.projectId(), d.ordinal(), d.kind(), d.sectionPath(), d.pageLabels(), d.header(), d.text(),
-                    images.getOrDefault(d.chunkId(), List.of())));
+            hits.add(new SearchHit(hits.size() + 1, r.fusedRank(), r.score(), f.score(), f.contentRank(),
+                    f.questionRank(), f.keywordRank(), f.scoped(), byQuestion(f) ? matched.get(f.chunkId()) : null,
+                    d.chunkId(), d.documentId(), d.document(), d.projectId(), d.ordinal(), d.kind(), d.sectionPath(),
+                    d.pageLabels(), d.header(), d.text(), images.getOrDefault(d.chunkId(), List.of())));
         }
         return hits;
+    }
+
+    /** Whether a question list ranked the chunk. */
+    static boolean byQuestion(Rrf.Fused f) {
+        return f.questionRank() > 0 || f.scoped().question() > 0;
     }
 }
