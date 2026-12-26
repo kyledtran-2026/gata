@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: paralegal
+description: Paralegals preparing filings, managing deadlines and organizing case documents
+audience: >
+  Paralegals who prepare filings, track deadlines, and organize case and transaction
+  documents for attorneys. They ask when something is due and how the time is counted, which
+  form, exhibit, signature, notarization or fee a filing needs, where and how a document is
+  filed or served, what format and page limits a court sets, who the parties, counsel and
+  witnesses are, what a document says on a given date or subject, and which section or
+  exhibit holds a term. They write precise, practical questions and name the court, matter,
+  party, document or rule they mean.
+examples:
+  - How many days does the defendant have to answer the complaint after service?
+  - What is the page limit for a reply brief under the local rules?
+  - Which exhibits have to be attached to the motion for summary judgment?
+  - Who signed the lease amendment for the landlord, and on what date?

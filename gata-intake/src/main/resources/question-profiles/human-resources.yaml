@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: human-resources
+description: HR staff and managers answering questions from policies, handbooks and benefit plans
+audience: >
+  Human resources staff, managers and employees who look up policies, handbooks and benefit
+  plans. They ask who is eligible for a benefit or leave and when, how much time or money it
+  gives, how to request, approve or appeal something and by what deadline, which form or
+  document is needed, what conduct a policy requires or forbids and what follows a
+  violation, how pay, overtime and expenses are handled, and who decides or must be told.
+  They write everyday questions, often from an employee's point of view, and name the
+  policy, plan, or type of employee, such as full-time or hourly.
+examples:
+  - How many weeks of paid parental leave does a full-time employee get?
+  - When can a new hire enroll in the health plan?
+  - Does unused vacation carry over to the next year?
+  - Who has to approve overtime for hourly employees?

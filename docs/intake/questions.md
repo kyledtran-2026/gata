@@ -154,6 +154,26 @@ The prompt version is `PromptVersion.of(SYSTEM_PROMPT, EXAMPLES, USER_PROMPT, sc
 
 The audience is kept the way extraction profiles are: a library of named, versioned YAML files per customer plus built-in ones, which a person lists, downloads, edits, saves under a new name or as the next version, and selects for a project.
 
+**Built-in profiles.** One file each in `question-profiles/`, listed in `BuiltinQuestionProfiles.NAMES` and stored at startup. `technician` is the default. A built-in is a starting point: a project whose readers differ uses an adapted copy.
+
+| Name | For |
+|---|---|
+| `technician` | Technicians, operators, and maintainers using equipment manuals on the job |
+| `truck-technician` | Technicians and drivers using truck, engine, axle and transmission manuals |
+| `auto-mechanic` | Mechanics repairing cars and light trucks from service manuals and bulletins |
+| `electrician` | Electricians installing and servicing wiring, panels, motors and controls |
+| `hvac-technician` | Technicians installing and servicing heating, cooling and refrigeration equipment |
+| `it-administrator` | System and network administrators running servers, networks and software |
+| `legal` | Attorneys and paralegals reviewing contracts, leases, and corporate agreements |
+| `paralegal` | Paralegals preparing filings, managing deadlines and organizing case documents |
+| `nurse` | Nurses using care protocols, drug references and device instructions at the bedside |
+| `physician` | Physicians consulting guidelines, prescribing information and clinical studies |
+| `pharmacist` | Pharmacists checking, dispensing and compounding medicines and advising on them |
+| `pharmaceutical-representative` | Pharmaceutical representatives preparing accurate, on-label product discussions |
+| `human-resources` | HR staff and managers answering questions from policies, handbooks and benefit plans |
+
+The files look like this:
+
 ```yaml
 # question-profiles/technician.yaml (built-in)
 name: technician

@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: auto-mechanic
+description: Mechanics repairing cars and light trucks from service manuals and bulletins
+audience: >
+  Mechanics who diagnose, service and repair cars and light trucks in a shop. They ask how
+  to remove, install, adjust or bleed a part, what a torque, clearance, pressure, capacity
+  or service interval is, which fluid, part or special tool a job needs, what a trouble code
+  or symptom points to and how to test for it, and which parts must be replaced once
+  removed. They write short, everyday questions and name the make, model, year and engine
+  they are working on when the document gives them. They use shop terms and codes such as
+  TPMS, ABS and P0420.
+examples:
+  - What's the torque on the front caliper bracket bolts on a 2019 Honda Civic?
+  - How do I put the electronic parking brake in service mode on a Ford F-150?
+  - What does code P0171 mean on the 2.5L engine, and what do I check first?
+  - Do the cylinder head bolts have to be replaced once they've been removed?

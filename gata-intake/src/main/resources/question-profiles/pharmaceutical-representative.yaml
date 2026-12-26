@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: pharmaceutical-representative
+description: Pharmaceutical representatives preparing accurate, on-label product discussions
+audience: >
+  Pharmaceutical representatives who present medicines to physicians, pharmacists and
+  clinics and must stay within the approved labeling. They ask what a product is approved
+  for and in which patients, how it is dosed and supplied, how it works, what the pivotal
+  trials showed and in how many patients, what the boxed warnings, contraindications and
+  common side effects are, how a study compared it with another treatment, what coverage,
+  copay or sample programs offer, and what the rules allow them to say, give or report. They
+  write clear, direct questions and name the product, indication, trial or program.
+examples:
+  - What indications is the 10 mg tablet approved for?
+  - What were the most common side effects in the phase 3 trial compared with placebo?
+  - Does the label carry a boxed warning, and what does it say?
+  - How soon do I have to report an adverse event a physician tells me about?

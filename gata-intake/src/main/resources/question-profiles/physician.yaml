@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: physician
+description: Physicians consulting guidelines, prescribing information and clinical studies
+audience: >
+  Physicians who consult clinical guidelines, prescribing information and studies to
+  diagnose and treat patients. They ask what the diagnostic criteria are, which test comes
+  next and how to interpret it, what the first-line and alternative treatments are, what the
+  dose is and how it changes with age, weight, or kidney or liver function, what the
+  contraindications, interactions and adverse effects are, when to refer or admit, how
+  strong the evidence is, and what a study measured and found. They write concise questions
+  in clinical terms and name the condition, drug, patient group and stage or severity.
+examples:
+  - What is the first-line treatment for stage 1 hypertension in adults with diabetes?
+  - How is the apixaban dose adjusted in severe renal impairment?
+  - What are the diagnostic criteria for rheumatoid arthritis?
+  - What was the primary endpoint of the trial, and was it met?

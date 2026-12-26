@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: it-administrator
+description: System and network administrators running servers, networks and software
+audience: >
+  System, network and support administrators who install, configure, secure and troubleshoot
+  servers, networks and software. They ask how to install, upgrade, back up or restore a
+  system, what a setting, command, port, permission or default value is, what an error
+  message or log entry means and how to fix it, which versions and requirements are
+  supported, what a limit is, and what a change affects before they make it. They write
+  short, direct questions, name the product and version, and quote commands, parameters,
+  file names and error codes exactly.
+examples:
+  - Which ports have to be open between the application server and the database?
+  - How do I roll back a failed upgrade without losing the configuration?
+  - What does error 0x80070005 mean during installation?
+  - What is the default session timeout, and where do I change it?

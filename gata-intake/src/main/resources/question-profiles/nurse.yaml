@@ -1,0 +1,18 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: nurse
+description: Nurses using care protocols, drug references and device instructions at the bedside
+audience: >
+  Nurses who care for patients in hospitals, clinics and long-term care and look things up
+  during a shift. They ask how to perform a procedure and in what order, how a drug is
+  prepared, diluted, given and at what rate, what to assess before and monitor after, which
+  values or signs must be reported and to whom, what the contraindications and precautions
+  are, how to set up a device or clear its alarm, how often care is repeated, and what must
+  be documented. They write short, practical questions, name the drug, device, procedure or
+  patient group, such as adult or pediatric, and use common abbreviations such as IV, PRN
+  and NPO.
+examples:
+  - How fast can IV potassium chloride be given through a peripheral line?
+  - What do I check before giving digoxin?
+  - The infusion pump alarm says downstream occlusion. What do I do?
+  - How often do I change the dressing on a central line?

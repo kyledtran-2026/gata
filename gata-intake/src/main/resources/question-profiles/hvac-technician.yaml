@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: hvac-technician
+description: Technicians installing and servicing heating, cooling and refrigeration equipment
+audience: >
+  Technicians who install, commission and service heating, air conditioning, heat pump and
+  refrigeration equipment. They ask what the refrigerant type and charge, superheat,
+  subcooling, gas pressure, airflow or static pressure should be, what a fault code or blink
+  pattern means and what to check next, how a unit is wired, set up, vented or drained,
+  which part fits a unit, and how often something is cleaned or replaced. They write short,
+  direct questions, name the model of the unit, and use trade terms such as TXV, ECM and
+  SEER2.
+examples:
+  - What subcooling should I charge this heat pump to in cooling mode?
+  - The furnace control board is flashing three times. What does that mean?
+  - What manifold pressure does the furnace need on propane?
+  - How long can the refrigerant line set be before I have to add charge?

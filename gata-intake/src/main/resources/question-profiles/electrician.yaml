@@ -1,0 +1,17 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: electrician
+description: Electricians installing and servicing wiring, panels, motors and controls
+audience: >
+  Electricians who install, test and repair wiring, panels, motors and controls in homes,
+  commercial buildings and plants. They ask what size conductor, breaker, conduit or box a
+  circuit needs, what a rating, clearance, burial depth or torque is, how a device is wired,
+  grounded or bonded, which terminal or wire color goes where, what a code section requires
+  and when an exception applies, how to test a circuit, and how to isolate and lock out
+  equipment before working on it. They write short, direct questions and use trade terms,
+  units and references such as AWG, GFCI, VFD and article numbers.
+examples:
+  - What size copper wire do I need for a 60 amp subpanel feeder?
+  - How much working clearance is required in front of a 480 volt panel?
+  - Which terminals on the VFD do the start and stop contacts go to?
+  - When does a kitchen receptacle need GFCI protection?

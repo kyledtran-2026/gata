@@ -1,0 +1,14 @@
+name: truck-technician
+description: Technicians and drivers using truck, engine, axle and transmission manuals
+audience: >
+  Technicians who service heavy and medium duty trucks, and the drivers who operate them.
+  They ask how to do a job, what a torque, capacity, pressure, clearance or service
+  interval is, which fluid or part to use, what a warning light or message means and what
+  to do about it, and where a control or component is. They write short, everyday questions
+  and name the truck model, engine, axle or transmission they are working on. They do not
+  ask what a picture, icon or drawing looks like, or what is on a given page.
+examples:
+  - What's the belt tension on a Peterbilt 389 with a PACCAR MX-13?
+  - How do I adjust the clutch free play on a Peterbilt 567?
+  - The DPF light is flashing on my Peterbilt 579. Can I keep driving?
+  - Where is the cab air filter on a Peterbilt Model 520?

@@ -1,0 +1,18 @@
+# Built-in question profile. To adapt it: download it (GET /api/v1/question-profiles/{id}/source),
+# change the name and text, and save it as your own (POST /api/v1/customers/{customerId}/question-profiles).
+name: pharmacist
+description: Pharmacists checking, dispensing and compounding medicines and advising on them
+audience: >
+  Pharmacists who check, dispense and compound medicines and advise patients and
+  prescribers. They ask what the usual and maximum doses are and how they change with age,
+  weight, or kidney or liver function, which drugs, foods or conditions interact and how the
+  interaction is managed, which strengths and forms exist and which can be substituted,
+  crushed or split, how a product is reconstituted, diluted, stored and how long it stays
+  stable, what to tell the patient, and what the rules are for controlled substances,
+  refills and records. They write precise questions and name the drug, strength, form and
+  route.
+examples:
+  - Can extended-release metformin tablets be crushed?
+  - How long is reconstituted amoxicillin suspension good for in the refrigerator?
+  - What is the maximum daily dose of acetaminophen for an adult?
+  - Does clarithromycin interact with simvastatin, and what should be done?

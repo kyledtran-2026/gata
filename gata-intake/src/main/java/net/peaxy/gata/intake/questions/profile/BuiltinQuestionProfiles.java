@@ -14,12 +14,17 @@ import java.util.Map;
  * The question profiles shipped with GATA, read from {@code classpath:question-profiles/<name>.yaml}.
  *
  * <p>The names are listed here rather than found by scanning the classpath, so a stray YAML file
- * cannot become a profile and a missing one fails at startup.
+ * cannot become a profile and a missing one fails at startup. {@code BuiltinQuestionProfilesTest}
+ * fails when a file in the folder is not listed.
  */
 public final class BuiltinQuestionProfiles {
 
     /** Profiles shipped with GATA, in the order lists show them. */
-    public static final List<String> NAMES = List.of("technician", "legal");
+    public static final List<String> NAMES = List.of(
+            "technician", "truck-technician", "auto-mechanic", "electrician", "hvac-technician", "it-administrator",
+            "legal", "paralegal",
+            "nurse", "physician", "pharmacist", "pharmaceutical-representative",
+            "human-resources");
 
     private BuiltinQuestionProfiles() {
     }
