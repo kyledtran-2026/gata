@@ -20,6 +20,9 @@ import java.util.UUID;
 public record ItemRef(Type type, String key, String label, @Nullable UUID chunkId, @Nullable Integer elementIndex,
                       @Nullable Integer pageIdx) {
 
+    /** The key of the one DOCUMENT item a run has. */
+    public static final String DOCUMENT_KEY = "document";
+
     /** What kind of item; the value stored in gata_llm_failures.item_type. */
     @Catalogued(name = "failureItemType", description = "What a failed model call was working on.",
             columns = "gata_llm_failures.item_type")
@@ -28,7 +31,8 @@ public record ItemRef(Type type, String key, String label, @Nullable UUID chunkI
         CHUNK("Chunk", "A chunk: its context line (step 500) or its questions (step 600)."),
         IMAGE("Image", "An image described by step 300."),
         TABLE("Table", "A table described by step 320."),
-        TABLE_PAGE("Table page", "One page of a table read again from its page image by step 310.");
+        TABLE_PAGE("Table page", "One page of a table read again from its page image by step 310."),
+        DOCUMENT("Document", "The whole document: what it covers (step 650).");
 
         private final String label;
         private final String description;
@@ -66,6 +70,11 @@ public record ItemRef(Type type, String key, String label, @Nullable UUID chunkI
     /** A chunk, keyed by its id: chunks are recreated only by a refresh from chunking, which deletes their rows. */
     public static ItemRef chunk(UUID chunkId, String label) {
         return new ItemRef(Type.CHUNK, chunkId.toString(), label, chunkId, null, null);
+    }
+
+    /** The run's document as a whole. */
+    public static ItemRef document(String label) {
+        return new ItemRef(Type.DOCUMENT, DOCUMENT_KEY, label, null, null, null);
     }
 
     /** An image, keyed by its content-list element: the element index is stable while the content list is. */

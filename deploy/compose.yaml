@@ -107,6 +107,47 @@ services:
       retries: 5
       start_period: 120s
 
+  vllm-reranker-gata:
+    image: vllm/vllm-openai:v0.35.0
+    container_name: vllm-reranker-gata
+    restart: unless-stopped
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [ gpu ]
+    volumes:
+      - /home/peaxy/models:/models:ro
+    ports:
+      - "8791:8791"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8791/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    command:
+      - /models/Qwen3-Reranker-0.6B
+      - --served-model-name
+      - Qwen/Qwen3-Reranker-0.6B
+      - --runner
+      - pooling
+      - --hf_overrides
+      - '{"architectures":["Qwen3ForSequenceClassification"],"classifier_from_token":["no","yes"],"is_original_qwen3_reranker":true}'
+      - --chat-template
+      - /models/Qwen3-Reranker-0.6B/chat_template.jinja
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8791"
+      - --max-model-len
+      - "4096"
+      - --gpu-memory-utilization
+      - "0.15"
+
   peaxy-gata-intake:
     profiles: [ "app" ]
     image: 738332019414.dkr.ecr.us-gov-west-1.amazonaws.com/gata/gata-intake:latest

@@ -187,7 +187,8 @@ class StepOutcomesIntegrationTest {
         assertThat(jdbc.sql("SELECT state FROM gata_run_status WHERE run_id = :r")
                 .param("r", runId).query(String.class).single()).isEqualTo("COMPLETED_WITH_GAPS");
         assertThat(jdbc.sql("SELECT gap_steps::text FROM gata_run_status WHERE run_id = :r")
-                .param("r", runId).query(String.class).single()).isEqualTo("{" + Step.QUESTIONS.id() + "}");
+                .param("r", runId).query(String.class).single()).isEqualTo("{" + Step.QUESTIONS.id()
+                + ","+Step.DOCUMENT_FACETS.id()+"}");
 
         // ---------------------------------------------------------------- the failed calls are stored
         List<Summary> failed = failures.forRun(runId, Step.QUESTIONS, null);
@@ -226,7 +227,7 @@ class StepOutcomesIntegrationTest {
         assertThat(refilled.status()).isEqualTo(RunStepResult.Status.DONE);
         assertThat(refilled.itemsOk()).isEqualTo(meant);
         assertThat(refilled.coverage()).isEqualByComparingTo("1");
-        assertThat(STUB.callsSinceHeal()).as("only the two failed chunks were asked again").isEqualTo(2);
+        assertThat(STUB.callsSinceHeal()).as("only the two failed chunks were asked again").isEqualTo(3);
         assertThat(failures.forRun(runId, Step.QUESTIONS, null)).as("failure records go with the failure").isEmpty();
         assertThat(jdbc.sql("SELECT state FROM gata_run_status WHERE run_id = :r")
                 .param("r", runId).query(String.class).single()).isEqualTo("COMPLETED");

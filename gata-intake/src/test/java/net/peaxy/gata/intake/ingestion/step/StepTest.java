@@ -27,8 +27,9 @@ class StepTest {
     private static final String SEED = "db/migration/V1_10__seed_data.sql";
     private static final String REREAD_TEXT = "db/migration/V1_19__reread_text_step.sql";
     private static final String CHECK_LANGUAGE = "db/migration/V1_28__check_language_step.sql";
+    private static final String DOCUMENT_FACETS = "db/migration/V1_31__document_facets.sql";
     /** Steps added after the frozen baseline, each with its INSERT INTO gata_ingestion_steps. */
-    private static final List<String> STEP_MIGRATIONS = List.of(REREAD_TEXT, CHECK_LANGUAGE);
+    private static final List<String> STEP_MIGRATIONS = List.of(REREAD_TEXT, CHECK_LANGUAGE, DOCUMENT_FACETS);
     private static final String FUNCTIONS = "db/migration/V1_01__extensions_and_functions.sql";
     private static final String VIEWS = "db/migration/R__views.sql";
     private static final Pattern STEP_FUNCTION = Pattern.compile(
@@ -113,7 +114,8 @@ class StepTest {
     void servicesMatchWhatTheStepsCall() {
         assertThat(ModelService.MINERU.steps()).containsExactly(Step.PARSE_MINERU);
         assertThat(ModelService.VISION.steps()).containsExactly(Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES);
-        assertThat(ModelService.CHAT.steps()).containsExactly(Step.EXTRACT_TABLES, Step.CONTEXT_LINES, Step.QUESTIONS);
+        assertThat(ModelService.CHAT.steps()).containsExactly(Step.EXTRACT_TABLES, Step.CONTEXT_LINES, Step.QUESTIONS,
+                Step.DOCUMENT_FACETS);
         assertThat(ModelService.EMBEDDING.steps()).containsExactly(Step.EMBED);
         assertThat(Step.CHUNK.service()).isNull();
         assertThat(Step.REREAD_TEXT.service()).isNull();
@@ -213,6 +215,21 @@ class StepTest {
         }
         assertThat(updated).isEqualTo(expected);
         assertThat(migration).doesNotContain("SET optional_steps").doesNotContain("optional_steps =");
+    }
+
+    /**
+     * V1_31 adds the step to whatever list a type with a parsing step has, and to its optional steps:
+     * a document without facets is still found by its content.
+     */
+    @Test
+    void documentFacetsAreAnOptionalStepOfEveryParsedType() throws IOException {
+        assertThat(resource(DOCUMENT_FACETS))
+                .contains("unnest(steps || " + Step.DOCUMENT_FACETS.id() + ")")
+                .contains("unnest(optional_steps || " + Step.DOCUMENT_FACETS.id() + ")")
+                .contains("steps && ARRAY[" + Step.PARSE_MINERU.id() + ", " + Step.PARSE_AUTHORED.id() + "]");
+        // After chunking, so a refresh from it keeps chunks and questions; before the vectors, as every model step.
+        assertThat(Step.DOCUMENT_FACETS.isAfter(Step.QUESTIONS)).isTrue();
+        assertThat(Step.DOCUMENT_FACETS.isBefore(Step.EMBED)).isTrue();
     }
 
     @Test

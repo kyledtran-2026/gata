@@ -30,10 +30,10 @@ import java.util.stream.Collectors;
  * <li>the <b>constant</b> ({@code CHUNK}) is what Java code uses.</li>
  * </ul>
  *
- * <p>The rows of {@code gata_ingestion_steps} (V1_10__seed_data.sql, V1_19 for step 205, and V1_28
- * for step 215) must match this enum by id and code: {@code StepTest} checks those migrations in the build, and
- * {@code StepCatalogVerifier} checks the database at startup. Constants are declared in id order,
- * so {@link #compareTo} is pipeline order too.
+ * <p>The rows of {@code gata_ingestion_steps} (V1_10__seed_data.sql, V1_19 for step 205, V1_28
+ * for step 215, and V1_31 for step 650) must match this enum by id and code: {@code StepTest} checks
+ * those migrations in the build, and {@code StepCatalogVerifier} checks the database at startup.
+ * Constants are declared in id order, so {@link #compareTo} is pipeline order too.
  *
  * <p>In JSON a step is its id ({@code "currentStep": 400}), so payloads keep the number people
  * match with step lists, and responses name the code beside it where a person reads it. Reading
@@ -69,6 +69,8 @@ public enum Step implements CodedValue {
             "Context lines: one model-written sentence per chunk placing it in its document, added to the chunk header"),
     QUESTIONS(600, "questions", Phase.POST_CHUNKING, ModelService.CHAT, "Questions",
             "Hypothetical questions written for each chunk by the chat model (HyPE)"),
+    DOCUMENT_FACETS(650, "document_facets", Phase.POST_CHUNKING, ModelService.CHAT, "Document facets",
+            "What the document covers (make, models, components, years, type), proposed by the chat model and checked against the text"),
     EMBED(700, "embed", Phase.INDEXING, ModelService.EMBEDDING, "Embedding",
             "Chunks embedded into every ACTIVE or BUILDING embedding space after a canary check"),
     COMPLETED(1000, "completed", Phase.DONE, null, "Completed",

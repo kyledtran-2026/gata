@@ -13,7 +13,8 @@ class ModelServiceTest {
     void eachServiceListsTheStepsThatCallIt() {
         assertThat(ModelService.MINERU.steps()).containsExactly(Step.PARSE_MINERU);
         assertThat(ModelService.VISION.steps()).containsExactly(Step.DESCRIBE_IMAGES, Step.REREAD_TABLE_PAGES);
-        assertThat(ModelService.CHAT.steps()).containsExactly(Step.EXTRACT_TABLES, Step.CONTEXT_LINES, Step.QUESTIONS);
+        assertThat(ModelService.CHAT.steps()).containsExactly(Step.EXTRACT_TABLES, Step.CONTEXT_LINES, Step.QUESTIONS,
+                Step.DOCUMENT_FACETS);
         assertThat(ModelService.EMBEDDING.steps()).containsExactly(Step.EMBED);
     }
 

@@ -358,6 +358,9 @@ For services and `@Unscoped` handlers:
 | | `PUT`, `DELETE /documents/{documentId}/parse-options` | `@Access(DOCUMENT, documentId, WRITE)` |
 | `DocumentSubjectController` | `GET /documents/{documentId}/subject` | `@Access(DOCUMENT, documentId, READ)` |
 | | `PUT`, `DELETE /documents/{documentId}/subject` | `@Access(DOCUMENT, documentId, WRITE)` |
+| `DocumentFacetController` | `GET /projects/{projectId}/facets` | `@Access(PROJECT, projectId, READ)` |
+| | `GET /documents/{documentId}/facets` | `@Access(DOCUMENT, documentId, READ)` |
+| | `POST /documents/{documentId}/facets`, `PUT …/facets/{facetId}` | `@Access(DOCUMENT, documentId, WRITE)`: the facet must be the document's |
 | `TextLayerCheckController` | `GET /documents/{documentId}/text-layer-check` | `@Access(DOCUMENT, documentId, READ)`: read-only; stores nothing |
 | `RunRefreshController` | `POST /runs/{runId}/refresh` | `@Access(RUN, runId, WRITE)` |
 | | `POST /projects/{projectId}/refresh` | `@Access(PROJECT, projectId, WRITE)` |
@@ -426,7 +429,7 @@ For services and `@Unscoped` handlers:
 | `MetricsController` | `GET /metrics/**` | `@Unscoped(READ)`: `AccessGuard.scope` on `customerId` and `projectId` |
 | `VersionController` | version | `@Unscoped(READ)`: no tenant data |
 | `EnumCatalogController` | `GET /enums`, `GET /enums/{name}` | `@Unscoped(READ)`: the values describe the API, not a tenant's data (`claude/enums.md`) |
-| `AppConfigController`, `EmbeddingSpaceController`, `EmbeddingBackfillController`, `DevEnvController`, `LlmTestController`, `ImageDescriptionTestController` | all | `@PlatformOnly` |
+| `AppConfigController`, `EmbeddingSpaceController`, `EmbeddingBackfillController`, `DevEnvController`, `LlmTestController`, `RerankTestController`, `ImageDescriptionTestController` | all | `@PlatformOnly` |
 | `ServiceController` | `GET /services`, `POST /services/{service}/resume`, `GET /services/outages`, `GET /lanes` | `@PlatformOnly`: server URLs and errors, and every tenant's runs. A project sees its own share in `GET /projects/{projectId}/ingestion` and `GET /runs/{runId}` |
 | `ApiKeyController` | `POST /customers/{customerId}/api-keys` | `@Access(CUSTOMER, customerId, WRITE, CUSTOMER_KEY)` |
 | | `GET /customers/{customerId}/api-keys` | `@Access(CUSTOMER, customerId, READ, CUSTOMER_KEY)` |
@@ -514,6 +517,7 @@ Scope, level, expiry and project can't be changed after creation. A key with dif
 | `AccessMatrixTest` (`@WebMvcTest`) | One endpoint per annotation shape (project, child run, child document, customer, shared profile, unscoped list, platform-only, key administration), each called with a platform key and customer and project keys at both levels and of another customer, through the real filter chain, interceptor and exception handlers, with mocked services. Every cell of the access table; the `sha256:` platform key; a non-UUID id is a 400 problem detail; refusals name nothing outside the caller's reach |
 | `DocumentParseOptionsAccessTest` (`@WebMvcTest`) | The parse-options endpoints with every kind of key: READ and WRITE on the project's document, 403 for READ keys on PUT and DELETE, 404 for a sibling project's and another customer's document |
 | `DocumentSubjectAccessTest` (`@WebMvcTest`) | The subject endpoints with every kind of key, as the parse options |
+| `DocumentFacetAccessTest` (`@WebMvcTest`) | A project's and a document's facets with every kind of key: reading needs READ, adding and reviewing WRITE (403 for READ keys), 404 for a sibling project's and another customer's |
 | `TextLayerCheckAccessTest` (`@WebMvcTest`) | The text-layer check with every kind of key: READ on the project's document, 404 for a sibling project's and another customer's document |
 | `SpacedClauseAccessTest` (`@WebMvcTest`) | A run's and a project's letter-spaced clauses and fragments with every kind of key: READ on the project's run and project, 404 for a sibling project's and another customer's; an unknown outcome is 400 |
 | `SpacingDecisionAccessTest` (`@WebMvcTest`) | A project's spacing decisions and word candidates with every kind of key; deciding, reviewing and deleting need WRITE (403 for READ keys); 404 for a sibling project's and another customer's |

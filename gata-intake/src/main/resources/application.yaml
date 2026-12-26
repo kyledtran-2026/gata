@@ -164,12 +164,12 @@ gata:
       embed: ${EMBEDDING_CONCURRENCY:1}      # 700, embedding; the server batches requests itself
     # Steps that share one resource, with how many runs may be in them at once. A run enters the lane
     # at its first lane step and leaves when its next step is outside it; others wait in the table.
-    # llm: the model steps (300-600) on one model server, one document at a time, while MinerU (200)
+    # llm: the model steps (300-650) on one model server, one document at a time, while MinerU (200)
     # parses the next documents. chunk (400) calls no model but sits between model steps, so it is in
     # the lane. Steps are written by code (or id).
     lanes:
       llm:
-        steps: [ describe_images, reread_table_pages, extract_tables, chunk, context_lines, questions ]
+        steps: [ describe_images, reread_table_pages, extract_tables, chunk, context_lines, questions, document_facets ]
         capacity: ${LLM_LANE_CAPACITY:1}
     # A step that finds its service down pauses the service: no step that needs it is claimed
     # until a probe (GET /models, MinerU /v1/health) gets an answer. Chat and vision on one URL
@@ -287,6 +287,20 @@ gata:
       max-retries: 3
       retry-backoff: 2s
       request-timeout: 60s
+    rerank:
+      # A model that orders the best search results again, reading question and passage together
+      # (vLLM, POST /v1/rerank). Off: searches keep the fused order and nothing is called.
+      enabled: ${RERANK_ENABLED:false}
+      url: ${RERANK_URL:}                                             # base URL ending in /v1; required when enabled
+      model: ${RERANK_MODEL:Qwen/Qwen3-Reranker-0.6B}                 # served name, sent in requests
+      api-key: ${LLM_API_KEY:}
+      candidates: ${RERANK_CANDIDATES:50}                             # results reordered per search; about 10 ms each
+      connect-timeout: 1s
+      # A search that waits longer answers in the fused order; an evaluation waits longer, then stops.
+      request-timeout: ${RERANK_TIMEOUT:2s}
+      evaluation-timeout: 30s
+      # How long searches leave a server alone that did not answer.
+      retry-interval: 30s
 
   enrichment:
     image:
@@ -375,6 +389,15 @@ gata:
   questions:
     default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}
     max-tokens: ${LLM_QUESTIONS_MAX_TOKENS:4096}
+
+  facets:
+    # Step 650: what each document covers (make, models, components), one chat call per document.
+    enabled: ${FACETS_ENABLED:true}
+    # Output limit of one call, reasoning included; a cut-off call is retried once with another seed.
+    max-tokens: ${LLM_FACETS_MAX_TOKENS:4096}
+    # Longest text sent about a document, and the pages from its start whose text is in it.
+    max-input-chars: 8000
+    opening-pages: 5
 
   split-words:
     # Forms per chat call; the answer is a few tokens per form.

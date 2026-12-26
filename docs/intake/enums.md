@@ -111,6 +111,7 @@ A list of strings on a column that no enum claims stops startup, so a coded colu
 | 400 | `chunk` | CHUNKING | |
 | 500 | `context_lines` | POST_CHUNKING | CHAT |
 | 600 | `questions` | POST_CHUNKING | CHAT |
+| 650 | `document_facets` | POST_CHUNKING | CHAT |
 | 700 | `embed` | INDEXING | EMBEDDING |
 | 1000 | `completed` | DONE | |
 
@@ -131,7 +132,7 @@ The step catalog (gata_ingestion_steps) does not match the Step enum:
 The database was seeded by another build. Reset it (GATA_DEV_RESET=true) or align V1_10__seed_data.sql and Step.
 ```
 
-On success it logs `Step catalog matches the Step enum: 13 steps, 100 (upload) to 1000 (completed)`.
+On success it logs `Step catalog matches the Step enum: 14 steps, 100 (upload) to 1000 (completed)`.
 
 **`EnumCatalog`** scans `net.peaxy.gata` for `@Catalogued` types, nested enums included, and refuses: a type that is not an enum or does not implement `CodedValue`; a name that is not lower camel case or is used twice; a column that is not `table.column` in lower case or is claimed twice; an enum without constants; a constant without a code, label or description; two constants with one code.
 
@@ -222,9 +223,10 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 | `spacedClauseOutcome` | `gata_run_spaced_clauses.outcome` | REPAIRED, AMBIGUOUS, UNRESOLVED, DECIDED |
 | `spacingDecisionSource` | `gata_spacing_decisions.source` | MODEL, REVIEWER |
 | `termSource` | `gata_run_terms.source` | TEXT, TABLE |
-| `generationStatus` | `gata_chunk_contexts.status`, `gata_chunk_question_sets.status` | DONE, FAILED |
+| `generationStatus` | `gata_chunk_contexts.status`, `gata_chunk_question_sets.status`, `gata_document_facet_sets.status` | DONE, FAILED |
+| `facetKind`, `facetStatus`, `facetSource` | `gata_document_facets.facet`, `.status`, `.source` | MAKE, MODEL, COMPONENT, YEAR, DOC_TYPE; PROPOSED, CONFIRMED, REJECTED; MODEL, REVIEWER |
 | `vectorVariant` | `gata_chunk_embeddings.variant` | CONTENT, QUESTION |
-| `failureItemType`, `failureKind` | `gata_llm_failures.item_type`, `.kind` | CHUNK, IMAGE, TABLE, TABLE_PAGE; TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, TIMED_OUT |
+| `failureItemType`, `failureKind` | `gata_llm_failures.item_type`, `.kind` | CHUNK, IMAGE, TABLE, TABLE_PAGE, DOCUMENT; TRUNCATED, INVALID_JSON, NO_USABLE_ANSWER, REJECTED, TIMED_OUT |
 | `spaceStatus`, `pooling`, `distance`, `indexPrecision` | `gata_embedding_spaces` | BUILDING, ACTIVE, RETIRED; LAST_TOKEN, MEAN, CLS; COSINE; halfvec, vector |
 | `canaryRole`, `checkContext` | `gata_embedding_canaries.role`, `gata_embedding_checks.context` | DOCUMENT, QUERY; REGISTER, STARTUP, EMBED_STEP, BACKFILL, MANUAL |
 | `releaseChannel`, `releaseStatus`, `releaseExclusionReason` | `gata_releases.channel`, `.status`, `gata_release_documents.exclusion_reason` | QA, VALIDATION, PRODUCTION; BUILDING … FAILED; NO_ACTIVE_RUN, NOT_EMBEDDED, QUESTIONS_MISSING |
@@ -255,7 +257,7 @@ curl -s -H "$H" $GATA/api/v1/enums/proposalFlag | jq '.values[] | {code, label, 
 
 | Test | What it proves |
 |---|---|
-| `StepTest` | Declaration order is id order; phases follow the hundreds digit; lookups by id and code round-trip; JSON writes the id and reads either form; the enum equals the catalog of `V1_10__seed_data.sql` and the later step migrations (V1_19, V1_28), and their step lists use known steps only |
+| `StepTest` | Declaration order is id order; phases follow the hundreds digit; lookups by id and code round-trip; JSON writes the id and reads either form; the enum equals the catalog of `V1_10__seed_data.sql` and the later step migrations (V1_19, V1_28, V1_31), and their step lists use known steps only |
 | `StepConvertersTest`, `StepCatalogVerifierTest` | Both input forms through MVC and property binding; every kind of catalog difference |
 | `EnumCatalogTest` | Each refusal of section 4, and declaration order kept |
 | `CheckConstraintParserTest` | `IN` lists, equalities, integer lists, the step log outcome check, lists inside function arguments ignored |
