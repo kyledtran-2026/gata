@@ -64,7 +64,8 @@ public record FacetInput(String prompt, String source) {
             "maintenance", "repair", "owner", "owners", "guide", "handbook", "model", "models", "truck", "trucks",
             "document", "documents", "print", "conventional", "medium", "heavy", "duty", "section", "chapter", "volume",
             "edition", "revision", "january", "february", "march", "april", "june", "july", "august", "september",
-            "october", "november", "december");
+            "october", "november", "december", "steer", "drive", "auto", "automated", "automatic", "start", "stop",
+            "speed", "spec", "specification", "specifications", "sheet", "cover", "covers", "company");
 
     /** The text sent, at most about {@code maxChars} long. Opening pages get what headings and mentions leave. */
     public static FacetInput of(Document doc, int openingPages, int maxChars) {
@@ -137,7 +138,8 @@ public record FacetInput(String prompt, String source) {
         from.add(doc.documentLine() == null ? "" : doc.documentLine());
         for (String text : from) {
             for (String word : FacetText.tokens(text)) {
-                if (word.length() >= 4 && !Character.isDigit(word.charAt(0)) && !NOT_A_NAME.contains(word)) {
+                if (word.length() >= 4 && !Character.isDigit(word.charAt(0)) && !NOT_A_NAME.contains(word)
+                        && !FacetText.KINDS_OF_PARTS.contains(word)) {
                     names.add(word);
                 }
             }

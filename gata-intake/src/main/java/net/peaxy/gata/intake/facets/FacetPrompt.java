@@ -37,6 +37,8 @@ public final class FacetPrompt {
             sentence. Copy only the document's words, without labels such as "File name:".
             - value: only what the evidence says. Never complete a series or add a model from your own \
             knowledge.
+            - A number after an entry of an index or a table of contents is a page, not a model: \
+            "Transmission 27, 33" names no model.
             - A number in the file name may be an upload number or a date, not a model.
             - Leave a kind out when the text does not show it. An empty list is a correct answer.""";
 

@@ -54,6 +54,16 @@ class FacetInputTest {
     }
 
     @Test
+    void indexEntriesOfAComponentManualAreNoMentions() {
+        Document doc = new Document("1637242146_paccar_transmission_operators_manual.pdf",
+                "paccar transmission operators manual: PACCAR TRANSMISSIONS Operator's Manual 12 Speed", null,
+                List.of("Peterbilt Trucks"), List.of(), List.of(new Passage(0, "PACCAR 579"),
+                new Passage(80, "Towing 34 Transmission 27, 33 Transmission 17 Transmissions 32 Engine 45")));
+
+        assertEquals(List.of(new Mention("PACCAR 579", 1, 1)), FacetInput.mentions(doc));
+    }
+
+    @Test
     void theInputStaysWithinItsLimitAndKeepsTheMentions() {
         List<Passage> passages = new ArrayList<>();
         for (int i = 0; i < 400; i++) {

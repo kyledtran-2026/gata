@@ -26,9 +26,13 @@ import java.util.regex.Pattern;
  *     as one code with a number ("PX-9", "T680") must be there with it;</li>
  * <li>the other words of a value with a number are somewhere in the text sent, so "PACCAR" may come
  *     from the cover and "PX-9" from the page that names it;</li>
- * <li>a value without a number has all its words in the evidence.</li>
+ * <li>a value without a number has all its words in the evidence;</li>
+ * <li>a number of up to three digits right after a kind of part, or in a list that starts so, is the page of
+ *     an index entry: "Transmission 27, 33".</li>
  * </ol>
- * The check does not know whether the document covers the equipment or only mentions it. That is the
+ * A model named by a kind of part, such as "12-speed automated transmission", is stored as a component.
+ *
+ * <p>The check does not know whether the document covers the equipment or only mentions it. That is the
  * model's judgment, and a reviewer's.
  */
 public final class FacetEvidence {
@@ -50,6 +54,9 @@ public final class FacetEvidence {
     private static final Pattern YEAR = Pattern.compile("(?:19|20)\\d{2}");
     /** Letters and a number in one code, or a number alone. */
     private static final Pattern NUMBERED = Pattern.compile("(?:(?<!\\p{L})(\\p{L}{1,6})-?)?(\\d+)");
+    /** A kind of part and the numbers after it, as an index prints an entry and its pages. */
+    private static final Pattern INDEX_ENTRY = Pattern.compile("(?<!\\p{L})(?:" + String.join("|", FacetText.KINDS_OF_PARTS)
+            + ")[\\s.,:]+\\d{1,3}(?!\\d)(?:\\s*[,&\u2013-]\\s*\\d{1,3}(?!\\d))*");
     /** Words of a value that say what it is, not which one. */
     private static final Set<String> GENERIC = Set.of("model", "models", "series");
 
@@ -77,9 +84,11 @@ public final class FacetEvidence {
                     refused.add(new Refused(kind.code(), value, item.evidence(), reason));
                     continue;
                 }
+                FacetKind stored = kind == FacetKind.MODEL && FacetText.tokens(value).stream()
+                        .anyMatch(FacetText.KINDS_OF_PARTS::contains) ? FacetKind.COMPONENT : kind;
                 String key = FacetText.key(value);
-                accepted.putIfAbsent(kind + " " + key,
-                        new Accepted(kind, value, key, FacetText.aliases(kind, value), evidence));
+                accepted.putIfAbsent(stored + " " + key,
+                        new Accepted(stored, value, key, FacetText.aliases(stored, value), evidence));
             }
         }
         return new Checked(List.copyOf(accepted.values()), List.copyOf(refused));
@@ -107,6 +116,10 @@ public final class FacetEvidence {
             numbers.appendReplacement(rest, " ");
             if (!printed(numbers.group(1), numbers.group(2), quoted)) {
                 return "\"" + numbers.group() + "\" is not in the evidence";
+            }
+            if (kind != FacetKind.YEAR && !printed(numbers.group(1), numbers.group(2),
+                    INDEX_ENTRY.matcher(quoted).replaceAll(" "))) {
+                return "\"" + numbers.group() + "\" is a page of an index entry";
             }
         }
         numbers.appendTail(rest);

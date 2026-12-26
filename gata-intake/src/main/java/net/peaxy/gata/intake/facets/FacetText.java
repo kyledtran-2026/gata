@@ -32,6 +32,14 @@ public final class FacetText {
     private static final Pattern CODE = Pattern.compile(
             "(?<![\\p{L}\\p{N}])(\\p{L}{1,6})-?(\\d{1,4}\\p{L}{0,2})(?![\\p{L}\\p{N}])");
 
+    /**
+     * Words for a kind of part, in lower case. One before a number says nothing about a model: an index
+     * prints "Transmission 27, 33", and those are pages.
+     */
+    static final Set<String> KINDS_OF_PARTS = Set.of("transmission", "transmissions", "engine", "engines", "axle",
+            "axles", "brake", "brakes", "clutch", "clutches", "motor", "motors", "pump", "pumps", "suspension", "steering",
+            "driveline", "drivelines", "gearbox", "chassis", "system", "systems");
+
     private FacetText() {
     }
 

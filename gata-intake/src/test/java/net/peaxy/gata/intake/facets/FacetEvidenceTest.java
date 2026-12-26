@@ -44,6 +44,34 @@ class FacetEvidenceTest {
     }
 
     @Test
+    void pagesOfAnIndexEntryAreNoModels() {
+        String index = "Towing 34 Transmission 27, 33 Transmission 17";
+        Checked c = check(input(index), item(FacetKind.MODEL, "33", "Transmission 27, 33"),
+                item(FacetKind.MODEL, "Transmission 27", "Transmission 27, 33"),
+                item(FacetKind.COMPONENT, "Transmission 17", "Transmission 17"));
+
+        assertEquals(List.of(), values(c));
+        assertTrue(c.refused().stream().allMatch(r -> r.reason().contains("page of an index entry")), c.refused().toString());
+    }
+
+    @Test
+    void aNumberPrintedAsAModelTooStaysOne() {
+        String text = "Engine 320 hp. Models 325, 330 and 337. Axle 330";
+        assertEquals(List.of("330"), values(check(input(text), item(FacetKind.MODEL, "330", text))));
+        assertEquals(List.of("579"), values(check(input("Peterbilt 579"), item(FacetKind.MODEL, "579", "Peterbilt 579"))));
+    }
+
+    @Test
+    void aModelNamedByAKindOfPartIsAComponent() {
+        String text = "PACCAR's 12-speed automated transmission was designed";
+        Checked c = check(input(text), item(FacetKind.MODEL, "12-speed automated transmission", text),
+                item(FacetKind.COMPONENT, "12-speed automated transmission", text));
+
+        assertEquals(1, c.accepted().size());
+        assertEquals(FacetKind.COMPONENT, c.accepted().getFirst().facet());
+    }
+
+    @Test
     void aNumberInsideALongerOneIsNotFound() {
         assertEquals(List.of(), values(check(input("Part 3480 fits all trucks"),
                 item(FacetKind.MODEL, "348", "Part 3480 fits all trucks"))));

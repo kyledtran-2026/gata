@@ -50,7 +50,7 @@ import java.util.regex.Pattern;
  */
 public final class FacetMatcher {
 
-    /** Other words allowed between two words of a name; "20k" and "12-speed" are two each. */
+    /** Other words allowed between two words of a name; "20k" and "12-speed" are one each. */
     static final int MAX_GAP = 2;
 
     private static final Pattern TOKEN = Pattern.compile("\\p{L}+(?:'\\p{L}+)*|\\d+");
@@ -219,12 +219,18 @@ public final class FacetMatcher {
         if (wanted.get(w - 1).digits() || wanted.get(w).digits()) {
             return -1;
         }
-        for (int j = at + 1; j <= at + 1 + MAX_GAP && j < tokens.size(); j++) {
+        int between = 0;
+        for (int j = at + 1; j < tokens.size(); j++) {
             if (SENTENCE_END.matcher(gap(j - 1)).find()) {
                 return -1;
             }
             if (same(tokens.get(j), wanted.get(w))) {
                 return j;
+            }
+            boolean joined = j > at + 1 && (gap(j - 1).isEmpty() || gap(j - 1).equals("-"));
+            between += joined ? 0 : 1;
+            if (between > MAX_GAP) {
+                return -1;
             }
         }
         return -1;

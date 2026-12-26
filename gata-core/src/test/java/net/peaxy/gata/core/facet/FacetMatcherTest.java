@@ -102,6 +102,10 @@ class FacetMatcherTest {
         selects("grease the kingpins on a PACCAR 20k steer axle", STEER);
         selects("oil in the PACCAR 12-speed automated transmission", TRANSMISSION);
         selects("PACCAR steer axles", STEER);
+        DocumentFacet plural = facet(TRANSMISSION, FacetKind.COMPONENT, "PACCAR TRANSMISSIONS");
+        assertEquals(Set.of(TRANSMISSION), FacetMatcher.match("oil in the PACCAR 12-speed automated transmission",
+                List.of(plural), SEARCHED).documents(), "\"12-speed\" is one word between");
+        assertEquals(Set.of(), FacetMatcher.match("PACCAR engine with a worn old transmission", List.of(plural), SEARCHED).documents());
         selects("I have a PACCAR. The steer axle leaks");
         selects("the steer axle of my truck");
     }
