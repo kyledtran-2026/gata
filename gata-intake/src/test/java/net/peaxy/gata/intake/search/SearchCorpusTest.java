@@ -45,7 +45,7 @@ class SearchCorpusTest {
     private final Baselines baselines = new Baselines();
     private final Embeddings embeddings = new Embeddings();
     private final SearchService search = new SearchService(null, baselines, new Spaces(), embeddings, null,
-            new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0), null, null);
+            new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0, false, false), null, null, null);
 
     @Test
     void aBaselineIsRankedWithoutQuestionsWhateverTheRequestAsked() {

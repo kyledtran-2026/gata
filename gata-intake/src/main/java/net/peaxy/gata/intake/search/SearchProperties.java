@@ -25,6 +25,9 @@ import org.springframework.validation.annotation.Validated;
  *                          chunk once (it has up to 20 questions) enough chunks remain
  * @param facetWeight       weight of the lists read within the documents a query names, relative to
  *                          the same lists over all documents, 0 to 2. 0 turns facets off
+ * @param glossary          whether keyword search matches an abbreviation of the project's glossary and its
+ *                          long form as one
+ * @param mergeDuplicates   whether passages with the same text are shown once
  */
 @Validated
 @ConfigurationProperties("gata.search")
@@ -37,7 +40,9 @@ public record SearchProperties(
         @Positive @DefaultValue("3") int candidates,
         @DecimalMin("0") @DecimalMax("1") @DefaultValue("0.9") double questionWeight,
         @Positive @DefaultValue("5") int questionOverfetch,
-        @DecimalMin("0") @DecimalMax("2") @DefaultValue("0") double facetWeight) {
+        @DecimalMin("0") @DecimalMax("2") @DefaultValue("0") double facetWeight,
+        @DefaultValue("false") boolean glossary,
+        @DefaultValue("false") boolean mergeDuplicates) {
 
     public SearchProperties {
         iterativeScan = iterativeScan == null || iterativeScan.isBlank() ? "off" : iterativeScan.strip();

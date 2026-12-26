@@ -26,7 +26,7 @@ class EvaluationGridTest {
     @Test
     void gridOfThePlan() {
         List<Setting> settings = EvaluationService.settings(List.of(SearchMode.values()), List.of(0.0, 0.8, 0.9, 1.0),
-                List.of(5, 10), List.of(0.0), List.of(0));
+                List.of(5, 10), List.of(0.0), List.of(false), List.of(false), List.of(0));
         assertEquals(List.of(
                 "VECTOR w0", "VECTOR w0.8 q5", "VECTOR w0.8 q10", "VECTOR w0.9 q5", "VECTOR w0.9 q10",
                 "VECTOR w1 q5", "VECTOR w1 q10",
@@ -48,7 +48,7 @@ class EvaluationGridTest {
         assertEquals(List.of(0.9), weights);
         assertEquals(List.of(SearchService.MAX_QUESTIONS), counts);
         assertEquals(List.of("HYBRID w0.9 q20"), names(EvaluationService.settings(List.of(SearchMode.HYBRID),
-                weights, counts, List.of(0.0), List.of(0))));
+                weights, counts, List.of(0.0), List.of(false), List.of(false), List.of(0))));
     }
 
     @Test

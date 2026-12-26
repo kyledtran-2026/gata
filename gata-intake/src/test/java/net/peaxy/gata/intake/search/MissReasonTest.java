@@ -83,6 +83,6 @@ class MissReasonTest {
         Map<String, Integer> documents = documentRank == null ? Map.of()
                 : Map.of("VECTOR w0", documentRank, "KEYWORD", documentRank);
         return new QuestionReport(id, "?", group, Map.of(), Map.of(), Map.of(), Map.of(), documents,
-                Map.of("VECTOR w0", reason, "KEYWORD", reason), null);
+                Map.of("VECTOR w0", reason, "KEYWORD", reason), null, null);
     }
 }

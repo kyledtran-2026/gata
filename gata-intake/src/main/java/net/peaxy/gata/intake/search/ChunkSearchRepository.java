@@ -1,6 +1,7 @@
 package net.peaxy.gata.intake.search;
 
 import net.peaxy.gata.core.embedding.Vectors;
+import net.peaxy.gata.core.search.Glossary;
 import net.peaxy.gata.core.search.Ranked;
 import net.peaxy.gata.intake.embedding.space.EmbeddingSpace;
 import org.jspecify.annotations.Nullable;
@@ -339,6 +340,20 @@ public class ChunkSearchRepository {
     /** Active chunks with words of the query or one of its codes, best first; see {@link KeywordSearch}. */
     public List<Ranked> keyword(String query, List<String> codes, Collection<UUID> projects, int limit) {
         return KeywordSearch.of(query).run(jdbc, KEYWORD_ROWS, Map.of("projects", ids(projects)), codes, limit);
+    }
+
+    /**
+     * As {@link #keyword}, or as {@link #keywordWithin} when documents are given, with the abbreviations of the
+     * query searched in both forms.
+     *
+     * @param terms the projects' glossary
+     */
+    public List<Ranked> keywordWithTerms(String query, List<String> codes, Collection<UUID> projects,
+                                         @Nullable Collection<UUID> documents, int limit, List<Glossary.Term> terms) {
+        return documents == null
+                ? KeywordSearch.of(query).run(jdbc, KEYWORD_ROWS, Map.of("projects", ids(projects)), codes, limit, terms)
+                : KeywordSearch.of(query).run(jdbc, KEYWORD_ROWS_WITHIN,
+                Map.of("projects", ids(projects), "documents", ids(documents)), codes, limit, terms);
     }
 
     /** Details of the given chunks, by id; ids no longer present are absent. */

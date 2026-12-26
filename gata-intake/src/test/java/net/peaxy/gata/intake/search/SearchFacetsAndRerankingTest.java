@@ -5,6 +5,7 @@ import net.peaxy.gata.core.embedding.QuerySpec;
 import net.peaxy.gata.core.facet.FacetKind;
 import net.peaxy.gata.core.facet.FacetStatus;
 import net.peaxy.gata.core.rerank.RerankProbe;
+import net.peaxy.gata.core.search.Glossary;
 import net.peaxy.gata.core.search.Ranked;
 import net.peaxy.gata.core.search.Rrf;
 import net.peaxy.gata.core.search.SearchMode;
@@ -21,6 +22,7 @@ import net.peaxy.gata.intake.search.EvaluationService.QuestionReport;
 import net.peaxy.gata.intake.search.EvaluationSet.Expect;
 import net.peaxy.gata.intake.search.EvaluationSet.Question;
 import net.peaxy.gata.intake.search.SearchFacets.Row;
+import net.peaxy.gata.intake.search.SearchService.Options;
 import net.peaxy.gata.intake.search.SearchService.Query;
 import net.peaxy.gata.intake.search.SearchService.SearchResult;
 import org.jspecify.annotations.Nullable;
@@ -59,13 +61,15 @@ class SearchFacetsAndRerankingTest {
     private static final EmbeddingSpace SPACE = space();
     private static final String NAMED = "Where is the dimmer on a Peterbilt 520?";
     private static final String UNNAMED = "Where is the dimmer?";
+    private static final Options CONFIGURED = new Options(null, null, null, null);
 
     private final Live live = new Live();
     private final Facets facets = new Facets();
     private final Reranker reranker = new Reranker();
+    private final Terms glossary = new Terms();
     private final Embeddings embeddings = new Embeddings();
     private final SearchService search = new SearchService(live, null, new Spaces(), embeddings, null,
-            new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0), facets, reranker);
+            new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0, false, false), facets, reranker, glossary);
     private final EvaluationService evaluation = new EvaluationService(search, live);
 
     // ---------------------------------------------------------------- search
@@ -127,19 +131,89 @@ class SearchFacetsAndRerankingTest {
 
     @Test
     void defaultsAndBadValues() {
-        Query q = search.query(UNNAMED, List.of(PROJECT), null, null, null, null, null, null);
+        Query q = search.query(UNNAMED, List.of(PROJECT), null, null, null, null, CONFIGURED);
         assertEquals(0.0, q.facetWeight());
         assertTrue(q.rerank(), "a configured reranker is used unless the request says no");
-        assertFalse(search.query(UNNAMED, List.of(PROJECT), null, null, null, null, null, false).rerank());
+        assertFalse(search.query(UNNAMED, List.of(PROJECT), null, null, null, null, new Options(null, false, null, null)).rerank());
         for (double bad : new double[]{-0.1, 2.1, Double.NaN}) {
-            assertThrows(SearchException.Invalid.class, () -> search.query(UNNAMED, List.of(PROJECT), null, null, null, null, bad, null));
+            assertThrows(SearchException.Invalid.class, () -> search.query(UNNAMED, List.of(PROJECT), null, null, null, null, new Options(bad, null, null, null)));
         }
         reranker.on = false;
-        assertFalse(search.query(UNNAMED, List.of(PROJECT), null, null, null, null, null, null).rerank());
-        assertThrows(SearchException.Invalid.class, () -> search.query(UNNAMED, List.of(PROJECT), null, null, null, null, null, true));
+        assertFalse(search.query(UNNAMED, List.of(PROJECT), null, null, null, null, CONFIGURED).rerank());
+        assertThrows(SearchException.Invalid.class, () -> search.query(UNNAMED, List.of(PROJECT), null, null, null, null, new Options(null, true, null, null)));
+    }
+
+    @Test
+    void sameTextIsShownOnceWithItsCopies() {
+        live.sameAsOne = 4;
+        SearchResult r = search.search(new Query(UNNAMED, List.of(PROJECT), SearchMode.VECTOR, 5, 0, 20, 0, false, false, true));
+
+        assertEquals(List.of(chunk(1), chunk(2), chunk(3), chunk(5)), r.hits().stream().map(SearchHit::chunkId).toList());
+        assertEquals(List.of(new SearchHit.Copy(chunk(4), OTHER, "other.pdf", "", List.of("p4"))), r.hits().getFirst().copies());
+        assertEquals(List.of(), r.hits().get(1).copies());
+    }
+
+    @Test
+    void theCopyOfTheManualTheQueryNamesIsShown() {
+        live.sameAsOne = 9;
+        SearchResult r = search.search(new Query(NAMED, List.of(PROJECT), SearchMode.HYBRID, 3, 0, 20, 0.5, false, false, true));
+
+        assertEquals(chunk(9), r.hits().getFirst().chunkId(), "at the place of chunk 1");
+        assertEquals(chunk(1), r.hits().getFirst().copies().getFirst().chunkId());
+    }
+
+    @Test
+    void theGlossaryIsReadAndUsedOnlyForKeywords() {
+        String text = "When is the DPF cleaned?";
+        SearchResult r = search.search(new Query(text, List.of(PROJECT), SearchMode.KEYWORD, 3, 0, 20, 0, false, true, false));
+        assertEquals(List.of(chunk(9)), r.hits().stream().map(SearchHit::chunkId).toList());
+        assertEquals("DPF", r.terms().getFirst().matched());
+
+        assertEquals(List.of(), search.search(new Query(text, List.of(PROJECT), SearchMode.VECTOR, 3, 0, 20, 0, false, true, false)).terms());
+        assertEquals(List.of(), search.search(query(text, SearchMode.KEYWORD, 3, 0, false)).terms());
+        assertEquals(1, glossary.reads);
     }
 
     // ---------------------------------------------------------------- evaluation
+
+    @Test
+    void glossaryAndMergingJoinTheGrid() {
+        live.sameAsOne = 9;
+        List<Boolean> both = List.of(false, true);
+        EvaluationReport r = evaluation.evaluate(set(null, null, both, both, question("a", "When is the DPF cleaned?"),
+                question("b", UNNAMED)));
+
+        assertEquals(List.of("HYBRID w0", "HYBRID w0 md", "HYBRID w0 gl", "HYBRID w0 gl md"),
+                r.summary().stream().map(s -> s.setting().name()).toList());
+        QuestionReport a = r.questions().getFirst();
+        assertEquals(Integer.valueOf(0), a.firstRelevant().get("HYBRID w0"));
+        assertEquals(Integer.valueOf(2), a.firstRelevant().get("HYBRID w0 gl"));
+        assertEquals(Integer.valueOf(1), a.firstRelevant().get("HYBRID w0 gl md"), "chunk 1 is shown and lists the page that answers");
+        assertTrue(a.top().get("HYBRID w0 gl md").getFirst().relevant());
+        assertEquals("DPF", a.terms().getFirst().shortForm());
+        QuestionReport b = r.questions().get(1);
+        assertEquals(List.of(), b.terms());
+        assertEquals(b.top().get("HYBRID w0"), b.top().get("HYBRID w0 gl"));
+        assertEquals(1, glossary.reads);
+    }
+
+    @Test
+    void vectorHasNoGlossary() {
+        List<EvaluationService.Setting> settings = EvaluationService.settings(List.of(SearchMode.VECTOR), List.of(0.0),
+                List.of(20), List.of(0.0), List.of(false, true), List.of(false), List.of(0));
+        assertEquals(List.of("VECTOR w0"), settings.stream().map(EvaluationService.Setting::name).toList());
+        assertThrows(SearchException.Invalid.class, () -> EvaluationService.switches("glossary", Arrays.asList(true, null)));
+    }
+
+    @Test
+    void theRerankerReadsEachTextOnce() {
+        live.sameAsOne = 2;
+        evaluation.evaluate(set(null, List.of(4), null, List.of(true), question("a", UNNAMED)));
+
+        List<String> sent = reranker.passages.getFirst();
+        assertEquals(4, sent.size());
+        assertEquals(1L, sent.stream().filter(p -> p.endsWith("text 1")).count());
+    }
 
     @Test
     void facetsAndDepthsJoinTheGrid() {
@@ -219,16 +293,21 @@ class SearchFacetsAndRerankingTest {
     // ---------------------------------------------------------------- fixtures
 
     private static Query query(String text, SearchMode mode, int limit, double facetWeight, boolean rerank) {
-        return new Query(text, List.of(PROJECT), mode, limit, 0.9, 20, facetWeight, rerank);
+        return new Query(text, List.of(PROJECT), mode, limit, 0.9, 20, facetWeight, rerank, false, false);
     }
 
     private static Query contentOnly(int limit) {
-        return new Query(UNNAMED, List.of(PROJECT), SearchMode.VECTOR, limit, 0, 20, 0, true);
+        return new Query(UNNAMED, List.of(PROJECT), SearchMode.VECTOR, limit, 0, 20, 0, true, false, false);
     }
 
     private static EvaluationSet set(@Nullable List<Double> facetWeights, @Nullable List<Integer> depths, Question... questions) {
+        return set(facetWeights, depths, null, null, questions);
+    }
+
+    private static EvaluationSet set(@Nullable List<Double> facetWeights, @Nullable List<Integer> depths,
+                                     @Nullable List<Boolean> glossary, @Nullable List<Boolean> merging, Question... questions) {
         return new EvaluationSet(List.of(PROJECT), 5, List.of(SearchMode.HYBRID), List.of(0.0), null, List.of(questions),
-                null, null, facetWeights, depths);
+                null, null, facetWeights, depths, glossary, merging);
     }
 
     private static Question question(String id, String text) {
@@ -255,6 +334,8 @@ class SearchFacetsAndRerankingTest {
 
         final List<Collection<UUID>> scopes = new ArrayList<>();
         int depth;
+        /** The chunk with the text of chunk 1; none at 0. */
+        int sameAsOne;
 
         Live() {
             super(null, new TransactionTemplate(), null);
@@ -299,6 +380,13 @@ class SearchFacetsAndRerankingTest {
             return ranked(9, 9);
         }
 
+        /** The glossary finds chunk 9. */
+        @Override
+        public List<Ranked> keywordWithTerms(String query, List<String> codes, Collection<UUID> projects,
+                                             @Nullable Collection<UUID> documents, int limit, List<Glossary.Term> terms) {
+            return ranked(9, 9);
+        }
+
         @Override
         public Map<UUID, ChunkDetail> details(Collection<UUID> chunkIds) {
             Map<UUID, ChunkDetail> details = new HashMap<>();
@@ -306,7 +394,7 @@ class SearchFacetsAndRerankingTest {
                 long n = id.getLeastSignificantBits();
                 UUID document = n == 9 ? DOC_520 : n % 2 == 1 ? DOC_579 : OTHER;
                 String name = n == 9 ? "520.pdf" : n % 2 == 1 ? "579.pdf" : "other.pdf";
-                details.put(id, new ChunkDetail(id, document, name, PROJECT, 1, "TEXT", "", List.of("p" + n), "", "text " + n));
+                details.put(id, new ChunkDetail(id, document, name, PROJECT, 1, "TEXT", "", List.of("p" + n), "", "text " + (n == sameAsOne ? 1 : n)));
             }
             return details;
         }
@@ -339,6 +427,21 @@ class SearchFacetsAndRerankingTest {
                     new Row(DOC_579, "579.pdf", FacetKind.MAKE, "Peterbilt", List.of(), FacetStatus.CONFIRMED),
                     new Row(DOC_579, "579.pdf", FacetKind.MODEL, "579", List.of(), FacetStatus.CONFIRMED),
                     new Row(OTHER, "other.pdf", null, null, List.of(), null)));
+        }
+    }
+
+    private static final class Terms extends SearchGlossary {
+
+        int reads;
+
+        Terms() {
+            super(null);
+        }
+
+        @Override
+        List<Glossary.Term> terms(Collection<UUID> projects) {
+            reads++;
+            return List.of(new Glossary.Term("DPF", List.of("Diesel Particulate Filter")));
         }
     }
 

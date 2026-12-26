@@ -1,5 +1,8 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.search.Glossary;
+import net.peaxy.gata.core.search.QueryCodes;
+import net.peaxy.gata.core.search.Ranked;
 import net.peaxy.gata.core.search.Rrf;
 import net.peaxy.gata.core.search.SearchMode;
 import net.peaxy.gata.core.util.Hashes;
@@ -56,6 +59,10 @@ import java.util.UUID;
  * within the documents that cover it, with the same vectors and holdout. Each question reports what was
  * recognized, so a wrong facet is seen where it does harm.
  * <p>
+ * <b>Glossary and duplicates.</b> With the glossary, a question that uses an abbreviation of the projects is
+ * searched once more by keyword; each question reports the terms found. With duplicates merged, a result
+ * answers when one of its copies does, since a search lists them all.
+ * <p>
  * <b>Reranking.</b> At a depth above 0, that many of a setting's first candidates are put in the
  * reranker's order ({@link EvaluationReranking}). Ranks and miss reasons are those of the new order.
  * Baselines have neither facets nor reranking.
@@ -91,35 +98,44 @@ public class EvaluationService {
     /**
      * One point of the grid.
      *
-     * @param name           "HYBRID w0.9 q10 f1 rr20", "VECTOR w0", "KEYWORD", "SIMPLE VECTOR": the key of
-     *                       the report's maps. Facets and reranking are named only when used
+     * @param name           "HYBRID w0.9 q10 f1 gl md rr20", "VECTOR w0", "KEYWORD", "SIMPLE VECTOR": the key
+     *                       of the report's maps. Facets (f), glossary (gl), merged duplicates (md) and
+     *                       reranking (rr) are named only when used
      * @param questionWeight 0 when questions are not searched
      * @param maxQuestions   questions per chunk searched; 0 when questions are not searched
      * @param baseline       the baseline searched; null for the live index
      * @param facetWeight    0 when facets are not used
      * @param rerankDepth    candidates the reranker orders; 0 for the fused order
+     * @param glossary       whether keyword search matches abbreviations and their long forms as one
+     * @param mergeDuplicates whether passages with the same text are shown once
      */
     public record Setting(String name, SearchMode mode, double questionWeight, int maxQuestions,
-                          @Nullable BaselineLevel baseline, double facetWeight, int rerankDepth) {
+                          @Nullable BaselineLevel baseline, double facetWeight, int rerankDepth,
+                          boolean glossary, boolean mergeDuplicates) {
 
         static Setting of(SearchMode mode, double weight, int count) {
             if (mode == SearchMode.KEYWORD) {
-                return new Setting("KEYWORD", mode, 0, 0, null, 0, 0);
+                return new Setting("KEYWORD", mode, 0, 0, null, 0, 0, false, false);
             }
             if (weight == 0) {
-                return new Setting(mode + " w0", mode, 0, 0, null, 0, 0);
+                return new Setting(mode + " w0", mode, 0, 0, null, 0, 0, false, false);
             }
-            return new Setting(mode + " w" + plain(weight) + " q" + count, mode, weight, count, null, 0, 0);
+            return new Setting(mode + " w" + plain(weight) + " q" + count, mode, weight, count, null, 0, 0, false, false);
         }
 
-        /** The setting with facets at this weight and the reranker at this depth; 0 leaves either out. */
-        Setting with(double facets, int depth) {
-            return new Setting(name + (facets == 0 ? "" : " f" + plain(facets)) + (depth == 0 ? "" : " rr" + depth), mode,
-                    questionWeight, maxQuestions, baseline, facets, depth);
+        /**
+         * The setting with facets at this weight, the glossary, duplicates merged and the reranker at this
+         * depth; 0 and false leave a part out. VECTOR has no keywords, so no glossary either.
+         */
+        Setting with(double facets, boolean terms, boolean merge, int depth) {
+            boolean gl = terms && mode != SearchMode.VECTOR;
+            return new Setting(name + (facets == 0 ? "" : " f" + plain(facets)) + (gl ? " gl" : "") + (merge ? " md" : "")
+                    + (depth == 0 ? "" : " rr" + depth), mode, questionWeight, maxQuestions, baseline, facets, depth, gl,
+                    merge);
         }
 
         static Setting of(BaselineLevel baseline, SearchMode mode) {
-            return new Setting(baseline + " " + mode, mode, 0, 0, baseline, 0, 0);
+            return new Setting(baseline + " " + mode, mode, 0, 0, baseline, 0, 0, false, false);
         }
 
         boolean searchesQuestions() {
@@ -141,7 +157,8 @@ public class EvaluationService {
                           List<Integer> maxQuestions, @Nullable SpaceInfo space, List<ProjectInstruction> instructions,
                           List<String> chunkerVersions, boolean excludeOwnQuestion,
                           Map<BaselineLevel, List<BaselineSearch.Gap>> baselineGaps, List<Double> facetWeights,
-                          List<Integer> rerankDepths, EvaluationReranking.@Nullable Use reranker) {
+                          List<Integer> rerankDepths, EvaluationReranking.@Nullable Use reranker, List<Boolean> glossary,
+                          List<Boolean> mergeDuplicates) {
     }
 
     public record SettingSummary(Setting setting, ModeSummary scores) {
@@ -181,12 +198,14 @@ public class EvaluationService {
      * @param missReason     per setting name, why the question is not answered in the first results
      * @param facets         the equipment the question names and the documents searched for it; null when no
      *                       setting uses facets
+     * @param terms          the abbreviations of the question that were matched in both forms; null when no
+     *                       setting uses the glossary
      */
     public record QuestionReport(String id, String question, @Nullable String group,
                                  Map<String, Integer> firstRelevant, Map<String, Integer> comparableRank,
                                  Map<String, List<ShownHit>> top, Map<String, Integer> candidateRank,
                                  Map<String, Integer> documentRank, Map<String, MissReason> missReason,
-                                 SearchFacets.@Nullable Scope facets) {
+                                 SearchFacets.@Nullable Scope facets, @Nullable List<Glossary.Match> terms) {
     }
 
     /**
@@ -254,7 +273,9 @@ public class EvaluationService {
         List<Integer> counts = counts(set.maxQuestions());
         List<Double> facetWeights = facetWeights(set.facetWeights());
         List<Integer> depths = rerankDepths(set.rerankDepths());
-        List<Setting> live = settings(modes, weights, counts, facetWeights, depths);
+        List<Boolean> glossary = switches("glossary", set.glossary());
+        List<Boolean> merging = switches("mergeDuplicates", set.mergeDuplicates());
+        List<Setting> live = settings(modes, weights, counts, facetWeights, glossary, merging, depths);
         List<BaselineLevel> levels = levels(set.baselines());
         List<Setting> settings = new ArrayList<>(baselineSettings(levels, modes));
         settings.addAll(live);
@@ -278,6 +299,9 @@ public class EvaluationService {
         EvaluationReranking reranking = largestDepth > 0
                 ? EvaluationReranking.start(search.reranker(), known, largestDepth) : null;
 
+        boolean useTerms = live.stream().anyMatch(Setting::glossary);
+        List<Glossary.Term> terms = useTerms ? search.terms(base.projectIds()) : List.of();
+
         Map<String, List<Integer>> ranks = new LinkedHashMap<>();
         Map<String, List<Integer>> comparableRanks = new LinkedHashMap<>();
         settings.forEach(s -> {
@@ -296,7 +320,13 @@ public class EvaluationService {
             SearchFacets.Scope scope = useFacets ? known.scope(text) : null;
             SearchService.Retrievals within = scope == null || scope.isEmpty() ? null
                     : search.retrieveWithin(text, base.projectIds(), retrieveMode, candidates, questionCounts,
-                    holdout ? holdout(text) : null, retrievals.query(), scope.documents());
+                    holdout ? holdout(text) : null, retrievals.query(), scope.documents(), List.of());
+            List<Glossary.Match> matches = useTerms ? SearchService.matches(text, terms) : null;
+            // Null where the glossary changes nothing, so those settings rank the lists they share.
+            List<Ranked> byTerm = matches == null || matches.isEmpty() ? null
+                    : search.keyword(text, QueryCodes.of(text), base.projectIds(), null, candidates, terms);
+            List<Ranked> byTermWithin = byTerm == null || within == null ? null
+                    : search.keyword(text, QueryCodes.of(text), base.projectIds(), scope.documents(), candidates, terms);
             Map<BaselineLevel, SearchService.Retrieval> baselines = new EnumMap<>(BaselineLevel.class);
             for (BaselineLevel level : levels) {
                 baselines.put(level, search.retrieveBaseline(text, base.projectIds(), retrieveMode, candidates, level,
@@ -311,6 +341,10 @@ public class EvaluationService {
                         : baselines.get(s.baseline());
                 SearchService.Retrieval scoped = within == null || s.facetWeight() == 0 ? null
                         : within.forMax(s.maxQuestions());
+                if (s.glossary() && byTerm != null) {
+                    retrieval = retrieval.withKeyword(byTerm);
+                    scoped = scoped == null ? null : scoped.withKeyword(byTermWithin);
+                }
                 // Every candidate, not k: the first k are what a search returns, the rest tell a
                 // ranking miss from a passage that no list found.
                 List<Rrf.Fused> pool = SearchService.rank(s.mode(), retrieval, scoped, Integer.MAX_VALUE, search.rrfK(),
@@ -324,6 +358,10 @@ public class EvaluationService {
             if (!baselineIds.isEmpty()) {
                 details.putAll(search.baselineDetails(baselineIds));
             }
+            Map<Setting, Map<UUID, List<Rrf.Fused>>> copies = new HashMap<>();
+            pools.replaceAll((s, pool) -> s.mergeDuplicates() ? SearchService.merge(pool, details,
+                    s.facetWeight() == 0 ? Set.of() : scope.documents(), copies.computeIfAbsent(s, x -> new HashMap<>()))
+                    : pool);
             if (reranking != null) {
                 rerank(text, pools, details, reranking);
             }
@@ -340,44 +378,54 @@ public class EvaluationService {
             Expect document = documentOnly(q.expect());
             for (Setting s : settings) {
                 List<Rrf.Fused> pool = pools.get(s);
-                List<ChunkDetail> all = pool.stream().map(f -> details.get(f.chunkId())).filter(Objects::nonNull).toList();
-                int candidateRank = Relevance.firstRelevant(all, q.expect());
-                Integer documentRank = document == null ? null : Relevance.firstRelevant(all, document);
+                Map<UUID, List<Rrf.Fused>> others = copies.getOrDefault(s, Map.of());
+                List<List<ChunkDetail>> all = pool.stream().filter(f -> details.containsKey(f.chunkId()))
+                        .map(f -> withCopies(f, others, details)).toList();
+                int candidateRank = Relevance.firstRelevantOf(all, q.expect());
+                Integer documentRank = document == null ? null : Relevance.firstRelevantOf(all, document);
                 candidateRanks.put(s.name(), candidateRank);
                 if (documentRank != null) {
                     documentRanks.put(s.name(), documentRank);
                 }
                 reasons.put(s.name(), MissReason.of(candidateRank, documentRank));
                 List<Rrf.Fused> list = pool.stream().limit(k).filter(f -> details.containsKey(f.chunkId())).toList();
-                List<ChunkDetail> chunks = list.stream().map(f -> details.get(f.chunkId())).toList();
-                int rank = Relevance.firstRelevant(chunks, q.expect());
+                List<List<ChunkDetail>> chunks = list.stream().map(f -> withCopies(f, others, details)).toList();
+                int rank = Relevance.firstRelevantOf(chunks, q.expect());
                 first.put(s.name(), rank);
                 ranks.get(s.name()).add(rank);
                 if (common != null) {
-                    int commonRank = Relevance.firstRelevant(chunks, common);
+                    int commonRank = Relevance.firstRelevantOf(chunks, common);
                     firstComparable.put(s.name(), commonRank);
                     comparableRanks.get(s.name()).add(commonRank);
                 }
                 List<ShownHit> shown = new ArrayList<>();
                 for (int i = 0; i < Math.min(TOP_SHOWN, chunks.size()); i++) {
-                    ChunkDetail d = chunks.get(i);
+                    ChunkDetail d = chunks.get(i).getFirst();
                     String question = SearchService.byQuestion(list.get(i)) ? matched.get(s).get(d.chunkId()) : null;
                     shown.add(new ShownHit(i + 1, d.document(), d.pageLabels(), d.sectionPath(), d.kind(),
-                            Relevance.relevant(d, q.expect()), question));
+                            chunks.get(i).stream().anyMatch(c -> Relevance.relevant(c, q.expect())), question));
                 }
                 top.put(s.name(), shown);
             }
             reports.add(new QuestionReport(q.id(), q.question(), q.group(), first, firstComparable, top,
-                    candidateRanks, documentRanks, reasons, scope));
+                    candidateRanks, documentRanks, reasons, scope, matches));
         }
         SearchService.Retrieval lastBase = last == null ? null : last.base();
         Context context = new Context(base.projectIds(), k, search.rrfK(), weights, counts,
                 lastBase == null || lastBase.space() == null ? null : SpaceInfo.of(lastBase.space()),
                 lastBase == null ? List.of() : lastBase.instructions(), repository.chunkerVersions(base.projectIds()),
-                holdout, gaps, facetWeights, depths, reranking == null ? null : reranking.use());
+                holdout, gaps, facetWeights, depths, reranking == null ? null : reranking.use(), glossary, merging);
         return new EvaluationReport(context, summarize(live, ranks, k), groups(questions, live, ranks, k), reports,
                 (System.nanoTime() - start) / 1_000_000, comparable, notComparable,
                 levels.isEmpty() ? List.of() : summarize(settings, comparableRanks, k), misses(settings, reports));
+    }
+
+    /** The result as shown first, then its copies. */
+    private static List<ChunkDetail> withCopies(Rrf.Fused result, Map<UUID, List<Rrf.Fused>> copies,
+                                                Map<UUID, ChunkDetail> details) {
+        List<ChunkDetail> all = new ArrayList<>(List.of(details.get(result.chunkId())));
+        copies.getOrDefault(result.chunkId(), List.of()).forEach(c -> all.add(details.get(c.chunkId())));
+        return all;
     }
 
     /**
@@ -502,16 +550,19 @@ public class EvaluationService {
     /**
      * The grid, in the order of the set's modes, then weights, then counts. KEYWORD appears once;
      * a weight of 0 once per mode, since it searches no questions and no count changes it. Each of these
-     * is followed by itself at the other facet weights, and at every rerank depth.
+     * comes at every facet weight, with and without the glossary and merged duplicates as asked, and at every
+     * rerank depth.
      */
     static List<Setting> settings(List<SearchMode> modes, List<Double> weights, List<Integer> counts,
-                                  List<Double> facetWeights, List<Integer> rerankDepths) {
+                                  List<Double> facetWeights, List<Boolean> glossary, List<Boolean> merging,
+                                  List<Integer> rerankDepths) {
         Set<Setting> settings = new LinkedHashSet<>();
         for (SearchMode mode : modes) {
             for (double w : weights) {
                 for (int n : counts) {
                     Setting setting = Setting.of(mode, w, n);
-                    facetWeights.forEach(f -> rerankDepths.forEach(d -> settings.add(setting.with(f, d))));
+                    facetWeights.forEach(f -> glossary.forEach(g -> merging.forEach(m ->
+                            rerankDepths.forEach(d -> settings.add(setting.with(f, g, m, d))))));
                 }
             }
         }
@@ -586,6 +637,17 @@ public class EvaluationService {
             throw new SearchException.Invalid("At most " + MAX_FACET_WEIGHTS + " facetWeights per evaluation");
         }
         return List.copyOf(weights);
+    }
+
+    /** The set's values of a switch, duplicates dropped; off alone when none are given. */
+    static List<Boolean> switches(String name, @Nullable List<Boolean> given) {
+        if (given == null || given.isEmpty()) {
+            return List.of(false);
+        }
+        if (given.stream().anyMatch(Objects::isNull)) {
+            throw new SearchException.Invalid(name + " must not contain an empty value");
+        }
+        return List.copyOf(new LinkedHashSet<>(given));
     }
 
     /** The set's rerank depths, each 0 to 200, duplicates dropped; 0 alone when none are given. */

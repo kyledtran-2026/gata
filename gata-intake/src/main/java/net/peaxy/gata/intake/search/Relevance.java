@@ -50,6 +50,16 @@ final class Relevance {
         return 0;
     }
 
+    /** As {@link #firstRelevant}, for results that stand for several copies: one that answers is enough. */
+    static int firstRelevantOf(List<List<ChunkDetail>> ranked, Expect expect) {
+        for (int i = 0; i < ranked.size(); i++) {
+            if (ranked.get(i).stream().anyMatch(c -> relevant(c, expect))) {
+                return i + 1;
+            }
+        }
+        return 0;
+    }
+
     /** The cutoffs reported: 1, 3, 5, 10 and k, those not above k. */
     static List<Integer> cutoffs(int k) {
         List<Integer> cutoffs = new ArrayList<>();

@@ -19,6 +19,8 @@ import java.util.UUID;
  * baselines: [SIMPLE, STRUCTURE]     # default none; see below
  * facetWeights: [0, 0.5, 1]          # default 0; see below
  * rerankDepths: [0, 20, 50]          # default 0, the fused order; see below
+ * glossary: [false, true]            # default false; see below
+ * mergeDuplicates: [false, true]     # default false; see below
  * questions:
  *   - id: torque-1
  *     group: pdf                 # optional: scores are also reported per group
@@ -54,24 +56,28 @@ import java.util.UUID;
  * sections, and a question that can only be graded by them is left out of it. A stored evaluation set
  * never uses it either: baselines are not released.
  * <p>
- * {@code facetWeights} and {@code rerankDepths} join the grid for the live index: each other setting is
- * scored with the documents a question names searched a second time at that weight, and with that many
- * of its first candidates reordered by the reranker. Absent means 0 and not what searches are
+ * {@code facetWeights}, {@code rerankDepths}, {@code glossary} and {@code mergeDuplicates} join the grid for
+ * the live index: each other setting is scored with the documents a question names searched a second time
+ * at that weight, with that many of its first candidates reordered by the reranker, with abbreviations and
+ * their long forms matched as one, and with passages of the same text shown once. A merged passage answers a
+ * question when one of its copies does. Absent means off and not what searches are
  * configured with, so reports stay comparable when a default changes, and a project's stored set is
- * scored the way GATA-CHAT retrieves: without either.
+ * scored the way GATA-CHAT retrieves: without them.
  */
 public record EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
                             @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
                             @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion,
                             @Nullable List<BaselineLevel> baselines, @Nullable List<Double> facetWeights,
-                            @Nullable List<Integer> rerankDepths) {
+                            @Nullable List<Integer> rerankDepths, @Nullable List<Boolean> glossary,
+                            @Nullable List<Boolean> mergeDuplicates) {
 
-    /** A set without facets and reranking. */
+    /** A set without facets, reranking, glossary and merging. */
     public EvaluationSet(@Nullable List<UUID> projects, @Nullable Integer k, @Nullable List<SearchMode> modes,
                          @Nullable List<Double> questionWeights, @Nullable List<Integer> maxQuestions,
                          @Nullable List<Question> questions, @Nullable Boolean excludeOwnQuestion,
                          @Nullable List<BaselineLevel> baselines) {
-        this(projects, k, modes, questionWeights, maxQuestions, questions, excludeOwnQuestion, baselines, null, null);
+        this(projects, k, modes, questionWeights, maxQuestions, questions, excludeOwnQuestion, baselines, null, null,
+                null, null);
     }
 
     /** A set without the holdout and baselines, as the release's stored set and most hand-written sets are. */

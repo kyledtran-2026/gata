@@ -38,15 +38,20 @@ public class SearchController {
      *                       carrying that many per chunk would find; default all
      * @param corpus         the index to search; default ENRICHED, the live one. SIMPLE and STRUCTURE are
      *                       the project's baselines, which have no questions, so the two settings above do
-     *                       not apply to them, nor do the two below
+     *                       not apply to them, nor do the four below
      * @param facetWeight    weight of the lists read within the documents the query names, 0 to 2; 0 uses
      *                       no facets. Default gata.search.facet-weight
      * @param rerank         whether the reranker orders the first candidates; default whether one is
      *                       configured. Asking for one that is not is an error
+     * @param glossary       whether keyword search matches an abbreviation and its long form as one; default
+     *                       gata.search.glossary
+     * @param mergeDuplicates whether passages with the same text are shown once; default
+     *                       gata.search.merge-duplicates
      */
     public record SearchRequest(@Nullable String query, @Nullable List<UUID> projectIds, @Nullable SearchMode mode,
                                 @Nullable Integer k, @Nullable Double questionWeight, @Nullable Integer maxQuestions,
-                                @Nullable Corpus corpus, @Nullable Double facetWeight, @Nullable Boolean rerank) {
+                                @Nullable Corpus corpus, @Nullable Double facetWeight, @Nullable Boolean rerank,
+                                @Nullable Boolean glossary, @Nullable Boolean mergeDuplicates) {
     }
 
     private final SearchService search;
@@ -64,7 +69,8 @@ public class SearchController {
     public SearchResult search(@RequestBody SearchRequest request) {
         access.requireProjects(request.projectIds() == null ? List.of() : request.projectIds(), Level.READ);
         return search.search(search.query(request.query(), request.projectIds(), request.mode(), request.k(),
-                request.questionWeight(), request.maxQuestions(), request.facetWeight(), request.rerank()), request.corpus());
+                request.questionWeight(), request.maxQuestions(), new SearchService.Options(request.facetWeight(), request.rerank(),
+                request.glossary(), request.mergeDuplicates())), request.corpus());
     }
 
     /**

@@ -41,7 +41,7 @@ class EvaluationMissesTest {
 
     private final Live live = new Live();
     private final EvaluationService evaluation = new EvaluationService(new SearchService(live, null, new Spaces(),
-            new Embeddings(), null, new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0), null, null), live);
+            new Embeddings(), null, new Instructions(), new SearchProperties(100, "off", 60, 10, 100, 3, 0.9, 5, 0, false, false), null, null, null), live);
 
     @Test
     void candidatesBeyondKTellARankingMissFromAPassageMiss() {

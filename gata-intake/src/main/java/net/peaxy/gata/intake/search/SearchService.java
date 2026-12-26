@@ -49,6 +49,12 @@ import java.util.UUID;
  * ({@link SearchFacets}), and those lists are fused with weight {@code facetWeight}. Weight 0, or a query
  * that names none, gives exactly the search without facets.
  * <p>
+ * <b>Glossary.</b> Keyword search can match an abbreviation the documents define and its long form as one
+ * ({@link SearchGlossary}).
+ * <p>
+ * <b>Duplicates.</b> Passages with the same text can be shown once ({@link Duplicates}), before reranking and
+ * the cut to the result size. A copy from the documents the query names is shown rather than another.
+ * <p>
  * <b>Reranking.</b> With a reranker, the first fused candidates are reordered by how well each passage
  * answers the query ({@link RerankService}). When it does not answer, the result keeps the fused order
  * and says so.
@@ -59,7 +65,7 @@ import java.util.UUID;
  * <p>
  * <b>Corpus.</b> A search that names a baseline ({@link Corpus}) reads that index instead, through
  * {@link BaselineSearch}: the same query vectors and the same ranking, without
- * questions, images, facets and reranking.
+ * questions, images, facets, glossary, merging and reranking.
  */
 @Service
 public class SearchService {
@@ -74,14 +80,24 @@ public class SearchService {
      * @param maxQuestions   only questions numbered up to this are searched (1–20)
      * @param facetWeight    weight of the lists within the documents the query names; 0 uses no facets
      * @param rerank         whether the reranker orders the first candidates
+     * @param glossary       whether keyword search matches abbreviations and their long forms as one
+     * @param mergeDuplicates whether passages with the same text are shown once
      */
     public record Query(String text, List<UUID> projectIds, SearchMode mode, int limit, double questionWeight,
-                        int maxQuestions, double facetWeight, boolean rerank) {
+                        int maxQuestions, double facetWeight, boolean rerank, boolean glossary,
+                        boolean mergeDuplicates) {
 
-        /** A search without facets and reranking. */
+        /** A search with none of {@link Options}. */
         Query(String text, List<UUID> projectIds, SearchMode mode, int limit, double questionWeight, int maxQuestions) {
-            this(text, projectIds, mode, limit, questionWeight, maxQuestions, 0, false);
+            this(text, projectIds, mode, limit, questionWeight, maxQuestions, 0, false, false, false);
         }
+    }
+
+    /** What a request says about the parts of a search that can be switched; null takes the configured value. */
+    public record Options(@Nullable Double facetWeight, @Nullable Boolean rerank, @Nullable Boolean glossary,
+                          @Nullable Boolean mergeDuplicates) {
+
+        public static final Options OFF = new Options(0.0, false, false, false);
     }
 
     public record SpaceInfo(short id, String name, String fingerprint) {
@@ -102,11 +118,13 @@ public class SearchService {
      * @param facets         the equipment the query names and the documents searched for it; empty at weight 0
      * @param reranked       whether the reranker ordered the hits; false when it was not asked or did not
      *                       answer
+     * @param terms          the abbreviations of the query that keyword search matched in both forms
      */
     public record SearchResult(String query, SearchMode mode, int limit, double questionWeight, int maxQuestions,
                                @Nullable SpaceInfo space, List<ProjectInstruction> instructions, List<String> codes,
                                List<SearchHit> hits, long tookMs, Corpus corpus, List<BaselineSearch.Gap> baselineGaps,
-                               double facetWeight, SearchFacets.Scope facets, boolean reranked) {
+                               double facetWeight, SearchFacets.Scope facets, boolean reranked,
+                               List<Glossary.Match> terms) {
     }
 
     /** The candidate lists of one query; a list is empty when its retrieval did not run. */
@@ -115,6 +133,10 @@ public class SearchService {
 
         Retrieval withQuestions(List<QuestionHit> list) {
             return new Retrieval(space, instructions, codes, content, list, keyword);
+        }
+
+        Retrieval withKeyword(List<Ranked> list) {
+            return new Retrieval(space, instructions, codes, content, questions, list);
         }
 
         Ranking.Lists lists() {
@@ -167,11 +189,12 @@ public class SearchService {
     private final SearchProperties props;
     private final SearchFacets facets;
     private final RerankService reranker;
+    private final SearchGlossary glossary;
 
     public SearchService(ChunkSearchRepository repository, BaselineSearch baselines, EmbeddingSpaceService spaces,
                          EmbeddingService embeddings, EmbeddingProperties embeddingProps,
                          ProjectQueryInstructionRepository instructions, SearchProperties props, SearchFacets facets,
-                         RerankService reranker) {
+                         RerankService reranker, SearchGlossary glossary) {
         this.repository = repository;
         this.baselines = baselines;
         this.spaces = spaces;
@@ -181,6 +204,7 @@ public class SearchService {
         this.props = props;
         this.facets = facets;
         this.reranker = reranker;
+        this.glossary = glossary;
     }
 
     /** Rejects a question weight outside 0 to 1 (NaN included); shared with the evaluation grid. */
@@ -207,10 +231,10 @@ public class SearchService {
         return weight;
     }
 
-    /** As the method below, without facets and reranking: an evaluation sets both itself. */
+    /** As the method below, with none of the options: an evaluation sets them itself. */
     public Query query(@Nullable String text, @Nullable List<UUID> projectIds, @Nullable SearchMode mode,
                        @Nullable Integer limit, @Nullable Double questionWeight, @Nullable Integer maxQuestions) {
-        return query(text, projectIds, mode, limit, questionWeight, maxQuestions, 0.0, false);
+        return query(text, projectIds, mode, limit, questionWeight, maxQuestions, Options.OFF);
     }
 
     /**
@@ -220,7 +244,7 @@ public class SearchService {
      */
     public Query query(@Nullable String text, @Nullable List<UUID> projectIds, @Nullable SearchMode mode,
                        @Nullable Integer limit, @Nullable Double questionWeight, @Nullable Integer maxQuestions,
-                       @Nullable Double facetWeight, @Nullable Boolean rerank) {
+                       Options options) {
         if (text == null || text.isBlank()) {
             throw new SearchException.Invalid("query is required");
         }
@@ -239,12 +263,14 @@ public class SearchService {
         }
         double weight = checkQuestionWeight(questionWeight == null ? props.questionWeight() : questionWeight);
         int max = checkMaxQuestions(maxQuestions == null ? MAX_QUESTIONS : maxQuestions);
-        double facet = checkFacetWeight(facetWeight == null ? props.facetWeight() : facetWeight);
-        if (Boolean.TRUE.equals(rerank)) {
+        double facet = checkFacetWeight(options.facetWeight() == null ? props.facetWeight() : options.facetWeight());
+        if (Boolean.TRUE.equals(options.rerank())) {
             requireReranker();
         }
         return new Query(text.strip(), projects, mode == null ? SearchMode.HYBRID : mode, k, weight, max, facet,
-                rerank == null ? reranker.enabled() : rerank);
+                options.rerank() == null ? reranker.enabled() : options.rerank(),
+                options.glossary() == null ? props.glossary() : options.glossary(),
+                options.mergeDuplicates() == null ? props.mergeDuplicates() : options.mergeDuplicates());
     }
 
     /** Searches the live index. */
@@ -259,14 +285,22 @@ public class SearchService {
                 : query.limit() * props.candidates();
         candidates = query.rerank() ? Math.max(candidates, reranker.candidates()) : candidates;
         Set<Integer> counts = query.questionWeight() > 0 ? Set.of(query.maxQuestions()) : Set.of();
-        Retrievals retrievals = retrieveAll(query.text(), query.projectIds(), query.mode(), candidates, counts);
+        List<Glossary.Term> terms = query.glossary() && query.mode() != SearchMode.VECTOR
+                ? glossary.terms(query.projectIds()) : List.of();
+        Retrievals retrievals = retrieveAll(query.text(), query.projectIds(), query.mode(), candidates, counts, null,
+                terms);
         Retrieval retrieval = retrievals.forMax(query.maxQuestions());
         Retrieval scoped = scope.isEmpty() ? null : retrieveWithin(query.text(), query.projectIds(), query.mode(),
-                candidates, counts, null, retrievals.query(), scope.documents()).forMax(query.maxQuestions());
+                candidates, counts, null, retrievals.query(), scope.documents(), terms).forMax(query.maxQuestions());
 
-        List<Rrf.Fused> fused = rank(query.mode(), retrieval, scoped, depth, props.rrfK(), query.questionWeight(),
+        // Copies are only known with the text, so merging reads every candidate and fills freed places from them.
+        List<Rrf.Fused> candidateList = rank(query.mode(), retrieval, scoped,
+                query.mergeDuplicates() ? Integer.MAX_VALUE : depth, props.rrfK(), query.questionWeight(),
                 query.facetWeight());
-        Map<UUID, ChunkDetail> details = repository.details(fused.stream().map(Rrf.Fused::chunkId).toList());
+        Map<UUID, ChunkDetail> details = repository.details(candidateList.stream().map(Rrf.Fused::chunkId).toList());
+        Map<UUID, List<Rrf.Fused>> copies = new HashMap<>();
+        List<Rrf.Fused> fused = query.mergeDuplicates()
+                ? merge(candidateList, details, scope.documents(), copies).stream().limit(depth).toList() : candidateList;
         Optional<List<Reranked<Rrf.Fused>>> reranked = query.rerank()
                 ? rerank(query.text(), fused, details, known) : Optional.empty();
         List<Reranked<Rrf.Fused>> ranked = reranked.orElseGet(() -> unranked(fused)).stream()
@@ -275,9 +309,34 @@ public class SearchService {
                 .filter(details::containsKey).toList());
         return new SearchResult(query.text(), query.mode(), query.limit(), query.questionWeight(), query.maxQuestions(),
                 retrieval.space() == null ? null : SpaceInfo.of(retrieval.space()), retrieval.instructions(),
-                retrieval.codes(), rerankedHits(ranked, details, matchedQuestions(retrieval, scoped), images),
+                retrieval.codes(), rerankedHits(ranked, details, matchedQuestions(retrieval, scoped), images, copies),
                 (System.nanoTime() - start) / 1_000_000, Corpus.ENRICHED, List.of(), query.facetWeight(), scope,
-                reranked.isPresent());
+                reranked.isPresent(), matches(query.text(), terms));
+    }
+
+    /**
+     * The candidates with each text once.
+     *
+     * @param scope  the documents the query names, whose copy is shown rather than another
+     * @param copies receives, by the id of the copy shown, the others
+     */
+    static List<Rrf.Fused> merge(List<Rrf.Fused> ranked, Map<UUID, ChunkDetail> details, Set<UUID> scope,
+                                 Map<UUID, List<Rrf.Fused>> copies) {
+        List<Rrf.Fused> present = ranked.stream().filter(f -> details.containsKey(f.chunkId())).toList();
+        List<Rrf.Fused> merged = new ArrayList<>();
+        for (Duplicates.Merged<Rrf.Fused> m : Duplicates.merge(present, f -> details.get(f.chunkId()).text(),
+                f -> scope.contains(details.get(f.chunkId()).documentId()))) {
+            merged.add(m.item());
+            if (!m.others().isEmpty()) {
+                copies.put(m.item().chunkId(), m.others());
+            }
+        }
+        return merged;
+    }
+
+    /** The terms keyword search finds in the query. */
+    static List<Glossary.Match> matches(String text, List<Glossary.Term> terms) {
+        return Glossary.expand(KeywordSearch.of(text).words(), terms).matches();
     }
 
     /** The candidates in the reranker's order; empty when it gives no scores. */
@@ -326,7 +385,7 @@ public class SearchService {
         return new SearchResult(query.text(), query.mode(), query.limit(), 0, 0,
                 space == null ? null : SpaceInfo.of(space), retrieval.instructions(), retrieval.codes(),
                 hits(ranked, details, Map.of(), Map.of()), (System.nanoTime() - start) / 1_000_000, corpus, gaps, 0,
-                SearchFacets.Scope.NONE, false);
+                SearchFacets.Scope.NONE, false, List.of());
     }
 
     /**
@@ -356,15 +415,22 @@ public class SearchService {
      */
     Retrievals retrieveAll(String text, List<UUID> projects, SearchMode mode, int candidates,
                            Collection<Integer> questionCounts, @Nullable String excludeSha256) {
+        return retrieveAll(text, projects, mode, candidates, questionCounts, excludeSha256, List.of());
+    }
+
+    /** As the method above, with the abbreviations of {@code terms} matched in both forms by keyword search. */
+    Retrievals retrieveAll(String text, List<UUID> projects, SearchMode mode, int candidates,
+                           Collection<Integer> questionCounts, @Nullable String excludeSha256,
+                           List<Glossary.Term> terms) {
         List<String> codes = QueryCodes.of(text);
         if (mode == SearchMode.KEYWORD) {
             return new Retrievals(new Retrieval(null, List.of(), codes, List.of(), List.of(),
-                    repository.keyword(text, codes, projects, candidates)), Map.of());
+                    keyword(text, codes, projects, null, candidates, terms)), Map.of());
         }
         // Checked before any query, so a search that cannot embed fails without work.
         EmbeddingSpace space = servedActiveSpace();
         List<Ranked> keyword = mode == SearchMode.VECTOR ? List.of()
-                : repository.keyword(text, codes, projects, candidates);
+                : keyword(text, codes, projects, null, candidates, terms);
         QueryVectors query = embed(space, text, projects);
         int questionRows = candidates * props.questionOverfetch();
         Set<Integer> counts = new TreeSet<>(questionCounts);
@@ -394,10 +460,10 @@ public class SearchService {
      */
     Retrievals retrieveWithin(String text, List<UUID> projects, SearchMode mode, int candidates,
                               Collection<Integer> questionCounts, @Nullable String excludeSha256,
-                              @Nullable QueryVectors query, Set<UUID> documents) {
+                              @Nullable QueryVectors query, Set<UUID> documents, List<Glossary.Term> terms) {
         List<String> codes = QueryCodes.of(text);
         List<Ranked> keyword = mode == SearchMode.VECTOR ? List.of()
-                : repository.keywordWithin(text, codes, projects, documents, candidates);
+                : keyword(text, codes, projects, documents, candidates, terms);
         List<Ranked> content = new ArrayList<>();
         Map<Integer, List<QuestionHit>> questions = new LinkedHashMap<>();
         if (query != null) {
@@ -414,6 +480,21 @@ public class SearchService {
         return new Retrievals(new Retrieval(query == null ? null : query.space(), List.of(), codes,
                 Ranking.closest(content, Ranked::chunkId, Ranked::score, candidates), List.of(), keyword),
                 questions, query);
+    }
+
+    /** Keyword search over all documents, or within some; with terms, abbreviations match in both forms. */
+    List<Ranked> keyword(String text, List<String> codes, List<UUID> projects, @Nullable Set<UUID> documents,
+                         int candidates, List<Glossary.Term> terms) {
+        if (!terms.isEmpty()) {
+            return repository.keywordWithTerms(text, codes, projects, documents, candidates, terms);
+        }
+        return documents == null ? repository.keyword(text, codes, projects, candidates)
+                : repository.keywordWithin(text, codes, projects, documents, candidates);
+    }
+
+    /** The projects' abbreviations; an evaluation reads them once. */
+    List<Glossary.Term> terms(List<UUID> projects) {
+        return glossary.terms(projects);
     }
 
     RerankService reranker() {
@@ -528,11 +609,12 @@ public class SearchService {
      */
     static List<SearchHit> hits(List<Rrf.Fused> ranked, Map<UUID, ChunkDetail> details, Map<UUID, String> matched,
                                 Map<UUID, List<ChunkImage>> images) {
-        return rerankedHits(unranked(ranked), details, matched, images);
+        return rerankedHits(unranked(ranked), details, matched, images, Map.of());
     }
 
     static List<SearchHit> rerankedHits(List<Reranked<Rrf.Fused>> ranked, Map<UUID, ChunkDetail> details,
-                                        Map<UUID, String> matched, Map<UUID, List<ChunkImage>> images) {
+                                        Map<UUID, String> matched, Map<UUID, List<ChunkImage>> images,
+                                        Map<UUID, List<Rrf.Fused>> copies) {
         List<SearchHit> hits = new ArrayList<>(ranked.size());
         for (Reranked<Rrf.Fused> r : ranked) {
             Rrf.Fused f = r.item();
@@ -543,9 +625,14 @@ public class SearchService {
             hits.add(new SearchHit(hits.size() + 1, r.fusedRank(), r.score(), f.score(), f.contentRank(),
                     f.questionRank(), f.keywordRank(), f.scoped(), byQuestion(f) ? matched.get(f.chunkId()) : null,
                     d.chunkId(), d.documentId(), d.document(), d.projectId(), d.ordinal(), d.kind(), d.sectionPath(),
-                    d.pageLabels(), d.header(), d.text(), images.getOrDefault(d.chunkId(), List.of())));
+                    d.pageLabels(), d.header(), d.text(), images.getOrDefault(d.chunkId(), List.of()),
+                    copies.getOrDefault(d.chunkId(), List.of()).stream().map(c -> copy(details.get(c.chunkId()))).toList()));
         }
         return hits;
+    }
+
+    private static SearchHit.Copy copy(ChunkDetail c) {
+        return new SearchHit.Copy(c.chunkId(), c.documentId(), c.document(), c.sectionPath(), c.pageLabels());
     }
 
     /** Whether a question list ranked the chunk. */

@@ -1,8 +1,10 @@
 package net.peaxy.gata.intake.search;
 
+import net.peaxy.gata.core.search.Glossary;
 import net.peaxy.gata.core.search.Ranked;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,9 @@ import java.util.regex.Pattern;
  * so each code is also looked up as a case-insensitive substring through the trigram index. The BM25
  * score is mapped into [0, 1) and every code found adds {@link #CODE_WEIGHT}: an exact part number
  * outranks prose.
+ *
+ * <p><b>Abbreviations.</b> A term of the project's glossary ({@link Glossary}) counts as one word, however a
+ * chunk writes it: "DPF", or "Diesel Particulate Filter" as a phrase. How rare it is, is counted over both.
  *
  * @param words    the query without what it excludes
  * @param required its quoted phrases and exclusions, in the syntax of websearch_to_tsquery; empty when
@@ -75,6 +80,54 @@ record KeywordSearch(String words, String required) {
     }
 
     /**
+     * As {@link #run(JdbcClient, String, Map, Collection, int)}, with the abbreviations of the query searched
+     * in both forms. Its own statement, so a query without any runs the one it always ran.
+     */
+    List<Ranked> run(JdbcClient jdbc, String rows, Map<String, ?> params, List<String> codes, int limit,
+                     List<Glossary.Term> terms) {
+        Glossary.Expansion expansion = Glossary.expand(words, terms);
+        if (expansion.matches().isEmpty()) {
+            return run(jdbc, rows, params, codes, limit);
+        }
+        List<String> numbers = new ArrayList<>();
+        List<String> forms = new ArrayList<>();
+        for (Glossary.Match match : expansion.matches()) {
+            String number = Integer.toString(expansion.matches().indexOf(match));
+            for (String form : forms(match)) {
+                numbers.add(number);
+                forms.add(form);
+            }
+        }
+        return jdbc.sql(termSql(rows))
+                .params(params)
+                .param("words", expansion.words())
+                .param("required", required)
+                .param("termNos", ChunkSearchRepository.arrayLiteral(numbers))
+                .param("forms", ChunkSearchRepository.arrayLiteral(forms))
+                .param("codeWeight", CODE_WEIGHT)
+                .param("patterns", ChunkSearchRepository.arrayLiteral(
+                        expansion.without(codes).stream().map(ChunkSearchRepository::likePattern).toList()))
+                .param("limit", limit)
+                .query((rs, n) -> new Ranked(rs.getObject("id", UUID.class), rs.getDouble("score")))
+                .list();
+    }
+
+    /**
+     * Every spelling searched. A long form with hyphens also without them: the parser gives "Anti-lock" a
+     * position for the compound and one for each part, so "Anti-lock" and "Anti lock" match different phrases.
+     */
+    private static List<String> forms(Glossary.Match match) {
+        List<String> forms = new ArrayList<>(List.of(match.shortForm()));
+        for (String longForm : match.longForms()) {
+            forms.add(longForm);
+            if (longForm.contains("-")) {
+                forms.add(longForm.replace('-', ' '));
+            }
+        }
+        return forms;
+    }
+
+    /**
      * BM25 with the usual constants, k1 = 1.2 and b = 0.75; a chunk's length is its token count.
      * <ul>
      * <li>{@code q.wanted} is NULL when every word is a stop word: only codes can match then.
@@ -85,10 +138,48 @@ record KeywordSearch(String words, String required) {
      * </ul>
      */
     static String sql(String rows) {
-        return """
-                WITH q AS MATERIALIZED (
-                    SELECT CAST((SELECT string_agg(quote_literal(lexeme), ' | ')
-                                 FROM unnest(to_tsvector('english', :words))) AS tsquery) AS wanted,
+        return STATEMENT.formatted(rows, "", """
+                SELECT string_agg(quote_literal(lexeme), ' | ')
+                                 FROM unnest(to_tsvector('english', :words))""", "");
+    }
+
+    /**
+     * The same with the glossary's terms where words are chosen and counted. {@code forms} has a row per
+     * spelling; one of a single word has a {@code lexeme}, whose repetitions count, while a phrase counts once
+     * per chunk in whichever spelling. A term's name starts with '#', which no word of the index does.
+     */
+    static String termSql(String rows) {
+        return STATEMENT.formatted(rows, """
+                forms AS MATERIALIZED (
+                    SELECT DISTINCT t.no, phraseto_tsquery('english', t.form) AS query,
+                           CASE WHEN length(to_tsvector('english', t.form)) = 1
+                                THEN (SELECT lexeme FROM unnest(to_tsvector('english', t.form))) END AS lexeme
+                    FROM unnest(CAST(:termNos AS integer[]), CAST(:forms AS text[])) AS t(no, form)
+                    WHERE numnode(phraseto_tsquery('english', t.form)) > 0
+                ),\s""", """
+                SELECT string_agg(part, ' | ')
+                                 FROM (SELECT quote_literal(lexeme) AS part FROM unnest(to_tsvector('english', :words))
+                                       UNION ALL
+                                       SELECT '(' || query::text || ')' FROM forms) parts""", """
+
+                    UNION ALL
+                    SELECT f.id, f.token_count, '#' || m.no, m.times
+                    FROM found f
+                    CROSS JOIN LATERAL (
+                        SELECT x.no, CAST(coalesce(sum((SELECT cardinality(t.positions) FROM unnest(f.tsv) t
+                                                        WHERE t.lexeme = x.lexeme)), 0)
+                                     + max(CASE WHEN x.lexeme IS NULL AND f.tsv @@ x.query THEN 1 ELSE 0 END)
+                                     AS integer) AS times
+                        FROM forms x
+                        GROUP BY x.no
+                    ) m
+                    WHERE m.times > 0""");
+    }
+
+    /** Slots: 1 the rows, 2 the spellings of terms, 3 what a chunk must have one of, 4 the terms counted. */
+    private static final String STATEMENT = """
+                WITH %2$sq AS MATERIALIZED (
+                    SELECT CAST((%3$s) AS tsquery) AS wanted,
                            websearch_to_tsquery('english', :required) AS required
                 ), corpus AS MATERIALIZED (
                     SELECT count(*) AS chunks, avg(c.token_count)::float8 AS tokens
@@ -103,7 +194,7 @@ record KeywordSearch(String words, String required) {
                     SELECT f.id, f.token_count, t.lexeme, cardinality(t.positions) AS times
                     FROM found f
                     CROSS JOIN LATERAL unnest(f.tsv) t
-                    WHERE t.lexeme = ANY (ARRAY(SELECT lexeme FROM unnest(to_tsvector('english', :words))))
+                    WHERE t.lexeme = ANY (ARRAY(SELECT lexeme FROM unnest(to_tsvector('english', :words))))%4$s
                 ), rarity AS (
                     SELECT t.lexeme, ln(1 + (min(s.chunks) - count(*) + 0.5) / (count(*) + 0.5))::float8 AS weight
                     FROM terms t CROSS JOIN corpus s
@@ -119,6 +210,5 @@ record KeywordSearch(String words, String required) {
                 FROM found f LEFT JOIN prose p ON p.id = f.id
                 ORDER BY score DESC, f.id
                 LIMIT :limit
-                """.formatted(rows);
-    }
+                """;
 }

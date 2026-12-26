@@ -388,6 +388,11 @@ gata:
     # A query that names equipment ("520 dash lights") is also searched within the documents that cover
     # it. Weight of those lists, 0 to 2; 0 is off.
     facet-weight: ${SEARCH_FACET_WEIGHT:0}
+    # Keyword search matches "DPF" and "Diesel Particulate Filter" as one, by the abbreviations the
+    # project's documents define.
+    glossary: ${SEARCH_GLOSSARY:false}
+    # Passages with the same text are shown once; the result lists the other copies.
+    merge-duplicates: ${SEARCH_MERGE_DUPLICATES:false}
 
   questions:
     default-profile: ${QUESTIONS_DEFAULT_PROFILE:technician}

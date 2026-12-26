@@ -26,15 +26,21 @@ import java.util.UUID;
  *                        ranked it: shows why a chunk was found through its questions
  * @param images          images that come with the chunk, strongest link first, then in document
  *                        order (gata_chunk_images); empty when it has none
+ * @param copies          the other candidates with the same text, when duplicates are merged
  */
 public record SearchHit(int rank, int fusedRank, @Nullable Double rerankScore, double score, int contentRank,
                         int questionRank, int keywordRank, Rrf.ScopedRanks scopedRanks,
                         @Nullable String matchedQuestion, UUID chunkId, UUID documentId, String document,
                         UUID projectId, int ordinal, String kind, String sectionPath, List<String> pageLabels,
-                        String header, String text, List<ChunkImage> images) {
+                        String header, String text, List<ChunkImage> images, List<Copy> copies) {
+
+    /** Where else the hit's text is printed. */
+    public record Copy(UUID chunkId, UUID documentId, String document, String sectionPath, List<String> pageLabels) {
+    }
 
     public SearchHit {
         pageLabels = List.copyOf(pageLabels);
         images = List.copyOf(images);
+        copies = List.copyOf(copies);
     }
 }
